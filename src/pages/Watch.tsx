@@ -67,6 +67,9 @@ export default function Watch() {
   const resumeTriesRef = useRef(0)
   const [videoFs, setVideoFs] = useState(false)
   const videoFsRef = useRef(false)
+  // Theater mode: the player takes the full width and the episode list moves underneath. Remembered.
+  const [theater, setTheaterState] = useState(() => { try { return localStorage.getItem('watch_theater') === 'on' } catch { return false } })
+  const toggleTheater = useCallback(() => setTheaterState(v => { try { localStorage.setItem('watch_theater', v ? 'off' : 'on') } catch { /* */ } return !v }), [])
   const startedRef = useRef(false)
   const toggleFullscreenRef = useRef<() => void>(() => {})
   videoFsRef.current = videoFs
@@ -439,6 +442,7 @@ export default function Watch() {
       switch (e.key) {
         case 's': if (activeSkip) handleSkip(); break
         case 'f': toggleFullscreen(); break
+        case 't': toggleTheater(); break
         case 'n': if (hasNext) navigateEp(epNum + 1); break
         case 'p': if (epNum > 1) navigateEp(epNum - 1); break
         case ']': case '>': stepSpeed(1); break
@@ -452,7 +456,7 @@ export default function Watch() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [activeSkip, isFullscreen, videoFs, id, handleSkip, toggleFullscreen, navigate, navigateEp, epNum, hasNext, stepSpeed])
+  }, [activeSkip, isFullscreen, videoFs, id, toggleTheater, handleSkip, toggleFullscreen, navigate, navigateEp, epNum, hasNext, stepSpeed])
 
   const skipLabel = activeSkip?.type === 'op' ? 'Skip Intro'
     : activeSkip?.type === 'ed' ? 'Skip Outro'
@@ -539,11 +543,11 @@ export default function Watch() {
     <div className="flex h-screen flex-col overflow-hidden bg-bg-0">
       <TopNav />
       <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto grid max-w-[1800px] grid-cols-1 gap-6 px-4 py-5 lg:grid-cols-[minmax(0,1fr)_380px] lg:px-8">
+        <div className={`mx-auto grid grid-cols-1 gap-6 px-4 py-5 lg:px-8 ${theater ? 'max-w-[2200px]' : 'max-w-[1800px] lg:grid-cols-[minmax(0,1fr)_380px]'}`}>
           {/* ---------- Player column ---------- */}
           <div className="min-w-0 space-y-4">
             <div ref={containerRef}
-              className={`overflow-hidden bg-black ${videoFs ? 'fixed inset-0 z-[90]' : isFullscreen ? 'relative h-screen w-full' : 'relative aspect-video w-full rounded-[6px] shadow-2xl'}`}>
+              className={`overflow-hidden bg-black ${videoFs ? 'fixed inset-0 z-[90]' : isFullscreen ? 'relative h-screen w-full' : `relative mx-auto aspect-video w-full rounded-[6px] shadow-2xl ${theater ? 'max-w-[calc((100vh-150px)*16/9)]' : ''}`}`}>
               {result?.url && (
                 <webview
                   key={result.url}
@@ -639,14 +643,19 @@ export default function Watch() {
             {/* Title block */}
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="min-w-0">
-                <button onClick={() => navigate(`/anime/${id}`)} className="text-sm font-bold uppercase tracking-wide text-accent hover:text-accent-hover">
-                  {anime ? displayTitle(anime) : (titleEn ?? title)}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button onClick={() => navigate(-1)} title="Back (Esc)" className="flex h-7 w-7 items-center justify-center rounded-full bg-bg-1 text-text-2 hover:bg-bg-2 hover:text-text-1">←</button>
+                  <button onClick={() => navigate(`/anime/${id}`)} title="Open the show's page" className="text-sm font-bold uppercase tracking-wide text-accent hover:text-accent-hover">
+                    {anime ? displayTitle(anime) : (titleEn ?? title)}
+                  </button>
+                </div>
                 <h1 className="mt-1 font-display text-2xl font-bold text-text-1">
                   E{epNum}{currentMeta?.title ? ` - ${currentMeta.title}` : ''}
                 </h1>
                 <p className="mt-1 text-sm text-text-3">
-                  {[anime?.format, total ? `Episode ${epNum} of ${total}` : `Episode ${epNum}`, result?.origin ? `via ${new URL(result.origin).hostname}` : null,
+                  {[total ? `Episode ${epNum} of ${total}` : `Episode ${epNum}`,
+                    currentMeta?.airAt ? `Aired ${new Date(currentMeta.airAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}` : null,
+                    anime?.duration ? `${anime.duration} min` : null, result?.origin ? `via ${new URL(result.origin).hostname}` : null,
                     player?.height ? `${player.height}p` : null, player && player.rate !== 1 ? `${player.rate}x` : null].filter(Boolean).join(' · ')}
                 </p>
               </div>
@@ -690,6 +699,7 @@ export default function Watch() {
               <button onClick={markWatched} disabled={watchMarked} className={`${toolBtn} ${watchMarked ? '!text-status-completed' : ''}`}>
                 {watchMarked ? '✓ Watched' : 'Mark watched'}
               </button>
+              <button onClick={toggleTheater} className={`${toolBtn} hidden lg:block ${theater ? '!border-accent !text-accent' : ''}`} title="Wide player, episodes underneath (T)">{theater ? '▭ Theater on' : '▭ Theater'}</button>
               <button onClick={toggleFullscreen} className={toolBtn} title="Fullscreen the video (also the ⛶ button on the video itself)">{isFullscreen || videoFs ? 'Exit fullscreen' : '⛶ Fullscreen'}</button>
               <button onClick={openInBrowser} className={toolBtn} title="Open this episode's page in your normal browser">Open in browser</button>
             </div>
@@ -714,23 +724,36 @@ export default function Watch() {
               </div>
             )}
 
-            {anime?.synopsis && (
-              <p className="max-w-4xl text-sm leading-relaxed text-text-3 line-clamp-4">{stripHtml(anime.synopsis)}</p>
+            {(currentMeta?.overview || anime?.synopsis) && (
+              <div className="max-w-4xl">
+                <p className="mb-1 text-xs font-bold uppercase tracking-wide text-text-3">{currentMeta?.overview ? 'This episode' : 'About the show'}</p>
+                <p className="text-sm leading-relaxed text-text-2 line-clamp-4">{stripHtml(currentMeta?.overview || anime?.synopsis)}</p>
+              </div>
             )}
-            <p className="text-xs text-text-3/60">⚙ on the video: speed & quality · S skip · N/P next/prev · [ ] speed · F fullscreen · Esc back</p>
+            <details className="text-xs text-text-3">
+              <summary className="cursor-pointer select-none hover:text-text-1">Keyboard shortcuts</summary>
+              <div className="mt-2 grid max-w-xl grid-cols-2 gap-x-6 gap-y-1 sm:grid-cols-3">
+                {[['F', 'Fullscreen'], ['T', 'Theater mode'], ['S', 'Skip intro / outro'], ['N', 'Next episode'], ['P', 'Previous episode'], ['[  ]', 'Slower / faster'], ['Esc', 'Back'], ['⚙', 'Speed & quality (on the video)']].map(([k, label]) => (
+                  <span key={k} className="flex items-center gap-2"><kbd className="min-w-[28px] rounded border border-border bg-bg-1 px-1.5 py-0.5 text-center font-mono text-[11px] text-text-2">{k}</kbd>{label}</span>
+                ))}
+              </div>
+            </details>
           </div>
 
           {/* ---------- Up Next ---------- */}
-          <aside className="min-w-0 lg:sticky lg:top-5 lg:max-h-[calc(100vh-100px)] lg:self-start">
+          <aside className={`min-w-0 ${theater ? '' : 'lg:sticky lg:top-5 lg:max-h-[calc(100vh-100px)] lg:self-start'}`}>
             <div className="flex h-full flex-col rounded-card border border-border bg-bg-1">
               <div className="flex items-center gap-3 border-b border-border px-4 py-3">
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold uppercase tracking-wide text-text-3">Up next</p>
-                  <p className="truncate text-sm font-semibold text-text-1">{anime ? displayTitle(anime) : (titleEn ?? title)}</p>
+                  <p className="text-xs font-bold uppercase tracking-wide text-text-3">Episodes</p>
+                  <p className="truncate text-sm font-semibold text-text-1">{Math.max(progress, 0)} of {total ?? upNextCount} watched</p>
+                  <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-bg-2">
+                    <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${Math.min(100, (progress / Math.max(1, total ?? upNextCount)) * 100)}%` }} />
+                  </div>
                 </div>
                 <AudioToggle value={audio ?? 'sub'} onChange={a => changeAudio(a)} />
               </div>
-              <div ref={upNextRef} className="flex-1 space-y-1 overflow-y-auto p-2 lg:max-h-[calc(100vh-170px)]">
+              <div ref={upNextRef} className={theater ? 'grid grid-cols-1 gap-1 p-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4' : 'flex-1 space-y-1 overflow-y-auto p-2 lg:max-h-[calc(100vh-190px)]'}>
                 {Array.from({ length: Math.min(upNextCount, epNum + 40) - Math.max(1, epNum - 10) + 1 }, (_, i) => Math.max(1, epNum - 10) + i).map(n => {
                   const meta = epMeta.get(n)
                   return (

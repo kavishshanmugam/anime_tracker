@@ -122,6 +122,7 @@ Export anytime from **Settings → Library & Data** as JSON (or MAL XML).
 | N / P | Next / previous episode (player) |
 | [ / ] | Slower / faster playback (player) |
 | F | Fullscreen the video (player) |
+| T | Theater mode — wide player, episodes underneath (player) |
 
 ## Streaming Sources
 

@@ -9,6 +9,8 @@ export interface EpisodeMeta {
   thumbnail: string | null
   /** Air time (ms since epoch) if known. */
   airAt: number | null
+  /** Short description of the episode, if known. */
+  overview?: string | null
 }
 
 const memory = new Map<number, Promise<Map<number, EpisodeMeta>>>()
@@ -29,6 +31,7 @@ async function fromAniZip(anilistId: number): Promise<EpisodeMeta[]> {
         title: e.title?.en || e.title?.['x-jat'] || null,
         thumbnail: typeof e.image === 'string' && e.image ? e.image : null,
         airAt: Number.isFinite(air) ? air : null,
+        overview: typeof (e.overview ?? e.summary) === 'string' ? (e.overview ?? e.summary) : null,
       })
     }
     return out
@@ -50,7 +53,7 @@ async function fromAniList(anilistId: number): Promise<EpisodeMeta[]> {
 }
 
 async function load(anilistId: number): Promise<Map<number, EpisodeMeta>> {
-  const key = `episodes2_${anilistId}`
+  const key = `episodes3_${anilistId}`
   try {
     const cached = await window.api?.db.getAppState(key)
     if (cached) {

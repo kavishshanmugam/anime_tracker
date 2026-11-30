@@ -157,8 +157,11 @@ export function registerStreamHandlers(getAppState: (key: string) => string | nu
     try { await engine!.refreshManifest() } catch { /* */ }
     try { await engine!.healthTick() } catch (e) { console.error('[sources] health tick failed', e) }
   }
-  setTimeout(tick, 4000)
-  setInterval(tick, HEALTH_INTERVAL)
+  // ponytail: SENPAI_NO_SOURCE_CHECKS=1 (UI test runs) keeps the app from contacting any streaming site in the background.
+  if (!process.env.SENPAI_NO_SOURCE_CHECKS) {
+    setTimeout(tick, 4000)
+    setInterval(tick, HEALTH_INTERVAL)
+  }
 
   let pending: ReturnType<typeof setTimeout> | null = null
   engine.onChange(() => {
