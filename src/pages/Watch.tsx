@@ -511,6 +511,7 @@ export default function Watch() {
   const total = totalEps ?? anime?.episodes_total ?? undefined
   const progress = entry?.progress ?? 0
   const currentMeta = epMeta.get(epNum)
+  const backdrop = currentMeta?.thumbnail ?? anime?.banner_url ?? anime?.cover_url ?? null
   // Only list episodes that have aired (airing shows), never fewer than the one playing.
   const metaAired = airedFromMeta(epMeta)
   const upNextCount = Math.max(epNum,
@@ -564,16 +565,21 @@ export default function Watch() {
                 />
               )}
 
+              {!result?.url && backdrop && (
+                <img src={backdrop} alt="" className="absolute inset-0 h-full w-full scale-105 object-cover opacity-40 blur-sm" />
+              )}
+
               {loading && (
                 <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-black/60">
                   <div className="h-10 w-10 animate-spin rounded-full border-4 border-accent/30 border-t-accent" />
-                  <div className="text-sm text-text-2">{resolving ? 'Finding a safe source…' : 'Loading…'}</div>
+                  <div className="text-sm font-semibold text-text-1">{resolving ? 'Finding a safe source…' : 'Loading…'}</div>
+                  <div className="text-xs text-text-2">E{epNum}{currentMeta?.title ? ` - ${currentMeta.title}` : ''}</div>
                 </div>
               )}
 
               {!resolving && !result?.url && (
-                <div className="absolute inset-0 flex items-center justify-center bg-bg-1 p-6">
-                  <div className="max-w-md space-y-3 text-center">
+                <div className="absolute inset-0 flex items-center justify-center bg-black/70 p-6">
+                  <div className="max-w-md space-y-3 rounded-card bg-bg-1/90 p-6 text-center shadow-2xl backdrop-blur">
                     <p className="font-display text-lg font-bold text-text-1">Couldn't find this episode</p>
                     <p className="text-sm text-text-3">
                       No source has a domain that passed the safety checks. Paste a link from a site you trust, or add one in Settings.
@@ -660,8 +666,8 @@ export default function Watch() {
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                {epNum > 1 && <button onClick={() => navigateEp(epNum - 1)} className={toolBtn}>‹ Prev</button>}
-                {hasNext && <button onClick={() => navigateEp(epNum + 1)} className={toolBtn}>Next ›</button>}
+                {epNum > 1 && <button onClick={() => navigateEp(epNum - 1)} className={toolBtn} title={`E${epNum - 1}${epMeta.get(epNum - 1)?.title ? ` - ${epMeta.get(epNum - 1)!.title}` : ''} (P)`}>‹ Prev</button>}
+                {hasNext && <button onClick={() => navigateEp(epNum + 1)} className={`${toolBtn} max-w-[280px] truncate`} title="Next episode (N)">Next: E{epNum + 1}{epMeta.get(epNum + 1)?.title ? ` - ${epMeta.get(epNum + 1)!.title}` : ''} ›</button>}
               </div>
             </div>
 
