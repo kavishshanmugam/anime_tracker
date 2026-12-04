@@ -11,6 +11,7 @@ import { getAnimeById, gqlRaw } from '@/lib/anilist'
 import { getDubLists } from '@/lib/dubs'
 import { ensureLocal } from '@/lib/watch'
 import FilterPanel, { FilterChips } from '@/components/FilterPanel'
+import { browseYearVars } from '@/lib/library'
 
 const GENRES = ['Action', 'Adventure', 'Comedy', 'Drama', 'Ecchi', 'Fantasy', 'Horror', 'Mahou Shoujo', 'Mecha', 'Music',
   'Mystery', 'Psychological', 'Romance', 'Sci-Fi', 'Slice of Life', 'Sports', 'Supernatural', 'Thriller']
@@ -90,10 +91,8 @@ export default function BrowseAll() {
       const data = await gqlRaw<{ Page: { pageInfo: { hasNextPage: boolean; total: number }; media: Media[] } }>(QUERY, {
         page: p, search: f.q || undefined, genres: orUndefined(picked.filter(g => !THEMES.includes(g))),
         tags: orUndefined(picked.filter(g => THEMES.includes(g))), format: f.format || undefined, status,
-        // One year = that season year (as before); a range goes by start date. The API's bounds are exclusive.
-        year: f.year && !f.yearTo ? Number(f.year) : undefined,
-        after: f.year && f.yearTo ? Number(f.year) * 10000 : undefined,
-        before: f.yearTo ? (Number(f.yearTo) + 1) * 10000 : undefined,
+        ...browseYearVars(f.year, f.yearTo),
+        // AniList can only filter (and sort) on averageScore; the cards show meanScore, which can differ by a point or two.
         scoreOver: f.scoreMin ? Number(f.scoreMin) - 1 : undefined, scoreUnder: f.scoreMax ? Number(f.scoreMax) + 1 : undefined,
         sort: f.q ? ['SEARCH_MATCH', f.sort] : [f.sort], malIn, malNotIn,
       })
@@ -155,7 +154,7 @@ export default function BrowseAll() {
           <select value={f.sort} onChange={e => set('sort', e.target.value)} className={sel}>
             {SORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
-          <FilterPanel count={filterCount} onClear={() => { setSearchInput(''); setParams(new URLSearchParams(), { replace: true }) }}>
+          <FilterPanel count={filterCount} clearable={filterCount > 0 || !!f.q} onClear={() => { setSearchInput(''); setParams(new URLSearchParams(), { replace: true }) }}>
             <FilterChips label="Genre" options={GENRES} value={picked} onChange={v => set('genre', v.join(','))} />
             <FilterChips label="Theme" options={THEMES} value={picked} onChange={v => set('genre', v.join(','))} />
             <select value={f.audio} onChange={e => set('audio', e.target.value)} className={sel}>

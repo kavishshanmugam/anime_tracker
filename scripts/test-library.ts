@@ -1,9 +1,9 @@
 // Tests for My List's pure logic (filters, sort, tags, bulk edits) and the filler / recap flags. Run: npm run test:library
 import assert from 'node:assert/strict'
-import { NO_FILTERS, activeFilterCount, addTag, bulkPatch, formatTags, hasTag, matchesFilters, parseFilters, parseTags, removeTag, renameTag, sortLibrary, tagCounts, yearInRange,
+import { NO_FILTERS, activeFilterCount, addTag, browseYearVars, bulkPatch, canonicalTag, formatTags, hasTag, matchesFilters, parseFilters, parseTags, pruneFilters, removeTag, renameTag, sortLibrary, tagCounts, yearInRange,
   type LibraryItem } from '../src/lib/library'
 
-import { getEpisodeFlags, jikanFlags, wantsFlags, withFlags, type EpisodeMeta } from '../src/lib/episodes'
+import { getEpisodeFlags, jikanFlags, rememberFlagsFailure, wantsFlags, withFlags, type EpisodeMeta } from '../src/lib/episodes'
 import { episodeTag } from '../src/lib/player'
 
 let passed = 0, failed = 0
@@ -80,6 +80,34 @@ test('saved filters: round trip, and junk falls back to none', () => {
   assert.deepEqual(parseFilters('null'), NO_FILTERS)
   assert.deepEqual(parseFilters('{"genres":"Action","format":3,"studio":"MAPPA"}'), f({ studio: 'MAPPA' }))
 })
+test('saved filters: dub / airing values outside the allowed ones are dropped', () => {
+  assert.deepEqual(parseFilters('{"audio":"klingon","airing":"NOT_YET_RELEASED","format":"TV"}'), f({ format: 'TV' }))
+  assert.deepEqual(parseFilters('{"audio":"dub_complete","airing":"FINISHED"}'), f({ audio: 'dub_complete', airing: 'FINISHED' }))
+})
+const options = { genres: ['Action', 'Drama'], formats: ['TV', 'MOVIE'], years: ['2021', '2020'], studios: ['MAPPA'], tags: ['Comfort', 'Rewatch'] }
+test('pruning: picks the controls can no longer show are dropped, the rest kept', () => {
+  assert.deepEqual(
+    pruneFilters(f({ genres: ['Action', 'Mecha'], format: 'OVA', yearFrom: '2019', yearTo: '2021', studio: 'Madhouse', scoreMin: '7', audio: 'dub' }), options),
+    f({ genres: ['Action'], yearTo: '2021', scoreMin: '7', audio: 'dub' }))
+})
+test('pruning: tags follow their current spelling; deleted ones go', () => {
+  assert.deepEqual(pruneFilters(f({ tags: ['comfort', 'Gone', 'REWATCH'] }), options).tags, ['Comfort', 'Rewatch'])
+})
+test('pruning: nothing to drop → the very same object (no needless state change)', () => {
+  const kept = f({ genres: ['Drama'], format: 'TV', yearFrom: '2020', studio: 'MAPPA', tags: ['Rewatch'] })
+  assert.equal(pruneFilters(kept, options), kept)
+  assert.equal(pruneFilters(NO_FILTERS, options), NO_FILTERS)
+})
+test('Browse years: one year = season year; a range uses exclusive start-date bounds that keep year-only dates', () => {
+  assert.deepEqual(browseYearVars('', ''), {})
+  assert.deepEqual(browseYearVars('2020', ''), { year: 2020 })
+  const range = browseYearVars('2019', '2021')
+  assert.deepEqual(range, { after: 20189999, before: 20220000 })
+  // AniList stores "sometime in 2019" as 20190000 and compares strictly.
+  for (const [date, inside] of [[20190000, true], [20190101, true], [20211231, true], [20181231, false], [20220000, false], [20220101, false]] as const)
+    assert.equal(date > range.after! && date < range.before!, inside, String(date))
+  assert.deepEqual(browseYearVars('', '2005'), { before: 20060000 })
+})
 
 console.log('sort')
 const a = item({ title: 'Bleach', title_en: 'Zebra', my_score: 7, progress: 3, season_year: 2004, last_watched_at: '2026-01-02' })
@@ -123,6 +151,21 @@ test('rename: in place; onto an existing tag merges; other shows untouched', () 
   assert.equal(renameTag('A,B', 'a', 'a'), 'a,B')
   assert.equal(renameTag('A,B', 'Z', 'Q'), 'A,B')
   assert.equal(renameTag(null, 'Z', 'Q'), null)
+})
+test('one tag, one spelling: adding reuses the spelling already in use', () => {
+  assert.equal(canonicalTag(' comfort  shows ', ['Rewatch', 'Comfort Shows']), 'Comfort Shows')
+  assert.equal(canonicalTag('brand new', ['Rewatch']), 'brand new')
+  assert.equal(addTag('Gym', 'comfort shows', ['Comfort Shows']), 'Gym,Comfort Shows')
+  assert.equal(addTag('Gym', 'comfort shows'), 'Gym,comfort shows')
+  assert.deepEqual(bulkPatch(item(), { tag: 'REWATCH' }, '2026-12-04', ['Rewatch']), { custom_tags: 'Rewatch' })
+})
+test('mixed spellings: the commonest names the tag whatever the list order; a rename unifies them', () => {
+  const shows = [item({ custom_tags: 'comfort' }), item({ custom_tags: 'Comfort,Gym' }), item({ custom_tags: 'Comfort' })]
+  assert.deepEqual(tagCounts(shows), [{ name: 'Comfort', count: 3 }, { name: 'Gym', count: 1 }])
+  assert.deepEqual(tagCounts([...shows].reverse()), tagCounts(shows))
+  assert.equal(tagCounts([item({ custom_tags: 'b-side' }), item({ custom_tags: 'B-side' })])[0].name, tagCounts([item({ custom_tags: 'B-side' }), item({ custom_tags: 'b-side' })])[0].name)
+  // Renaming to the name already shown still rewrites the shows that spell it differently.
+  assert.deepEqual(shows.map(s => renameTag(s.entry.custom_tags, 'Comfort', 'Comfort')), ['Comfort', 'Comfort,Gym', 'Comfort'])
 })
 test('hasTag ignores capitals', () => {
   assert.equal(hasTag('Comfort shows,Rewatch', 'rewatch'), true)
@@ -195,7 +238,7 @@ async function fetchTests() {
   const saved: Record<string, string> = {}
   g.window = { api: { db: { getAppState: async (k: string) => saved[k] ?? null, setAppState: async (k: string, v: string) => { saved[k] = v } } } }
   const calls: string[] = []
-  let respond: (url: string) => { ok: boolean; json: () => Promise<unknown> }
+  let respond: (url: string) => { ok: boolean; status?: number; json: () => Promise<unknown> }
   g.fetch = async (url: string) => { calls.push(url); return respond(url) }
   const atest = async (name: string, fn: () => Promise<void>) => {
     try { await fn(); passed++; console.log(`  ✓ ${name}`) } catch (e: any) { failed++; console.log(`  ✕ ${name}\n      ${e.message}`) }
@@ -220,11 +263,29 @@ async function fetchTests() {
   })
   await atest('rate-limited or offline: unknown, nothing saved, asked again next time', async () => {
     calls.length = 0
-    respond = () => ({ ok: false, json: async () => ({}) })
+    respond = () => ({ ok: false, status: 429, json: async () => ({}) })
     assert.equal(await getEpisodeFlags(40, 200), null)
     assert.equal(saved.episode_flags1_40, undefined)
     respond = () => { throw new Error('offline') }
     assert.equal(await getEpisodeFlags(40, 200), null)
+    assert.equal(saved.episode_flags1_40, undefined)
+    assert.equal(calls.length, 2)
+  })
+  await atest('Jikan has no such show (404) or errors: remembered as unknown for an hour, then asked again', async () => {
+    assert.deepEqual([404, 500, 429].map(rememberFlagsFailure), [true, true, false])
+    calls.length = 0
+    respond = () => ({ ok: false, status: 404, json: async () => ({}) })
+    assert.equal(await getEpisodeFlags(50, 200), null)
+    assert.equal(JSON.parse(saved.episode_flags1_50).flags, null)
+    assert.equal(await getEpisodeFlags(50, 200), null)
+    assert.equal(calls.length, 1)
+    // A new session inside the hour reads the saved "unknown"; after the hour it asks again.
+    saved.episode_flags1_51 = JSON.stringify({ at: Date.now() - 30 * 60_000, flags: null })
+    assert.equal(await getEpisodeFlags(51, 200), null)
+    assert.equal(calls.length, 1)
+    saved.episode_flags1_52 = JSON.stringify({ at: Date.now() - 61 * 60_000, flags: null })
+    respond = () => ({ ok: true, status: 200, json: async () => page([ep(3, true)]) })
+    assert.deepEqual(await getEpisodeFlags(52, 200), { filler: [3], recap: [] })
     assert.equal(calls.length, 2)
   })
 }

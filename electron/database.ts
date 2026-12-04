@@ -154,10 +154,12 @@ function query(sql: string, params: any[] = []): any[] {
 }
 
 // Helper: run INSERT/UPDATE/DELETE, save, return changes info
+/** Set while a batch runs: the file is written once at the end instead of after every statement. */
+let deferSave = false
 function run(sql: string, params: any[] = []): { lastId: number } {
   db.run(sql, params)
   const lastId = (query('SELECT last_insert_rowid() as id')[0] as any).id
-  save()
+  if (!deferSave) save()
   return { lastId }
 }
 
@@ -283,7 +285,7 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
     return rows[0] ?? null
   })
 
-  ipcMain.handle('db:upsertLibraryEntry', (_e, data: any) => {
+  const upsertEntry = (data: any): number => {
     // Existing entry: update ONLY the fields provided (partial updates must never reset
     // status/progress/rewatch count to defaults). New entry: insert with defaults.
     const ENTRY_COLS = ['my_status', 'my_score', 'progress', 'rewatch_count', 'started_at', 'finished_at',
@@ -319,11 +321,40 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
     ])
     notifyEntryChanged(data.anime_id)
     return lastId
-  })
+  }
+  ipcMain.handle('db:upsertLibraryEntry', (_e, data: any) => upsertEntry(data))
 
   ipcMain.handle('db:deleteLibraryEntry', (_e, animeId: number) => {
     run('DELETE FROM library_entry WHERE anime_id = ?', [animeId])
     return true
+  })
+
+  // Many entries in one go (bulk edit, tag rename / delete): the same per-entry logic as the two handlers above
+  // (status follows progress, sync is told about each entry), but the database file is written once at the end.
+  // Each change is { anime_id, patch } — patch = fields to write, or null to remove the entry. Only entries already
+  // in the list are touched.
+  ipcMain.handle('db:bulkLibrary', (_e, ops: unknown) => {
+    // ponytail: 5000 is far above any real list; raise it if someone gets there.
+    if (!Array.isArray(ops) || ops.length > 5000) throw new Error('bulkLibrary: expected a list of at most 5000 changes')
+    let done = 0, failed = 0
+    deferSave = true
+    try {
+      for (const op of ops) {
+        try {
+          const id = op?.anime_id
+          if (!Number.isInteger(id) || id <= 0 || !getEntryRow(id)) throw new Error('not in the list')
+          if (op.patch === null) run('DELETE FROM library_entry WHERE anime_id = ?', [id])
+          else if (typeof op.patch === 'object' && !Array.isArray(op.patch)
+            && Object.values(op.patch).every(v => v === null || typeof v === 'string' || typeof v === 'number')) upsertEntry({ ...op.patch, anime_id: id })
+          else throw new Error('bad patch')
+          done++
+        } catch { failed++ }
+      }
+    } finally {
+      deferSave = false
+      save()
+    }
+    return { done, failed }
   })
 
   ipcMain.handle('db:getAiringSchedule', (_e, from: string, to: string) => {

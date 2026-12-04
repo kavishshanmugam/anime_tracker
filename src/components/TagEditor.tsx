@@ -25,7 +25,7 @@ export default function TagEditor({ animeId, autoFocus, value, onSave }: {
   if (!onSave && !item) return null
   const raw = (onSave ? value : item?.entry.custom_tags) ?? null
   const save = (next: string | null) => { if (next !== raw) (onSave ?? (t => updateEntry(animeId, { custom_tags: t })))(next) }
-  const add = () => { if (cleanTag(draft)) save(addTag(raw, draft)); setDraft('') }
+  const add = () => { if (cleanTag(draft)) save(addTag(raw, draft, known.map(t => t.name))); setDraft('') }
 
   return (
     <div onClick={e => e.stopPropagation()}>
@@ -58,17 +58,17 @@ export function TagManager() {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  /** Rewrite the tag on each show that carries it; one refresh at the end. */
+  /** Rewrite the tag on each show that carries it (in any spelling): one batch write, one refresh. */
   const rewrite = async (name: string, to: string | null) => {
     setBusy(true)
-    let done = 0, failed = 0
-    for (const e of entries.filter(e => hasTag(e.entry.custom_tags, name))) {
-      const custom_tags = to ? renameTag(e.entry.custom_tags, name, to) : removeTag(e.entry.custom_tags, name)
-      try { await window.api.db.upsertLibraryEntry({ anime_id: e.id, custom_tags }); done++ } catch { failed++ }
-    }
+    const ops = entries.filter(e => hasTag(e.entry.custom_tags, name))
+      .map(e => ({ anime_id: e.id, was: e.entry.custom_tags, patch: { custom_tags: to ? renameTag(e.entry.custom_tags, name, to) : removeTag(e.entry.custom_tags, name) } }))
+      .filter(o => o.patch.custom_tags !== o.was)
+      .map(({ anime_id, patch }) => ({ anime_id, patch }))
+    const res = ops.length ? await window.api.db.bulkLibrary(ops).catch(() => ({ done: 0, failed: ops.length })) : { done: 0, failed: 0 }
     await refresh()
     setBusy(false); setEditing(null); setConfirmDelete(null)
-    toast(`${to ? `Renamed "${name}" to "${to}"` : `Deleted "${name}"`} on ${done} ${done === 1 ? 'show' : 'shows'}${failed ? ` · ${failed} failed` : ''}`)
+    toast(`${to ? `Renamed "${name}" to "${to}"` : `Deleted "${name}"`} on ${res.done} ${res.done === 1 ? 'show' : 'shows'}${res.failed ? ` · ${res.failed} failed` : ''}`)
   }
 
   if (!tags.length) return <p className="text-xs text-text-3">No tags yet — add one from a show's ⋯ menu, or tick some shows and use “Add tag”.</p>
@@ -79,7 +79,7 @@ export function TagManager() {
       {tags.map(t => (
         <li key={t.name} className="flex flex-wrap items-center gap-2 text-sm text-text-1">
           {editing?.name === t.name ? (
-            <form className="flex items-center gap-2" onSubmit={e => { e.preventDefault(); const to = cleanTag(editing.to); if (to && to !== t.name) rewrite(t.name, to); else setEditing(null) }}>
+            <form className="flex items-center gap-2" onSubmit={e => { e.preventDefault(); const to = cleanTag(editing.to); if (to) rewrite(t.name, to); else setEditing(null) }}>
               <input autoFocus value={editing.to} maxLength={40} onChange={e => setEditing({ name: t.name, to: e.target.value })}
                 className="rounded-card border border-border bg-bg-0 px-2 py-0.5 text-sm text-text-1 focus:border-accent focus:outline-none" />
               <button type="submit" disabled={busy} className={btn}>Save</button>

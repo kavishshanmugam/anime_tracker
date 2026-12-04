@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('api', {
     getLibraryEntry: (animeId: number) => ipcRenderer.invoke('db:getLibraryEntry', animeId),
     upsertLibraryEntry: (data: any) => ipcRenderer.invoke('db:upsertLibraryEntry', data),
     deleteLibraryEntry: (animeId: number) => ipcRenderer.invoke('db:deleteLibraryEntry', animeId),
+    bulkLibrary: (ops: any[]) => ipcRenderer.invoke('db:bulkLibrary', ops),
     getAiringSchedule: (from: string, to: string) => ipcRenderer.invoke('db:getAiringSchedule', from, to),
     upsertAiringSchedule: (data: any) => ipcRenderer.invoke('db:upsertAiringSchedule', data),
     getFranchiseWatches: () => ipcRenderer.invoke('db:getFranchiseWatches'),

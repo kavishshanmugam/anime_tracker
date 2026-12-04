@@ -19,7 +19,7 @@ import { progressAfterWatching } from '@/lib/progress'
 import { useProfile } from '@/hooks/useProfile'
 import FilterPanel, { FilterChips } from '@/components/FilterPanel'
 import TagEditor, { TagManager } from '@/components/TagEditor'
-import { LIBRARY_SORTS, NO_FILTERS, activeFilterCount, matchesFilters, parseFilters, bulkPatch, cleanTag, hasTag, parseTags, sortLibrary, tagCounts,
+import { LIBRARY_SORTS, NO_FILTERS, activeFilterCount, matchesFilters, parseFilters, bulkPatch, canonicalTag, cleanTag, parseTags, pruneFilters, sortLibrary, tagCounts,
   type BulkAction, type LibraryFilters, type LibrarySort } from '@/lib/library'
 
 type ViewMode = 'grid' | 'list'
@@ -98,14 +98,15 @@ export default function Library() {
   const tagNames = useMemo(() => tagCounts(entries).map(t => t.name), [entries])
   // Pick up changes made on other pages (tags, status) — the shared library only reloads when asked.
   useEffect(() => { refresh().catch(() => {}) }, [refresh])
-  // A tag that was renamed or deleted can't stay switched on as a filter (only judged once the list has really loaded).
+  const allStudios = useMemo(() => [...new Set(entries.map(e => e.studio).filter((s): s is string => !!s))].sort(), [entries])
+
+  // A saved filter whose value has left the list (last show from a studio removed, tag renamed or deleted) can't
+  // stay on behind a control that reads "Any". Only judged once the list has really loaded.
   useEffect(() => {
     if (loading || !entries.length) return
-    const live = filters.tags.filter(t => hasTag(tagNames.join(','), t))
-    if (live.length !== filters.tags.length) setFilter({ tags: live })
-  }, [tagNames]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const allStudios = useMemo(() => [...new Set(entries.map(e => e.studio).filter((s): s is string => !!s))].sort(), [entries])
+    const next = pruneFilters(filters, { genres: allGenres, formats: allFormats, years: allYears.map(String), studios: allStudios, tags: tagNames })
+    if (next !== filters) setFilter(next)
+  }, [entries, loading]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const filtered = useMemo(() => {
     let items = entries
@@ -140,27 +141,21 @@ export default function Library() {
   const picked = filtered.filter(i => selected.has(i.id))
   const allPicked = filtered.length > 0 && picked.length === filtered.length
 
-  /** Apply one edit to every ticked show (null = remove from the list): one write each, one reload, one toast. */
+  /** Apply one edit to every ticked show (null = remove from the list): one batch write, one reload, one toast. */
   const runBulk = async (action: BulkAction | null) => {
     setBulkBusy(true)
     setConfirmRemove(false)
     const today = new Date().toISOString().split('T')[0]
-    let done = 0, skipped = 0, failed = 0
-    for (const item of picked) {
-      try {
-        if (!action) { await window.api.db.deleteLibraryEntry(item.id); done++; continue }
-        const patch = bulkPatch(item, action, today)
-        if (!patch) { skipped++; continue }
-        await window.api.db.upsertLibraryEntry({ anime_id: item.id, ...patch })
-        done++
-      } catch { failed++ }
-    }
+    const ops = picked.map(item => ({ anime_id: item.id, patch: action ? bulkPatch(item, action, today, tagNames) : null }))
+      .filter(o => !action || o.patch)
+    const skipped = picked.length - ops.length
+    const { done, failed } = ops.length ? await window.api.db.bulkLibrary(ops).catch(() => ({ done: 0, failed: ops.length })) : { done: 0, failed: 0 }
     await refresh()
     setBulkBusy(false)
     setSelected(new Set())
     setBulkTag('')
     const what = !action ? 'removed from your list' : 'status' in action ? `set to ${STATUS_TABS.find(t => t.value === action.status)?.label}`
-      : 'score' in action ? (action.score ? `scored ${action.score}` : 'score cleared') : `tagged "${cleanTag(action.tag)}"`
+      : 'score' in action ? (action.score ? `scored ${action.score}` : 'score cleared') : `tagged "${canonicalTag(action.tag, tagNames)}"`
     toast(`${done} ${done === 1 ? 'show' : 'shows'} ${what}${skipped ? ` · ${skipped} skipped` : ''}${failed ? ` · ${failed} failed` : ''}`)
   }
 
@@ -313,7 +308,10 @@ export default function Library() {
       {/* Content */}
       <div className="flex-1 pt-6">
         {filtered.length === 0 ? (
-          <EmptyState title="No anime found" description={search ? 'Try a different search.' : 'Your library is empty.'} />
+          activeFilterCount(filters) > 0
+            ? <EmptyState title="No shows match your filters" description={search ? 'Try a different search, or clear the filters.' : undefined}
+                action={{ label: 'Clear filters', onClick: () => setFilter(NO_FILTERS) }} />
+            : <EmptyState title="No anime found" description={search ? 'Try a different search.' : 'Your library is empty.'} />
         ) : view === 'grid' ? (
           <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
             {filtered.map(item => (

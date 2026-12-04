@@ -129,30 +129,37 @@ export function withFlags(meta: Map<number, EpisodeMeta>, flags: EpisodeFlags): 
 export const wantsFlags = (malId: number | null | undefined, episodesTotal: number | null | undefined): boolean =>
   !!malId && (episodesTotal == null || episodesTotal > FLAGS_MIN_EPISODES)
 
+/** ponytail: a show Jikan can't answer for (unknown id, server error) isn't asked about again for an hour. */
+const FLAGS_FAILED_TTL = 3_600_000
+/** Is a failed answer worth remembering? Not "slow down" (429) — that says nothing about the show; try again next time. */
+export const rememberFlagsFailure = (httpStatus: number): boolean => httpStatus !== 429
+
+/** Flags, or null when Jikan has no answer for now (remembered for a while). Throws when it's worth asking again soon. */
 async function loadFlags(malId: number): Promise<EpisodeFlags | null> {
   const key = `episode_flags1_${malId}`
   try {
     const cached = await window.api?.db.getAppState(key)
     if (cached) {
-      const { at, flags } = JSON.parse(cached) as { at: number; flags: EpisodeFlags }
-      if (Date.now() - at < TTL) return flags
+      const { at, flags } = JSON.parse(cached) as { at: number; flags: EpisodeFlags | null }
+      if (Date.now() - at < (flags ? TTL : FLAGS_FAILED_TTL)) return flags
     }
   } catch { /* ignore */ }
 
+  const remember = (flags: EpisodeFlags | null) => { window.api?.db.setAppState(key, JSON.stringify({ at: Date.now(), flags })).catch(() => {}); return flags }
   const flags: EpisodeFlags = { filler: [], recap: [] }
-  try {
-    for (let page = 1; page <= FLAGS_MAX_PAGES; page++) {
-      if (page > 1) await new Promise(r => setTimeout(r, FLAGS_PAGE_DELAY))
-      const res = await fetch(`https://api.jikan.moe/v4/anime/${malId}/episodes?page=${page}`)
-      if (!res.ok) return null // rate-limited or down: unknown for now, try again next time
-      const part = jikanFlags(await res.json())
-      flags.filler.push(...part.filler)
-      flags.recap.push(...part.recap)
-      if (!part.hasNext) break
+  for (let page = 1; page <= FLAGS_MAX_PAGES; page++) {
+    if (page > 1) await new Promise(r => setTimeout(r, FLAGS_PAGE_DELAY))
+    const res = await fetch(`https://api.jikan.moe/v4/anime/${malId}/episodes?page=${page}`) // offline: throws → asked again
+    if (!res.ok) {
+      if (rememberFlagsFailure(res.status)) return remember(null)
+      throw new Error('Jikan is rate-limiting')
     }
-  } catch { return null }
-  window.api?.db.setAppState(key, JSON.stringify({ at: Date.now(), flags })).catch(() => {})
-  return flags
+    const part = jikanFlags(await res.json())
+    flags.filler.push(...part.filler)
+    flags.recap.push(...part.recap)
+    if (!part.hasNext) break
+  }
+  return remember(flags)
 }
 
 const flagsMemory = new Map<number, Promise<EpisodeFlags | null>>()
@@ -165,9 +172,8 @@ export function getEpisodeFlags(malId: number | null | undefined, episodesTotal:
   if (!malId || !wantsFlags(malId, episodesTotal)) return Promise.resolve(null)
   let p = flagsMemory.get(malId)
   if (!p) {
-    p = loadFlags(malId).catch(() => null)
+    p = loadFlags(malId).catch(() => { flagsMemory.delete(malId); return null }) // rate-limited / offline: ask again next time
     flagsMemory.set(malId, p)
-    p.then(f => { if (!f) flagsMemory.delete(malId) }) // a failure isn't remembered
   }
   return p
 }

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, createContext, useContext, createElement } from 'react'
+import { useState, useEffect, useCallback, useRef, createContext, useContext, createElement } from 'react'
 import type { Anime, LibraryEntry } from '@/types'
 
 type AnimeWithEntry = Anime & { entry: LibraryEntry }
@@ -18,10 +18,15 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const [entries, setEntries] = useState<AnimeWithEntry[]>([])
   const [loading, setLoading] = useState(true)
 
+  // Counts optimistic edits, so a reload that was already in flight can't put the old rows back over one.
+  const writes = useRef(0)
+
   const refresh = useCallback(async () => {
     if (!window.api) { setLoading(false); return }
     try {
-      const data = await window.api.db.getLibrary()
+      let data: AnimeWithEntry[], seq: number
+      // An edit made while we were reading: read again (the new read is queued behind that edit's write).
+      do { seq = writes.current; data = await window.api.db.getLibrary() } while (seq !== writes.current)
       data.sort((a, b) => {
         const aDate = a.entry.last_watched_at ?? ''
         const bDate = b.entry.last_watched_at ?? ''
@@ -38,6 +43,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => { refresh() }, [refresh])
 
   const updateEntry = useCallback(async (animeId: number, partial: Partial<LibraryEntry>) => {
+    writes.current++
     setEntries(prev => prev.map(e =>
       e.entry.anime_id === animeId ? { ...e, entry: { ...e.entry, ...partial } } : e
     ))
@@ -48,6 +54,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
 
   const deleteEntry = useCallback(async (animeId: number) => {
     let prev: AnimeWithEntry[] = []
+    writes.current++
     setEntries(current => { prev = current; return current.filter(e => e.entry.anime_id !== animeId) })
     if (window.api) {
       try {

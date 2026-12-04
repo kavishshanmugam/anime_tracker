@@ -36,6 +36,8 @@ export function parseFilters(raw: string | null | undefined): LibraryFilters {
       if (Array.isArray(want)) { if (Array.isArray(j[k])) out[k] = j[k].filter((x: unknown) => typeof x === 'string') }
       else if (typeof j[k] === 'string') out[k] = j[k]
     }
+    if (!['dub', 'dub_complete', 'sub_only'].includes(out.audio)) out.audio = ''
+    if (!['RELEASING', 'FINISHED'].includes(out.airing)) out.airing = ''
     return out
   } catch { return NO_FILTERS }
 }
@@ -43,6 +45,35 @@ export function parseFilters(raw: string | null | undefined): LibraryFilters {
 /** How many filters are switched on (a range or a multi-pick counts once). */
 export function activeFilterCount(f: LibraryFilters): number {
   return [f.genres.length, f.format, f.yearFrom || f.yearTo, f.scoreMin || f.scoreMax, f.studio, f.tags.length, f.audio, f.airing].filter(Boolean).length
+}
+
+/** What the filter controls currently offer (derived from the shows in the list). */
+export interface FilterOptions { genres: string[]; formats: string[]; years: string[]; studios: string[]; tags: string[] }
+
+/**
+ * Drop saved picks the controls can no longer show (the last show from that studio was removed, a tag was deleted…),
+ * so a filter is never on while its control reads "Any". Tags follow their current spelling.
+ * Returns `f` itself when nothing changed. Only call once the list has really loaded.
+ */
+export function pruneFilters(f: LibraryFilters, o: FilterOptions): LibraryFilters {
+  const keep = (v: string, list: string[]) => (list.includes(v) ? v : '')
+  const next: LibraryFilters = {
+    ...f,
+    genres: f.genres.filter(g => o.genres.includes(g)),
+    tags: dedupe(f.tags.map(t => o.tags.find(k => tagKey(k) === tagKey(t)) ?? '')),
+    format: keep(f.format, o.formats), studio: keep(f.studio, o.studios),
+    yearFrom: keep(f.yearFrom, o.years), yearTo: keep(f.yearTo, o.years),
+  }
+  return JSON.stringify(next) === JSON.stringify(f) ? f : next
+}
+
+/**
+ * Browse: year picks → AniList search variables. One year = that season year; a range goes by start date.
+ * `startDate_greater` / `_lesser` are exclusive and a date known only to the year is stored as YYYY0000, hence the -1.
+ */
+export function browseYearVars(year: string, yearTo: string): { year?: number; after?: number; before?: number } {
+  if (!yearTo) return year ? { year: Number(year) } : {}
+  return { ...(year ? { after: Number(year) * 10000 - 1 } : {}), before: (Number(yearTo) + 1) * 10000 }
 }
 
 const jsonList = (s: string | null | undefined): string[] => { try { const j = JSON.parse(s ?? '[]'); return Array.isArray(j) ? j : [] } catch { return [] } }
@@ -118,7 +149,11 @@ export const parseTags = (raw: string | null | undefined): string[] => dedupe((r
 /** Back to the stored form (null when there are none). */
 export const formatTags = (tags: string[]): string | null => dedupe(tags).join(',') || null
 
-export const addTag = (raw: string | null | undefined, name: string): string | null => formatTags([...parseTags(raw), name])
+/** The spelling already in use for this tag ("comfort" → "Comfort"), or the name tidied up if it is new. */
+export const canonicalTag = (name: string, known: string[]): string => known.find(k => tagKey(k) === tagKey(name)) ?? cleanTag(name)
+/** `known` = tags already in use across the list, so one tag keeps one spelling. */
+export const addTag = (raw: string | null | undefined, name: string, known: string[] = []): string | null =>
+  formatTags([...parseTags(raw), canonicalTag(name, known)])
 export const removeTag = (raw: string | null | undefined, name: string): string | null =>
   formatTags(parseTags(raw).filter(t => tagKey(t) !== tagKey(name)))
 /** Rename in place; renaming onto a tag the show already has merges the two. */
@@ -126,14 +161,20 @@ export const renameTag = (raw: string | null | undefined, from: string, to: stri
   formatTags(parseTags(raw).map(t => (tagKey(t) === tagKey(from) ? to : t)))
 export const hasTag = (raw: string | null | undefined, name: string): boolean => parseTags(raw).some(t => tagKey(t) === tagKey(name))
 
-/** Every tag in use with how many shows carry it, A–Z. The first spelling seen names the tag. */
+/**
+ * Every tag in use with how many shows carry it, A–Z. Where spellings differ between shows, the commonest names the
+ * tag (ties: alphabetical), so the name doesn't depend on the order of the list.
+ */
 export function tagCounts(items: { entry: { custom_tags: string | null } }[]): { name: string; count: number }[] {
-  const byKey = new Map<string, { name: string; count: number }>()
+  const byKey = new Map<string, Map<string, number>>()
   for (const item of items) for (const name of parseTags(item.entry.custom_tags)) {
-    const cur = byKey.get(tagKey(name))
-    if (cur) cur.count++; else byKey.set(tagKey(name), { name, count: 1 })
+    const spellings = byKey.get(tagKey(name)) ?? new Map<string, number>()
+    byKey.set(tagKey(name), spellings.set(name, (spellings.get(name) ?? 0) + 1))
   }
-  return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name))
+  return [...byKey.values()].map(spellings => {
+    const ranked = [...spellings].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+    return { name: ranked[0][0], count: ranked.reduce((n, s) => n + s[1], 0) }
+  }).sort((a, b) => a.name.localeCompare(b.name))
 }
 
 // ---------- Bulk edit ----------
@@ -144,10 +185,11 @@ export type BulkAction = { status: MyStatus } | { score: number | null } | { tag
  * What to write for one ticked show, or null to leave it alone (already has it / can't apply).
  * Completing follows the single-show "Mark completed": progress jumps to the last episode and a finish date is set;
  * shows that are still airing or haven't started are skipped, as in the franchise watch order.
+ * `knownTags` = tags already in use, so a new tag reuses the existing spelling.
  */
-export function bulkPatch(item: LibraryItem, action: BulkAction, today: string): Partial<LibraryEntry> | null {
+export function bulkPatch(item: LibraryItem, action: BulkAction, today: string, knownTags: string[] = []): Partial<LibraryEntry> | null {
   const e = item.entry
-  if ('tag' in action) return !cleanTag(action.tag) || hasTag(e.custom_tags, action.tag) ? null : { custom_tags: addTag(e.custom_tags, action.tag) }
+  if ('tag' in action) return !cleanTag(action.tag) || hasTag(e.custom_tags, action.tag) ? null : { custom_tags: addTag(e.custom_tags, action.tag, knownTags) }
   if ('score' in action) return (e.my_score ?? null) === action.score ? null : { my_score: action.score }
   if (e.my_status === action.status) return null
   if (action.status !== 'completed') return { my_status: action.status }
