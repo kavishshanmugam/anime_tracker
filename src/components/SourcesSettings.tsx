@@ -3,14 +3,14 @@ import { useToast } from '@/hooks/useToast'
 import type { SourceDomain, SourcesSnapshot } from '@/types'
 
 const VERDICT_STYLE: Record<SourceDomain['verdict'], string> = {
-  safe: 'border-green-500/30 text-green-400',
-  pending: 'border-yellow-500/30 text-yellow-300',
-  blocked: 'border-red-500/30 text-red-400',
-  unreachable: 'border-orange-500/30 text-orange-300',
+  safe: 'border-status-completed/30 text-status-completed',
+  pending: 'border-status-onhold/30 text-status-onhold',
+  blocked: 'border-status-dropped/30 text-status-dropped',
+  unreachable: 'border-status-onhold/30 text-status-onhold',
   unchecked: 'border-border text-text-3',
 }
 const CHECK_ICON = { pass: '✓', warn: '!', fail: '✕', info: 'i' } as const
-const CHECK_COLOR = { pass: 'text-green-400', warn: 'text-yellow-300', fail: 'text-red-400', info: 'text-text-3' } as const
+const CHECK_COLOR = { pass: 'text-status-completed', warn: 'text-status-onhold', fail: 'text-status-dropped', info: 'text-text-3' } as const
 
 function ago(ts?: number) {
   if (!ts) return 'never'
@@ -42,7 +42,7 @@ function DomainRow({ d, busy, run }: { d: SourceDomain; busy: boolean; run: (fn:
         <a href={d.origin} target="_blank" rel="noopener noreferrer"
           title="Open this site in your normal browser to check it before approving"
           className="font-mono text-text-1 truncate underline decoration-text-3/40 underline-offset-2 hover:text-accent hover:decoration-accent">{host}</a>
-        {d.verdict === 'pending' && !d.usable && <span className="text-[11px] text-yellow-300/80">check it ↗</span>}
+        {d.verdict === 'pending' && !d.usable && <span className="text-[11px] text-status-onhold">check it ↗</span>}
         <span className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${VERDICT_STYLE[d.coolingDown && d.verdict === 'safe' ? 'pending' : d.verdict]}`}>
           {statusLabel(d)}
         </span>
@@ -52,7 +52,7 @@ function DomainRow({ d, busy, run }: { d: SourceDomain; busy: boolean; run: (fn:
         {d.failures > 0 && <span className="text-xs text-text-3">{d.successes}✓ {d.failures}✕</span>}
         {d.verdict === 'pending' && !d.approved && (
           <button disabled={busy} onClick={() => run(() => window.api.sources.approve(d.origin, true), `Approved ${host}`)}
-            className="rounded border border-yellow-500/40 px-2 py-0.5 text-xs text-yellow-300 hover:bg-yellow-500/10">Approve</button>
+            className="rounded border border-status-onhold/40 px-2 py-0.5 text-xs text-status-onhold hover:bg-status-onhold/10">Approve</button>
         )}
         {d.approved && d.source === 'discovered' && (
           <button disabled={busy} onClick={() => run(() => window.api.sources.approve(d.origin, false))}
@@ -131,7 +131,7 @@ export default function SourcesSettings() {
       <div className="flex items-center gap-2">
         <h3 className="text-sm font-medium text-text-2">Streaming Sources</h3>
         {pendingCount > 0 && (
-          <span className="rounded bg-yellow-500/15 px-2 py-0.5 text-[11px] font-semibold text-yellow-300">{pendingCount} awaiting approval</span>
+          <span className="rounded bg-status-onhold/15 px-2 py-0.5 text-[11px] font-semibold text-status-onhold">{pendingCount} awaiting approval</span>
         )}
         <div className="flex-1" />
         <button disabled={busy} onClick={() => run(() => window.api.sources.discover(), 'Domain search finished')}
@@ -167,7 +167,7 @@ export default function SourcesSettings() {
               className="rounded border border-border px-2 py-0.5 text-xs text-text-3 hover:bg-bg-2">Find domains</button>
             {p.custom && (
               <button disabled={busy} onClick={() => run(() => window.api.sources.removeProvider(p.id), `Removed ${p.name}`)}
-                className="rounded border border-border px-2 py-0.5 text-xs text-red-400 hover:bg-bg-2">Delete</button>
+                className="rounded border border-border px-2 py-0.5 text-xs text-status-dropped hover:bg-bg-2">Delete</button>
             )}
           </div>
           <div className="space-y-1.5">

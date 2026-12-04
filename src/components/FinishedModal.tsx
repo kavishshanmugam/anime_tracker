@@ -104,7 +104,7 @@ export default function FinishedModal() {
             <div className="mt-2 flex justify-center gap-1" onMouseLeave={() => setHover(0)}>
               {[1, 2, 3, 4, 5].map(n => (
                 <button key={n} onMouseEnter={() => setHover(n)} onClick={() => rate(n)} aria-label={`${n} star${n > 1 ? 's' : ''}`}
-                  className={`text-4xl leading-none transition-transform hover:scale-110 ${n <= shown ? 'text-yellow-400' : 'text-bg-2'}`}>★</button>
+                  className={`text-4xl leading-none transition-transform hover:scale-110 ${n <= shown ? 'text-status-onhold' : 'text-border'}`}>★</button>
               ))}
             </div>
             <p className="mt-1 h-4 text-xs text-text-3">{LABELS[shown]}{stars && !hover ? ' · saved' : ''}</p>

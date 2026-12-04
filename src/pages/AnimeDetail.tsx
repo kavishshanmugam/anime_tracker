@@ -149,7 +149,7 @@ export default function AnimeDetail() {
 
   if (loading) {
     return (
-      <div className="p-6 space-y-4">
+      <div data-theme="dark" className="min-h-[520px] bg-bg-0 p-6 space-y-4">{/* dark like the hero: the nav floats over it */}
         <SkeletonText height="200px" />
         <SkeletonText width="60%" height="2rem" />
         <SkeletonText width="80%" />
@@ -159,7 +159,7 @@ export default function AnimeDetail() {
   }
 
   if (!anime) {
-    return <div className="flex items-center justify-center h-full text-text-2">Anime not found.</div>
+    return <div data-theme="dark" className="flex min-h-[520px] items-center justify-center bg-bg-0 text-text-2">Anime not found.</div>
   }
 
   // The tab choice survives going from one show to the next; Watch Order / Characters need an AniList id, so fall back without one.
@@ -408,7 +408,7 @@ export default function AnimeDetail() {
                     )}
                     <button onClick={() => { setActionsOpen(false); setTab('order') }} className="w-full rounded px-3 py-2 text-left text-sm text-text-2 hover:bg-bg-2">☰ Whole series: complete / drop…</button>
                     {entry && (
-                      <button onClick={() => { setActionsOpen(false); handleRemove() }} className="w-full rounded border-t border-border px-3 py-2 text-left text-sm text-text-3 hover:bg-bg-2 hover:text-red-400">Remove from my lists</button>
+                      <button onClick={() => { setActionsOpen(false); handleRemove() }} className="w-full rounded border-t border-border px-3 py-2 text-left text-sm text-text-3 hover:bg-bg-2 hover:text-status-dropped">Remove from my lists</button>
                     )}
                   </div>
                 )}
@@ -644,7 +644,7 @@ export default function AnimeDetail() {
             {entry && (
               <button
                 onClick={handleRemove}
-                className="rounded-card border border-border px-3 py-1.5 text-sm text-text-3 hover:text-red-400 hover:border-red-400/50 ml-auto"
+                className="rounded-card border border-border px-3 py-1.5 text-sm text-text-3 hover:text-status-dropped hover:border-status-dropped/50 ml-auto"
               >Remove from library</button>
             )}
           </div>

@@ -50,20 +50,18 @@ export function getThemePref(): ThemePref {
 const systemLight = () => window.matchMedia('(prefers-color-scheme: light)')
 
 export function applyTheme(pref: ThemePref = getThemePref()) {
-  document.documentElement.dataset.theme = resolveTheme(pref, systemLight().matches)
+  const theme = resolveTheme(pref, systemLight().matches)
+  document.documentElement.dataset.theme = theme
+  window.api?.app.setTheme(theme).catch(() => {}) // window background only; the native title bar keeps following Windows
 }
 
 export function setThemePref(pref: ThemePref) {
   try { localStorage.setItem(THEME_KEY, pref) } catch { /* private mode */ }
   applyTheme(pref)
-  // Native title bar + window background follow; with 'system' the OS setting drives prefers-color-scheme again.
-  window.api?.app.setTheme(pref).catch(() => {})
 }
 
 /** Called once at start-up (main.tsx). */
 export function initTheme() {
-  const pref = getThemePref()
-  applyTheme(pref)
-  window.api?.app.setTheme(pref).catch(() => {})
+  applyTheme()
   systemLight().addEventListener('change', () => applyTheme()) // 'system' follows the OS live
 }

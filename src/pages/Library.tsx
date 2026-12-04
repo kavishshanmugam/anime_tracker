@@ -359,7 +359,7 @@ export default function Library() {
                       )}
                       <button
                         onClick={e => { e.stopPropagation(); handleRemove(item) }}
-                        className="block w-full px-3 py-1.5 text-left text-sm text-red-400 hover:bg-bg-2"
+                        className="block w-full px-3 py-1.5 text-left text-sm text-status-dropped hover:bg-bg-2"
                       >Remove</button>
                     </div>
                   )}
@@ -444,7 +444,7 @@ export default function Library() {
                       )}
                       <button
                         onClick={e => { e.stopPropagation(); handleRemove(item) }}
-                        className="block w-full px-3 py-1.5 text-left text-sm text-red-400 hover:bg-bg-2"
+                        className="block w-full px-3 py-1.5 text-left text-sm text-status-dropped hover:bg-bg-2"
                       >Remove</button>
                     </div>
                   )}

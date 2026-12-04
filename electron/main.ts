@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, nativeTheme, shell } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell } from 'electron'
 import path from 'path'
 import fs from 'fs'
 import { initDatabase, registerAllHandlers, getAppState, setAppState } from './database'
@@ -181,13 +181,14 @@ app.whenReady().then(async () => {
   registerStreamHandlers(getAppState, setAppState)
   registerAccountHandlers(backupDb)
   ipcMain.handle('app:setFullscreen', (_e, on: boolean) => { mainWindow?.setFullScreen(!!on) })
-  // Title bar + window background follow the theme picked in Settings (bg-0 of each palette in src/lib/theme.ts).
+  // Window background follows the app theme (bg-0 of each palette in src/lib/theme.ts); the renderer sends the
+  // resolved theme. nativeTheme.themeSource is deliberately left alone: it would change prefers-color-scheme for
+  // every web contents (the player webview included) and the title bar, which keeps following Windows.
   // ponytail: the choice lives in the renderer's localStorage, so the window is still created dark; a light-theme
   // user can see a dark frame for a moment at launch. Mirror the choice into app_state if that ever matters.
   ipcMain.handle('app:setTheme', (_e, theme: unknown) => {
-    if (theme !== 'dark' && theme !== 'light' && theme !== 'system') return
-    nativeTheme.themeSource = theme
-    mainWindow?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#0F1113' : '#F4F5F7')
+    if (theme !== 'dark' && theme !== 'light') return
+    mainWindow?.setBackgroundColor(theme === 'dark' ? '#0F1113' : '#F4F5F7')
   })
   // Keyboard media keys → the Watch page. They are global shortcuts, so they're held only while a Watch page
   // is open AND the Senpai window has focus (in the background your music player keeps them), and released

@@ -238,7 +238,8 @@ export default function Home() {
     <div className="pb-16">
       <HeroCarousel slides={slides} />
 
-      <div className="relative z-10 -mt-16 space-y-10">
+      {/* Pulled up over the hero's fade; in the light theme the hero stays dark, so the content starts below it instead. */}
+      <div className="relative z-10 -mt-16 space-y-10 [[data-theme=light]_&]:mt-8">
         {!loading && entries.length === 0 && (
           <div className="mx-4 flex flex-wrap items-center justify-between gap-4 rounded-card border border-accent/30 bg-accent/10 p-5 lg:mx-10">
             <div>
@@ -296,7 +297,7 @@ export default function Home() {
                       <button onClick={() => setShowStatus(e, 'on_hold')} className="w-full rounded px-3 py-2 text-left text-sm text-status-onhold hover:bg-bg-2">⏸ Put on hold</button>
                       <button onClick={() => setShowStatus(e, 'dropped')} className="w-full rounded px-3 py-2 text-left text-sm text-status-dropped hover:bg-bg-2">✕ Drop</button>
                       <button onClick={() => navigate(`/anime/${e.id}`)} className="w-full rounded px-3 py-2 text-left text-sm text-text-2 hover:bg-bg-2">☰ Show details & watch order</button>
-                      <button onClick={() => setShowStatus(e, 'remove')} className="w-full rounded border-t border-border px-3 py-2 text-left text-sm text-text-3 hover:bg-bg-2 hover:text-red-400">Remove from my lists</button>
+                      <button onClick={() => setShowStatus(e, 'remove')} className="w-full rounded border-t border-border px-3 py-2 text-left text-sm text-text-3 hover:bg-bg-2 hover:text-status-dropped">Remove from my lists</button>
                     </div>
                   )}
                 </div>

@@ -23,8 +23,9 @@ const Settings = lazy(() => import('@/pages/Settings'))
 const Watch = lazy(() => import('@/pages/Watch'))
 const Layout = lazy(() => import('@/components/Layout'))
 
-function LoadingFallback() {
-  return <div className="flex items-center justify-center h-screen bg-bg-0">
+/** `hero`: shown under the floating nav of a hero page, so it stays dark like the hero that replaces it. */
+function LoadingFallback({ hero }: { hero?: boolean }) {
+  return <div data-theme={hero ? 'dark' : undefined} className="flex items-center justify-center h-screen bg-bg-0">
     <div className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin" />
   </div>
 }
@@ -51,7 +52,7 @@ function AppRoutes() {
       }>
         <Route path="/" element={
           needsOnboarding ? <Navigate to="/onboarding" replace /> :
-          <Suspense fallback={<LoadingFallback />}><Home /></Suspense>
+          <Suspense fallback={<LoadingFallback hero />}><Home /></Suspense>
         } />
         <Route path="/library" element={<Suspense fallback={<LoadingFallback />}><Library /></Suspense>} />
         <Route path="/coming-for-you" element={<Suspense fallback={<LoadingFallback />}><ComingForYou /></Suspense>} />
@@ -61,7 +62,7 @@ function AppRoutes() {
         <Route path="/wrapped/:year?" element={<Suspense fallback={<LoadingFallback />}><Wrapped /></Suspense>} />
         <Route path="/seasonal" element={<Suspense fallback={<LoadingFallback />}><Seasonal /></Suspense>} />
         <Route path="/browse" element={<Suspense fallback={<LoadingFallback />}><BrowseAll /></Suspense>} />
-        <Route path="/anime/:id" element={<Suspense fallback={<LoadingFallback />}><AnimeDetail /></Suspense>} />
+        <Route path="/anime/:id" element={<Suspense fallback={<LoadingFallback hero />}><AnimeDetail /></Suspense>} />
         <Route path="/studio/:id" element={<Suspense fallback={<LoadingFallback />}><Works kind="studio" /></Suspense>} />
         <Route path="/staff/:id" element={<Suspense fallback={<LoadingFallback />}><Works kind="staff" /></Suspense>} />
         <Route path="/settings" element={<Suspense fallback={<LoadingFallback />}><Settings /></Suspense>} />

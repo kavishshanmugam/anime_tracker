@@ -388,8 +388,8 @@ export interface ElectronAPI {
     setFullscreen: (on: boolean) => Promise<void>
     /** Hold / release the keyboard media keys (play-pause, next, previous) for the Watch page. */
     setMediaKeys: (on: boolean) => Promise<void>
-    /** Native title bar and window background follow the app theme. */
-    setTheme: (theme: 'dark' | 'light' | 'system') => Promise<void>
+    /** Window background colour for the resolved theme (the native title bar keeps following Windows). */
+    setTheme: (theme: 'dark' | 'light') => Promise<void>
     onMediaKey: (callback: (key: 'playpause' | 'next' | 'previous') => void) => () => void
     /** Ctrl+K pressed while focus is inside the player's webview (the app window never sees that key). */
     onOpenPalette: (callback: () => void) => () => void

@@ -93,7 +93,7 @@ function AccountCard({ service, view, redirect, onChange }: {
         <div className="flex-1" />
         {view?.connected && (
           <button disabled={busy} onClick={async () => onChange(await window.api.accounts.logout(service))}
-            className="rounded-[4px] border border-border px-3 py-1 text-xs text-text-3 hover:text-red-400">Disconnect</button>
+            className="rounded-[4px] border border-border px-3 py-1 text-xs text-text-3 hover:text-status-dropped">Disconnect</button>
         )}
       </div>
 
