@@ -17,9 +17,13 @@ import { announceCompleted } from '@/components/FinishedModal'
 import { watchPath } from '@/lib/watch'
 import { progressAfterWatching } from '@/lib/progress'
 import { useProfile } from '@/hooks/useProfile'
+import FilterPanel, { FilterChips } from '@/components/FilterPanel'
+import { LIBRARY_SORTS, NO_FILTERS, activeFilterCount, matchesFilters, parseFilters, sortLibrary, type LibraryFilters, type LibrarySort } from '@/lib/library'
 
-type SortKey = 'last_updated' | 'title' | 'score' | 'progress'
 type ViewMode = 'grid' | 'list'
+const FORMAT_LABEL: Record<string, string> = { TV: 'TV Series', TV_SHORT: 'TV Short', MOVIE: 'Movie', SPECIAL: 'Special', OVA: 'OVA', ONA: 'ONA', MUSIC: 'Music' }
+const stored = (key: string) => { try { return localStorage.getItem(key) } catch { return null } }
+const store = (key: string, value: string) => { try { localStorage.setItem(key, value) } catch { /* private mode */ } }
 
 const STATUS_TABS: { value: MyStatus | 'all'; label: string }[] = [
   { value: 'all', label: 'All' },
@@ -28,13 +32,6 @@ const STATUS_TABS: { value: MyStatus | 'all'; label: string }[] = [
   { value: 'plan_to_watch', label: 'Plan to Watch' },
   { value: 'on_hold', label: 'On Hold' },
   { value: 'dropped', label: 'Dropped' },
-]
-
-const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: 'last_updated', label: 'Last updated' },
-  { value: 'title', label: 'Title A-Z' },
-  { value: 'score', label: 'Score' },
-  { value: 'progress', label: 'Progress' },
 ]
 
 export default function Library() {
@@ -48,21 +45,20 @@ export default function Library() {
 
   // Re-sync filter when URL param changes (e.g. back/forward navigation)
   useEffect(() => { setStatusFilter(urlStatus) }, [urlStatus])
-  const [sortKey, setSortKey] = useState<SortKey>('last_updated')
+  // Sort and filters are remembered between visits.
+  const [sortKey, setSortState] = useState<LibrarySort>(() => { const s = stored('library_sort'); return LIBRARY_SORTS.some(o => o.value === s) ? s as LibrarySort : 'last_updated' })
+  const setSortKey = (s: LibrarySort) => { setSortState(s); store('library_sort', s) }
+  const [filters, setFilters] = useState<LibraryFilters>(() => parseFilters(stored('library_filters')))
+  const setFilter = (patch: Partial<LibraryFilters>) => setFilters(prev => { const next = { ...prev, ...patch }; store('library_filters', JSON.stringify(next)); return next })
   // MAL-style table by default; your choice is remembered.
-  const [view, setViewState] = useState<ViewMode>(() => { try { return localStorage.getItem('library_view') === 'grid' ? 'grid' : 'list' } catch { return 'list' } })
-  const setView = (v: ViewMode) => { setViewState(v); try { localStorage.setItem('library_view', v) } catch { /* private mode */ } }
+  const [view, setViewState] = useState<ViewMode>(() => stored('library_view') === 'grid' ? 'grid' : 'list')
+  const setView = (v: ViewMode) => { setViewState(v); store('library_view', v) }
   const [search, setSearch] = useState('')
   const [selectMode, setSelectMode] = useState(false)
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [bulkStatus, setBulkStatus] = useState<MyStatus | ''>('')
   const [bulkScore, setBulkScore] = useState('')
   const [menuOpen, setMenuOpen] = useState<number | null>(null)
-  const [genreFilter, setGenreFilter] = useState('')
-  const [formatFilter, setFormatFilter] = useState('')
-  const [yearFilter, setYearFilter] = useState('')
-  const [audioFilter, setAudioFilter] = useState<'' | 'dub' | 'dub_complete' | 'sub_only'>('')
-  const [airingFilter, setAiringFilter] = useState<'' | 'RELEASING' | 'FINISHED'>('')
   const dubOf = useDubs()
   const { name } = useProfile()
 
@@ -95,6 +91,8 @@ export default function Library() {
     return [...set].sort((a, b) => b - a)
   }, [entries])
 
+  const allStudios = useMemo(() => [...new Set(entries.map(e => e.studio).filter((s): s is string => !!s))].sort(), [entries])
+
   const filtered = useMemo(() => {
     let items = entries
     if (statusFilter !== 'all') items = items.filter(e => e.entry.my_status === statusFilter)
@@ -106,27 +104,14 @@ export default function Library() {
         e.title_jp?.toLowerCase().includes(q)
       )
     }
-    if (genreFilter) {
-      items = items.filter(e => {
-        try { return JSON.parse(e.genres ?? '[]').includes(genreFilter) || JSON.parse(e.tags ?? '[]').includes(genreFilter) } catch { return false }
-      })
-    }
-    if (formatFilter) items = items.filter(e => e.format === formatFilter)
-    if (yearFilter) items = items.filter(e => e.season_year === Number(yearFilter))
+    items = items.filter(e => matchesFilters(e, filters))
+    const audioFilter = filters.audio
     if (audioFilter) items = items.filter(e => {
       const d = dubOf(e.mal_id, e.airing_status)
       return audioFilter === 'dub' ? d === 'complete' || d === 'ongoing' : audioFilter === 'dub_complete' ? d === 'complete' : d !== 'complete' && d !== 'ongoing'
     })
-    if (airingFilter) items = items.filter(e => e.airing_status === airingFilter)
-    const sorted = [...items]
-    switch (sortKey) {
-      case 'title': sorted.sort((a, b) => displayTitle(a).localeCompare(displayTitle(b))); break
-      case 'score': sorted.sort((a, b) => (b.entry.my_score ?? 0) - (a.entry.my_score ?? 0)); break
-      case 'progress': sorted.sort((a, b) => b.entry.progress - a.entry.progress); break
-      default: sorted.sort((a, b) => (b.entry.last_watched_at ?? '').localeCompare(a.entry.last_watched_at ?? ''))
-    }
-    return sorted
-  }, [entries, statusFilter, sortKey, search, genreFilter, formatFilter, yearFilter, audioFilter, airingFilter, dubOf])
+    return sortLibrary(items, sortKey)
+  }, [entries, statusFilter, sortKey, search, filters, dubOf])
 
   const toggleSelect = (id: number) => {
     setSelected(prev => {
@@ -196,6 +181,7 @@ export default function Library() {
   }
 
   if (loading) return <div><SkeletonGrid /></div>
+  const sel = 'rounded-card border border-border bg-bg-1 px-2 py-1.5 text-sm text-text-1'
 
   return (
     <div className="flex flex-col h-full">
@@ -229,24 +215,39 @@ export default function Library() {
           />
           <select
             value={sortKey}
-            onChange={e => setSortKey(e.target.value as SortKey)}
+            onChange={e => setSortKey(e.target.value as LibrarySort)}
             className="rounded-card border border-border bg-bg-1 px-3 py-1.5 text-sm text-text-1 focus:outline-none"
           >
-            {SORT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            {LIBRARY_SORTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
-          <select value={genreFilter} onChange={e => setGenreFilter(e.target.value)} className="rounded-card border border-border bg-bg-1 px-2 py-1.5 text-sm text-text-1">
-            <option value="">Genre</option>
-            {allGenres.map(g => <option key={g} value={g}>{g}</option>)}
-          </select>
-          <select value={formatFilter} onChange={e => setFormatFilter(e.target.value)} className="rounded-card border border-border bg-bg-1 px-2 py-1.5 text-sm text-text-1">
-            <option value="">Format</option>
-            {allFormats.map(f => <option key={f} value={f}>{{ TV: 'TV Series', TV_SHORT: 'TV Short', MOVIE: 'Movie', SPECIAL: 'Special', OVA: 'OVA', ONA: 'ONA', MUSIC: 'Music' }[f] ?? f}</option>)}
-          </select>
-          <select value={yearFilter} onChange={e => setYearFilter(e.target.value)} className="rounded-card border border-border bg-bg-1 px-2 py-1.5 text-sm text-text-1">
-            <option value="">Year</option>
-            {allYears.map(y => <option key={y} value={String(y)}>{y}</option>)}
-          </select>
-          <FilterSelects audio={audioFilter} setAudio={setAudioFilter} status={airingFilter} setStatus={setAiringFilter} />
+          <FilterPanel count={activeFilterCount(filters)} onClear={() => setFilter(NO_FILTERS)}>
+            <FilterChips label="Genre" options={allGenres} value={filters.genres} onChange={genres => setFilter({ genres })} />
+            <select value={filters.format} onChange={e => setFilter({ format: e.target.value })} className={sel}>
+              <option value="">Any format</option>
+              {allFormats.map(f => <option key={f} value={f}>{FORMAT_LABEL[f] ?? f}</option>)}
+            </select>
+            <select value={filters.yearFrom} onChange={e => setFilter({ yearFrom: e.target.value })} className={sel} title="Year (or the first year of a range)">
+              <option value="">Any year</option>
+              {allYears.map(y => <option key={y} value={String(y)}>{y}</option>)}
+            </select>
+            <select value={filters.yearTo} onChange={e => setFilter({ yearTo: e.target.value })} className={sel} title="Last year of a range (leave empty for a single year)">
+              <option value="">to…</option>
+              {allYears.map(y => <option key={y} value={String(y)}>to {y}</option>)}
+            </select>
+            <select value={filters.scoreMin} onChange={e => setFilter({ scoreMin: e.target.value })} className={sel} title="Your score, at least">
+              <option value="">Min score</option>
+              {[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(n => <option key={n} value={String(n)}>{n}+</option>)}
+            </select>
+            <select value={filters.scoreMax} onChange={e => setFilter({ scoreMax: e.target.value })} className={sel} title="Your score, at most">
+              <option value="">Max score</option>
+              {[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(n => <option key={n} value={String(n)}>up to {n}</option>)}
+            </select>
+            <select value={filters.studio} onChange={e => setFilter({ studio: e.target.value })} className={sel}>
+              <option value="">Any studio</option>
+              {allStudios.map(s => <option key={s} value={s}>{s}</option>)}
+            </select>
+            <FilterSelects audio={filters.audio} setAudio={audio => setFilter({ audio })} status={filters.airing} setStatus={airing => setFilter({ airing })} />
+          </FilterPanel>
           <div className="flex rounded-card border border-border overflow-hidden">
             <button
               onClick={() => setView('grid')}

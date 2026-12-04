@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test:upnext": "esbuild scripts/test-upnext.ts --bundle --platform=node --format=cjs --outfile=dist-test/test-upnext.cjs --log-level=warning && node dist-test/test-upnext.cjs",
     "test:player": "esbuild scripts/test-player.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-test/test-player.cjs --log-level=warning && node dist-test/test-player.cjs",
+    "test:library": "esbuild scripts/test-library.ts --bundle --platform=node --format=cjs --outfile=dist-test/test-library.cjs --log-level=warning && node dist-test/test-library.cjs",
     "test:sources": "esbuild scripts/test-sources.ts --bundle --platform=node --format=cjs --outfile=dist-test/test-sources.cjs --log-level=warning && node dist-test/test-sources.cjs"
   },
   "dependencies": {

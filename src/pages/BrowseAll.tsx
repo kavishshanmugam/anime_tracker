@@ -10,6 +10,7 @@ import { useDubs } from '@/hooks/useDubs'
 import { getAnimeById, gqlRaw } from '@/lib/anilist'
 import { getDubLists } from '@/lib/dubs'
 import { ensureLocal } from '@/lib/watch'
+import FilterPanel, { FilterChips } from '@/components/FilterPanel'
 
 const GENRES = ['Action', 'Adventure', 'Comedy', 'Drama', 'Ecchi', 'Fantasy', 'Horror', 'Mahou Shoujo', 'Mecha', 'Music',
   'Mystery', 'Psychological', 'Romance', 'Sci-Fi', 'Slice of Life', 'Sports', 'Supernatural', 'Thriller']
@@ -20,6 +21,8 @@ const THEMES = ['Isekai', 'Reincarnation', 'Time Travel', 'School', 'Military', 
 const resultCache = new Map<string, { items: any[]; page: number; hasNext: boolean; total: number | null }>()
 
 const FORMATS: [string, string][] = [['TV', 'TV series'], ['MOVIE', 'Movie'], ['ONA', 'ONA'], ['OVA', 'OVA'], ['SPECIAL', 'Special'], ['TV_SHORT', 'TV short']]
+const SCORES = [90, 80, 70, 60, 50]
+const orUndefined = (list: string[]) => (list.length ? list : undefined)
 const SORTS: [string, string][] = [['POPULARITY_DESC', 'Most popular'], ['SCORE_DESC', 'Highest rated'], ['TRENDING_DESC', 'Trending'], ['START_DATE_DESC', 'Newest'], ['TITLE_ROMAJI', 'A–Z']]
 
 interface Media {
@@ -28,12 +31,13 @@ interface Media {
   genres: string[]; format: string | null; status: string | null; episodes: number | null; seasonYear: number | null
 }
 
-const QUERY = `query ($page: Int, $search: String, $genre: String, $format: MediaFormat, $status: MediaStatus, $year: Int,
-  $sort: [MediaSort], $malIn: [Int], $malNotIn: [Int], $tag: String) {
+const QUERY = `query ($page: Int, $search: String, $genres: [String], $format: MediaFormat, $status: MediaStatus, $year: Int,
+  $sort: [MediaSort], $malIn: [Int], $malNotIn: [Int], $tags: [String], $after: FuzzyDateInt, $before: FuzzyDateInt, $scoreOver: Int, $scoreUnder: Int) {
   Page(page: $page, perPage: 30) {
     pageInfo { hasNextPage total }
-    media(type: ANIME, isAdult: false, search: $search, genre: $genre, format: $format, status: $status, seasonYear: $year,
-      sort: $sort, idMal_in: $malIn, idMal_not_in: $malNotIn, tag: $tag) {
+    media(type: ANIME, isAdult: false, search: $search, format: $format, status: $status, seasonYear: $year,
+      sort: $sort, idMal_in: $malIn, idMal_not_in: $malNotIn, genre_in: $genres, tag_in: $tags,
+      startDate_greater: $after, startDate_lesser: $before, averageScore_greater: $scoreOver, averageScore_lesser: $scoreUnder) {
       id idMal title { romaji english } coverImage { large extraLarge } description meanScore genres format status episodes seasonYear
     }
   }
@@ -59,6 +63,7 @@ export default function BrowseAll() {
   const f = {
     q: params.get('q') ?? '', audio: params.get('audio') ?? '', status: params.get('status') ?? '',
     genre: params.get('genre') ?? '', format: params.get('format') ?? '', year: params.get('year') ?? '',
+    yearTo: params.get('yearTo') ?? '', scoreMin: params.get('scoreMin') ?? '', scoreMax: params.get('scoreMax') ?? '',
     sort: params.get('sort') ?? 'POPULARITY_DESC',
   }
   const set = (k: string, v: string) => {
@@ -66,6 +71,9 @@ export default function BrowseAll() {
     if (v) next.set(k, v); else next.delete(k)
     setParams(next, { replace: true })
   }
+
+  // `genre` holds one or more picks, comma-separated; AniList matches shows that have all of them.
+  const picked = f.genre ? f.genre.split(',') : []
 
   const fetchPage = useCallback(async (p: number) => {
     const id = ++reqRef.current
@@ -80,9 +88,14 @@ export default function BrowseAll() {
         else if (f.audio === 'sub_only') malNotIn = dubbed
       }
       const data = await gqlRaw<{ Page: { pageInfo: { hasNextPage: boolean; total: number }; media: Media[] } }>(QUERY, {
-        page: p, search: f.q || undefined, genre: f.genre && !THEMES.includes(f.genre) ? f.genre : undefined,
-        tag: THEMES.includes(f.genre) ? f.genre : undefined, format: f.format || undefined, status,
-        year: f.year ? Number(f.year) : undefined, sort: f.q ? ['SEARCH_MATCH', f.sort] : [f.sort], malIn, malNotIn,
+        page: p, search: f.q || undefined, genres: orUndefined(picked.filter(g => !THEMES.includes(g))),
+        tags: orUndefined(picked.filter(g => THEMES.includes(g))), format: f.format || undefined, status,
+        // One year = that season year (as before); a range goes by start date. The API's bounds are exclusive.
+        year: f.year && !f.yearTo ? Number(f.year) : undefined,
+        after: f.year && f.yearTo ? Number(f.year) * 10000 : undefined,
+        before: f.yearTo ? (Number(f.yearTo) + 1) * 10000 : undefined,
+        scoreOver: f.scoreMin ? Number(f.scoreMin) - 1 : undefined, scoreUnder: f.scoreMax ? Number(f.scoreMax) + 1 : undefined,
+        sort: f.q ? ['SEARCH_MATCH', f.sort] : [f.sort], malIn, malNotIn,
       })
       if (id !== reqRef.current) return
       setItems(prev => {
@@ -98,7 +111,7 @@ export default function BrowseAll() {
     } finally {
       if (id === reqRef.current) setLoading(false)
     }
-  }, [f.q, f.audio, f.status, f.genre, f.format, f.year, f.sort]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [f.q, f.audio, f.status, f.genre, f.format, f.year, f.yearTo, f.scoreMin, f.scoreMax, f.sort]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Fresh filters → fetch; coming Back to the same filters → reuse what was already loaded.
   useEffect(() => {
@@ -127,7 +140,7 @@ export default function BrowseAll() {
   }
 
   const sel = 'rounded-card border border-border bg-bg-1 px-3 py-1.5 text-sm text-text-1'
-  const anyFilter = f.q || f.audio || f.status || f.genre || f.format || f.year
+  const filterCount = [f.audio, f.status, f.genre, f.format, f.year || f.yearTo, f.scoreMin || f.scoreMax].filter(Boolean).length
 
   return (
     <div>
@@ -139,37 +152,45 @@ export default function BrowseAll() {
           <span className="ml-auto text-xs text-text-3">{total != null ? `${total.toLocaleString()}${total >= 5000 ? '+' : ''} results` : ''}</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <select value={f.audio} onChange={e => set('audio', e.target.value)} className={sel}>
-            <option value="">Sub & Dub</option>
-            <option value="dub">Has English dub</option>
-            <option value="dub_complete">Dub complete</option>
-            <option value="sub_only">Sub only</option>
-          </select>
-          <select value={f.status} onChange={e => set('status', e.target.value)} className={sel} disabled={f.audio === 'dub_complete'}>
-            <option value="">Airing & finished</option>
-            <option value="FINISHED">Finished airing</option>
-            <option value="RELEASING">Still airing</option>
-            <option value="NOT_YET_RELEASED">Upcoming</option>
-          </select>
-          <select value={f.genre} onChange={e => set('genre', e.target.value)} className={sel}>
-            <option value="">Any genre</option>
-            <optgroup label="Genres">{GENRES.map(g => <option key={g} value={g}>{g}</option>)}</optgroup>
-            <optgroup label="Themes">{THEMES.map(g => <option key={g} value={g}>{g}</option>)}</optgroup>
-          </select>
-          <select value={f.format} onChange={e => set('format', e.target.value)} className={sel}>
-            <option value="">Any format</option>
-            {FORMATS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-          </select>
-          <select value={f.year} onChange={e => set('year', e.target.value)} className={sel}>
-            <option value="">Any year</option>
-            {years.map(y => <option key={y} value={y}>{y}</option>)}
-          </select>
           <select value={f.sort} onChange={e => set('sort', e.target.value)} className={sel}>
             {SORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
-          {anyFilter && (
-            <button onClick={() => { setSearchInput(''); setParams(new URLSearchParams(), { replace: true }) }} className="text-xs text-text-3 hover:text-text-1">Clear all</button>
-          )}
+          <FilterPanel count={filterCount} onClear={() => { setSearchInput(''); setParams(new URLSearchParams(), { replace: true }) }}>
+            <FilterChips label="Genre" options={GENRES} value={picked} onChange={v => set('genre', v.join(','))} />
+            <FilterChips label="Theme" options={THEMES} value={picked} onChange={v => set('genre', v.join(','))} />
+            <select value={f.audio} onChange={e => set('audio', e.target.value)} className={sel}>
+              <option value="">Sub & Dub</option>
+              <option value="dub">Has English dub</option>
+              <option value="dub_complete">Dub complete</option>
+              <option value="sub_only">Sub only</option>
+            </select>
+            <select value={f.status} onChange={e => set('status', e.target.value)} className={sel} disabled={f.audio === 'dub_complete'}>
+              <option value="">Airing & finished</option>
+              <option value="FINISHED">Finished airing</option>
+              <option value="RELEASING">Still airing</option>
+              <option value="NOT_YET_RELEASED">Upcoming</option>
+            </select>
+            <select value={f.format} onChange={e => set('format', e.target.value)} className={sel}>
+              <option value="">Any format</option>
+              {FORMATS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+            <select value={f.year} onChange={e => set('year', e.target.value)} className={sel} title="Year (or the first year of a range)">
+              <option value="">Any year</option>
+              {years.map(y => <option key={y} value={y}>{y}</option>)}
+            </select>
+            <select value={f.yearTo} onChange={e => set('yearTo', e.target.value)} className={sel} title="Last year of a range (leave empty for a single year)">
+              <option value="">to…</option>
+              {years.map(y => <option key={y} value={y}>to {y}</option>)}
+            </select>
+            <select value={f.scoreMin} onChange={e => set('scoreMin', e.target.value)} className={sel} title="AniList score, at least">
+              <option value="">Min score</option>
+              {SCORES.map(n => <option key={n} value={n}>★ {n}%+</option>)}
+            </select>
+            <select value={f.scoreMax} onChange={e => set('scoreMax', e.target.value)} className={sel} title="AniList score, at most">
+              <option value="">Max score</option>
+              {SCORES.map(n => <option key={n} value={n}>up to ★ {n}%</option>)}
+            </select>
+          </FilterPanel>
         </div>
       </div>
 
