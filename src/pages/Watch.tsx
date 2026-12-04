@@ -9,6 +9,7 @@ import { stripHtml } from '@/lib/watch'
 import { progressAfterWatching } from '@/lib/progress'
 import { clearResume, fmtTime, getResume, loadResume, setResume } from '@/lib/resume'
 import { displayTitle } from '@/lib/title'
+import { getShowPrefs, loadShowPrefs, setShowPrefs, withShowPrefs } from '@/lib/showprefs'
 import { SLEEP_CHOICES, STILL_WATCHING_AFTER, bingeStep, shouldAskStillWatching, sleepChoiceLabel, sleepDue, sleepRemaining, startSleep, type SleepChoice, type SleepTimer } from '@/lib/player'
 import { announceCompleted } from '@/components/FinishedModal'
 
@@ -171,17 +172,27 @@ export default function Watch() {
   useEffect(() => { watchMarkedRef.current = watchMarked }, [watchMarked])
   useEffect(() => { prefsRef.current = prefs }, [prefs])
 
-  // Speed + quality preferences persist across episodes and restarts.
+  // Preferences persist across episodes and restarts. What this show remembers (its speed) is laid over the
+  // global defaults; shows with no memory just get the defaults.
+  const globalRateRef = useRef(DEFAULT_PREFS.rate)
   useEffect(() => {
-    window.api?.db.getAppState('player_prefs').then(v => {
-      if (!v) return
-      try { setPrefs({ ...DEFAULT_PREFS, ...JSON.parse(v) }) } catch { /* */ }
+    if (!window.api) return
+    Promise.all([window.api.db.getAppState('player_prefs'), loadShowPrefs()]).then(([v]) => {
+      let global = DEFAULT_PREFS
+      try { if (v) global = { ...DEFAULT_PREFS, ...JSON.parse(v) } } catch { /* */ }
+      globalRateRef.current = global.rate
+      const next = withShowPrefs(global, getShowPrefs(Number(id)))
+      prefsRef.current = next
+      setPrefs(next)
     }).catch(() => {})
-  }, [])
+  }, [id])
   const savePrefs = useCallback((next: PlayerPrefs) => {
+    // A speed change is remembered for this show only (route id = the show's DB id); the global default stays put.
+    if (id && Math.abs(next.rate - prefsRef.current.rate) > 0.001) setShowPrefs(Number(id), { rate: next.rate })
+    prefsRef.current = next
     setPrefs(next)
-    window.api?.db.setAppState('player_prefs', JSON.stringify(next)).catch(() => {})
-  }, [])
+    window.api?.db.setAppState('player_prefs', JSON.stringify({ ...next, rate: globalRateRef.current })).catch(() => {})
+  }, [id])
 
   const wcId = (): number | null => {
     try { return webviewRef.current?.getWebContentsId() ?? null } catch { return null }
@@ -209,7 +220,8 @@ export default function Watch() {
   const skipResolveRef = useRef(false)
   useEffect(() => {
     if (!id || !window.api) { setAudio('sub'); return }
-    Promise.all([window.api.db.getAppState(`audio_show_${id}`), window.api.db.getAppState('audio_pref'), window.api.db.getAnime(Number(id))])
+    // (loadShowPrefs: the show's preferred source must be known before the first resolve)
+    Promise.all([window.api.db.getAppState(`audio_show_${id}`), window.api.db.getAppState('audio_pref'), window.api.db.getAnime(Number(id)), loadShowPrefs()])
       .then(([show, def, animeRow]) => {
         anilistIdRef.current = animeRow?.anilist_id ?? undefined
         const a: Audio = (show ?? def) === 'dub' ? 'dub' : 'sub'
@@ -235,7 +247,8 @@ export default function Watch() {
     setOnEpisodePage(false)
     try {
       const r = await window.api.stream.resolveEpisode(title, epNum, {
-        titleEn, providerId: opts.providerId, excludeOrigins: excludedRef.current, audio: audioRef.current, anilistId: anilistIdRef.current,
+        // The source you picked for this show is tried first; the others stay as fallbacks.
+        titleEn, providerId: opts.providerId ?? getShowPrefs(Number(id))?.providerId, excludeOrigins: excludedRef.current, audio: audioRef.current, anilistId: anilistIdRef.current,
       })
       setResult(r)
       if (r.audioFallback) setNotice(`No dub found for episode ${epNum} — playing the sub instead`)
@@ -247,7 +260,7 @@ export default function Watch() {
     } finally {
       setResolving(false)
     }
-  }, [title, titleEn, epNum])
+  }, [title, titleEn, epNum, id])
 
   // Resolve on episode or language change.
   useEffect(() => {
@@ -781,7 +794,8 @@ export default function Watch() {
                     {providers.length === 0 && <div className="px-3 py-2 text-xs text-text-3">No sources configured</div>}
                     {providers.map(p => (
                       <button key={p.id} disabled={!p.available}
-                        onClick={() => { setSourceMenu(false); excludedRef.current = []; switchesRef.current = 0; resolve({ providerId: p.id }) }}
+                        title="Use this source for this show from now on"
+                        onClick={() => { setSourceMenu(false); excludedRef.current = []; switchesRef.current = 0; if (id) setShowPrefs(Number(id), { providerId: p.id }); resolve({ providerId: p.id }) }}
                         className={`w-full rounded px-3 py-2 text-left text-sm hover:bg-bg-2 disabled:opacity-40 ${p.id === result?.providerId ? 'text-accent' : 'text-text-2'}`}>
                         {p.name} {!p.available && <span className="text-xs">(no safe domain)</span>}
                       </button>

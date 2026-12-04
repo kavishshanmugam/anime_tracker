@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { STILL_WATCHING_AFTER, bingeStep, shouldAskStillWatching, sleepDue, sleepRemaining, startSleep } from '../src/lib/player'
+import { mergeShowPrefs, withShowPrefs } from '../src/lib/showprefs'
 import { VO_CLEAR, VO_PINNED, VO_PIN_VIDEO, voListen } from '../electron/stream-resolver'
 
 let passed = 0, failed = 0
@@ -134,6 +135,32 @@ test('end of this episode: fires only when the episode ends', () => {
   assert.equal(sleepDue(t, 9e15, false), false)
   assert.equal(sleepDue(t, 0, true), true)
   assert.equal(sleepRemaining(t, 0), null)
+})
+
+console.log('per-show memory')
+test('a show with no memory gets the global defaults untouched', () => {
+  const global = { rate: 1.25, autoplay: true }
+  assert.equal(withShowPrefs(global, undefined), global)
+  assert.equal(withShowPrefs(global, {}), global)
+  assert.equal(withShowPrefs(global, { providerId: 'x' }), global)
+})
+test("a show's speed wins over the global one, other settings fall through", () => {
+  assert.deepEqual(withShowPrefs({ rate: 1, autoplay: false }, { rate: 1.5 }), { rate: 1.5, autoplay: false })
+  assert.deepEqual(withShowPrefs({ rate: 1 }, { rate: 0 }), { rate: 1 }) // junk is ignored
+  assert.deepEqual(withShowPrefs({ rate: 1 }, { rate: 'fast' as any }), { rate: 1 })
+})
+test('remembering merges per show and keeps shows apart', () => {
+  let all = mergeShowPrefs({}, 7, { rate: 1.5 }, 100)
+  all = mergeShowPrefs(all, 7, { providerId: 'gogo' }, 200)
+  all = mergeShowPrefs(all, 8, { rate: 2 }, 300)
+  assert.deepEqual(all['7'], { rate: 1.5, providerId: 'gogo', at: 200 })
+  assert.deepEqual(all['8'], { rate: 2, at: 300 })
+  assert.deepEqual(mergeShowPrefs(all, 7, { rate: 1 }, 400)['7'], { rate: 1, providerId: 'gogo', at: 400 })
+})
+test('only the most recently touched shows are kept', () => {
+  let all = {}
+  for (let i = 1; i <= 5; i++) all = mergeShowPrefs(all, i, { rate: 1 }, i, 3)
+  assert.deepEqual(Object.keys(all).sort(), ['3', '4', '5'])
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)
