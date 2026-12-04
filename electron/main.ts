@@ -166,15 +166,24 @@ app.whenReady().then(async () => {
   registerAccountHandlers()
   ipcMain.handle('app:setFullscreen', (_e, on: boolean) => { mainWindow?.setFullScreen(!!on) })
   // Keyboard media keys → the Watch page. They are global shortcuts, so they're held only while a Watch page
-  // is open (other apps don't receive them meanwhile) and released when it closes or the app quits.
+  // is open AND the Senpai window has focus (in the background your music player keeps them), and released
+  // when the page closes, reloads or crashes, or the app quits.
   const mediaKeys = { MediaPlayPause: 'playpause', MediaNextTrack: 'next', MediaPreviousTrack: 'previous' }
-  ipcMain.handle('app:setMediaKeys', (_e, on: boolean) => {
+  let mediaKeysWanted = false
+  const applyMediaKeys = () => {
+    const on = mediaKeysWanted && !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()
     for (const [accelerator, key] of Object.entries(mediaKeys)) {
       globalShortcut.unregister(accelerator)
-      if (on === true) globalShortcut.register(accelerator, () => mainWindow?.webContents.send('media-key', key))
+      if (on) globalShortcut.register(accelerator, () => mainWindow?.webContents.send('media-key', key))
     }
-  })
+  }
+  ipcMain.handle('app:setMediaKeys', (_e, on: boolean) => { mediaKeysWanted = on === true; applyMediaKeys() })
   createWindow()
+  const dropMediaKeys = () => { mediaKeysWanted = false; applyMediaKeys() }
+  mainWindow?.on('focus', applyMediaKeys)
+  mainWindow?.on('blur', applyMediaKeys)
+  mainWindow?.webContents.on('render-process-gone', dropMediaKeys)
+  mainWindow?.webContents.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) dropMediaKeys() }) // a reload; hash routes are in-place
   startExtensionServer()
 })
 

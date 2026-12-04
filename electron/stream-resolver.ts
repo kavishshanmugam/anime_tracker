@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, net, session, webContents } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeImage, net, session, webContents } from 'electron'
 import path from 'path'
 import { PLAYER_HOOK_SOURCE } from './player-hook'
 import { SourceEngine } from './sources/engine'
@@ -152,12 +152,16 @@ export const VO_PIN_VIDEO = `(() => {
  *  Fails safe: if the frame holding the video can't be found or pinned, every change is undone. */
 // One at a time per webview, in the order requested: an "on" still searching for the video can never
 // finish after (and undo) a later "off".
-const voQueue = new Map<number, Promise<unknown>>()
+// A request identical to the one already waiting (the periodic re-apply) joins it, so the queue can't grow.
+const voQueue = new Map<number, { on: boolean; started: boolean; p: Promise<boolean> }>()
 export function videoOnly(wcId: number, on: boolean): Promise<boolean> {
-  const next = (voQueue.get(wcId) ?? Promise.resolve()).then(() => applyVideoOnly(wcId, on), () => applyVideoOnly(wcId, on))
-  voQueue.set(wcId, next)
-  next.finally(() => { if (voQueue.get(wcId) === next) voQueue.delete(wcId) }).catch(() => {})
-  return next
+  const tail = voQueue.get(wcId)
+  if (tail && tail.on === on && !tail.started) return tail.p
+  const go = () => { entry.started = true; return applyVideoOnly(wcId, on) }
+  const entry = { on, started: false, p: (tail?.p ?? Promise.resolve(false)).then(go, go) }
+  voQueue.set(wcId, entry)
+  entry.p.finally(() => { if (voQueue.get(wcId) === entry) voQueue.delete(wcId) }).catch(() => {})
+  return entry.p
 }
 async function applyVideoOnly(wcId: number, on: boolean): Promise<boolean> {
   const wc = streamWebview(wcId)
@@ -166,11 +170,18 @@ async function applyVideoOnly(wcId: number, on: boolean): Promise<boolean> {
   const run = (f: Electron.WebFrameMain, script: string) => timed(f.executeJavaScript(script)).catch(() => null)
   const clear = () => Promise.all(frames.map(f => run(f, VO_CLEAR)))
   if (!on) { await clear(); return false }
-  // Cheap path for the periodic re-apply: still pinned (the pinned element is still in the page).
-  if (await run(wc.mainFrame, `!!document.querySelector('[data-senpai-vo]')`)) return true
-  await clear()
   let frame: Electron.WebFrameMain | null = null
   for (const f of frames) if (await run(f, `!!document.querySelector('video')`)) { frame = f; break }
+  // Cheap path for the periodic re-apply: still pinned. With nested iframes the top-level pin survives a middle
+  // frame reloading (server switch) while the inner one is lost, so "still pinned" also means the video's own
+  // frame fills the webview.
+  if (await run(wc.mainFrame, `!!document.querySelector('[data-senpai-vo]')`)) {
+    if (!frame || frame === wc.mainFrame) return true // no video right now (loading): keep the pin for when it's back
+    const size = (f: Electron.WebFrameMain) => run(f, `[innerWidth, innerHeight]`) as Promise<number[] | null>
+    const [top, inner] = await Promise.all([size(wc.mainFrame), size(frame)])
+    if (top && inner && Math.abs(top[0] - inner[0]) <= 2 && Math.abs(top[1] - inner[1]) <= 2) return true
+  }
+  await clear()
   if (!frame) return false
   if (frame === wc.mainFrame) return !!(await run(frame, VO_PIN_VIDEO))
   const token = `senpai-vo-${Math.random().toString(36).slice(2)}`
@@ -270,6 +281,8 @@ export async function takeScreenshot(wcId: number, meta: { show?: unknown; ep?: 
   if (!wc || !shot) return { ok: false, message: 'No video is playing yet' }
   try {
     let png = pngFromDataUrl(shot.dataUrl)
+    // The bytes come from a third-party page: decode and re-encode so only a real image is ever written.
+    if (png) { const decoded = nativeImage.createFromBuffer(png); png = decoded.isEmpty() ? null : decoded.toPNG() }
     let via: 'frame' | 'capture' | 'page' = 'frame'
     if (!png) {
       // Captured from the app window (the webview is one more box around the video), at window resolution,

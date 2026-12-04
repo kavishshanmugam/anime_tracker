@@ -101,8 +101,15 @@ export default function Watch() {
   const [sleepLeft, setSleepLeft] = useState<number | null>(null)
   const sleepRef = useRef<SleepTimer>(sleep)
   sleepRef.current = sleep
-  const chooseSleep = useCallback((c: SleepChoice) => { setSleepChoice(c); setSleep(startSleep(c, Date.now())) }, [])
+  // After the timer fires, the poll keeps the video paused (the pause may land while the next episode is still
+  // loading) until you touch anything.
+  const sleepingRef = useRef(false)
+  const chooseSleep = useCallback((c: SleepChoice) => {
+    setSleepChoice(c); setSleep(startSleep(c, Date.now()))
+    if (c === 'episode') setCountdown(null) // a next-episode countdown already running would skip past "this episode"
+  }, [])
   const fireSleep = useCallback(() => {
+    sleepingRef.current = true
     sleepRef.current = { mode: 'off' }
     setSleep({ mode: 'off' })
     setSleepChoice('off')
@@ -122,7 +129,7 @@ export default function Watch() {
     return () => clearInterval(t)
   }, [sleep, fireSleep])
   useEffect(() => {
-    const onInput = () => { bingeRef.current = bingeStep(bingeRef.current, 'input') }
+    const onInput = () => { sleepingRef.current = false; bingeRef.current = bingeStep(bingeRef.current, 'input') }
     const events = ['keydown', 'pointerdown', 'wheel'] as const
     events.forEach(ev => window.addEventListener(ev, onInput, { capture: true, passive: true }))
     return () => events.forEach(ev => window.removeEventListener(ev, onInput, { capture: true }))
@@ -187,8 +194,9 @@ export default function Watch() {
     }).catch(() => {})
   }, [id])
   const savePrefs = useCallback((next: PlayerPrefs) => {
-    // A speed change is remembered for this show only (route id = the show's DB id); the global default stays put.
-    if (id && Math.abs(next.rate - prefsRef.current.rate) > 0.001) setShowPrefs(Number(id), { rate: next.rate })
+    // A speed change is remembered for this show (route id = the show's DB id) and becomes the starting speed for
+    // shows that have no memory of their own; shows that do remember a speed keep theirs.
+    if (id && Math.abs(next.rate - prefsRef.current.rate) > 0.001) { setShowPrefs(Number(id), { rate: next.rate }); globalRateRef.current = next.rate }
     prefsRef.current = next
     setPrefs(next)
     window.api?.db.setAppState('player_prefs', JSON.stringify({ ...next, rate: globalRateRef.current })).catch(() => {})
@@ -365,7 +373,8 @@ export default function Watch() {
         else if (req.type === 'autoplay') savePrefs({ ...prefsRef.current, autoplay: req.value })
         else if (req.type === 'autoskip') savePrefs({ ...prefsRef.current, autoSkip: req.value })
       }
-      if (info?.input) bingeRef.current = bingeStep(bingeRef.current, 'input')
+      if (info?.input) { sleepingRef.current = false; bingeRef.current = bingeStep(bingeRef.current, 'input') }
+      if (sleepingRef.current && info && !info.paused) window.api.stream.player(webContentsId, { type: 'pause' }).catch(() => {})
       if (!info || !info.duration) return
       const animeId = Number(id) // route param: the show's id (NOT the webview id)
 
@@ -537,6 +546,7 @@ export default function Watch() {
     return () => { window.api?.app.setMediaKeys(false).catch(() => {}) }
   }, [])
   useEffect(() => window.api?.app.onMediaKey(key => {
+    sleepingRef.current = false
     bingeRef.current = bingeStep(bingeRef.current, 'input')
     if (key === 'next') { if (hasNext) navigateEp(epNum + 1) }
     else if (key === 'previous') { if (epNum > 1) navigateEp(epNum - 1) }
