@@ -145,7 +145,15 @@ app.on('second-instance', () => {
 })
 
 app.on('web-contents-created', (_event, contents) => {
-  if (contents.getType() === 'webview') guardWebview(contents)
+  if (contents.getType() !== 'webview') return
+  guardWebview(contents)
+  // Ctrl+K inside the player opens the command palette too: the app window never sees keys typed in a webview.
+  contents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || !(input.control || input.meta) || input.alt || input.key.toLowerCase() !== 'k') return
+    event.preventDefault()
+    mainWindow?.webContents.focus()
+    mainWindow?.webContents.send('open-palette')
+  })
 })
 
 app.whenReady().then(async () => {

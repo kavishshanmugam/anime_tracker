@@ -7,16 +7,9 @@ import { dubChanges } from '@/lib/dubs'
 import { loadProfile, useProfile } from '@/hooks/useProfile'
 import { Avatar } from './ProfileSettings'
 
-// Every section is a tab in the bar (order = Alt+1…7 in Layout).
-export const NAV = [
-  { to: '/', label: 'Home', desc: 'Up next, recommendations, what is airing' },
-  { to: '/library', label: 'My List', desc: "Everything you've watched, are watching or plan to watch" },
-  { to: '/browse', label: 'Browse', desc: 'Every anime — filter by dub, airing, genre, year' },
-  { to: '/seasonal', label: 'Seasonal', desc: "What's airing each season" },
-  { to: '/calendar', label: 'Calendar', desc: 'Upcoming episodes for your shows' },
-  { to: '/for-you', label: 'For You', desc: 'Recommendations from your library' },
-  { to: '/coming-for-you', label: 'Sequels', desc: 'Sequels & spin-offs of shows you watched' },
-]
+import { NAV } from '@/lib/nav'
+
+export { NAV }
 // Airing sync runs once per app session (TopNav mounts on several pages).
 let syncStarted = false
 
@@ -53,10 +46,13 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'k') { e.preventDefault(); setPaletteOpen(true) }
+      // No focus check on purpose: Ctrl+K also works while typing in an input. (Caps Lock gives 'K'.)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setPaletteOpen(true) }
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    // Keys pressed inside the player's webview never reach this window; main forwards Ctrl+K from there.
+    const off = window.api?.app.onOpenPalette(() => setPaletteOpen(true))
+    return () => { window.removeEventListener('keydown', onKeyDown); off?.() }
   }, [])
 
   // Sync airing schedules once per app start and feed notifications.
@@ -108,7 +104,7 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
 
         <div className="flex shrink-0 items-center gap-1">
           {/* Search: a real box on wide windows, an icon on narrow ones */}
-          <button onClick={() => setPaletteOpen(true)} title="Search any anime (Ctrl+K)"
+          <button onClick={() => setPaletteOpen(true)} title="Search any anime or run a command (Ctrl+K)"
             className="mr-1 hidden h-9 w-56 items-center gap-2 rounded-full border border-border bg-black/30 px-3 text-sm text-text-3 transition-colors hover:border-accent hover:text-text-1 xl:flex">
             {Icon.search}<span className="flex-1 text-left">Search anime…</span><kbd className="font-mono text-[10px] opacity-70">Ctrl K</kbd>
           </button>

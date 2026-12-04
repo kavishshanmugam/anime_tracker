@@ -339,6 +339,8 @@ export interface ElectronAPI {
     /** Hold / release the keyboard media keys (play-pause, next, previous) for the Watch page. */
     setMediaKeys: (on: boolean) => Promise<void>
     onMediaKey: (callback: (key: 'playpause' | 'next' | 'previous') => void) => () => void
+    /** Ctrl+K pressed while focus is inside the player's webview (the app window never sees that key). */
+    onOpenPalette: (callback: () => void) => () => void
     onDeepLink: (callback: (url: string) => void) => void
   }
 }

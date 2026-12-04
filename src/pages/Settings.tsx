@@ -8,6 +8,7 @@ import { getUserAnimeList, mapAniListToAnime } from '@/lib/anilist'
 import type { MyStatus } from '@/types'
 import SourcesSettings from '@/components/SourcesSettings'
 import AccountsSettings from '@/components/AccountsSettings'
+import { exportBackup } from '@/lib/palette'
 
 const STATUS_LABELS: Record<MyStatus, string> = {
   watching: 'Watching',
@@ -48,17 +49,7 @@ export default function Settings() {
     }
   }, [])
 
-  const handleExport = async () => {
-    if (!window.api) return
-    try {
-      const data = await window.api.db.exportData()
-      const path = await window.api.fs.selectSavePath('senpai-backup.json')
-      if (!path) return
-      await window.api.fs.writeFile(path, data)
-      await window.api.db.setAppState('last_export', new Date().toISOString())
-      toast('Library exported')
-    } catch { toast('Export failed') }
-  }
+  const handleExport = () => exportBackup(toast)
 
   const handleExportMAL = async () => {
     if (!window.api) return

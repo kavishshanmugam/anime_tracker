@@ -1,8 +1,12 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useSearch } from '@/hooks/useSearch'
 import { displayTitle } from '@/lib/title'
 import { anilistPath } from '@/lib/watch'
+import { useLibrary } from '@/hooks/useLibrary'
+import { useToast } from '@/hooks/useToast'
+import type { ScheduleRow } from '@/lib/upnext'
+import { ACTIONS, continueActions, filterActions, type PaletteAction } from '@/lib/palette'
 
 interface CommandPaletteProps {
   open: boolean
@@ -12,8 +16,20 @@ interface CommandPaletteProps {
 export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const [selectedIndex, setSelectedIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLUListElement>(null)
   const navigate = useNavigate()
   const { query, setQuery, results, loading } = useSearch()
+  const { entries } = useLibrary()
+  const { toast } = useToast()
+  const [schedule, setSchedule] = useState<ScheduleRow[]>([])
+
+  // Actions first (all of them until you type, then the ones matching), anime results under them.
+  const actions = useMemo(
+    () => open ? filterActions([...continueActions(entries, schedule), ...ACTIONS], query) : [],
+    [open, entries, schedule, query],
+  )
+  const shown = loading ? [] : results
+  const count = actions.length + shown.length
 
   useEffect(() => {
     if (open) {
@@ -21,12 +37,25 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
       setSelectedIndex(0)
       // ponytail: raf to wait for mount
       requestAnimationFrame(() => inputRef.current?.focus())
+      // Which episodes have aired, for "Continue watching" (same window as Home's Up Next).
+      const from = new Date(Date.now() - 400 * 86_400_000).toISOString()
+      const to = new Date(Date.now() + 120 * 86_400_000).toISOString()
+      window.api?.db.getAiringSchedule(from, to).then(rows => setSchedule(rows as ScheduleRow[])).catch(() => {})
     }
   }, [open])
 
   useEffect(() => {
     setSelectedIndex(0)
-  }, [results])
+  }, [results, query])
+
+  useEffect(() => {
+    listRef.current?.querySelector('[data-selected]')?.scrollIntoView({ block: 'nearest' })
+  }, [selectedIndex])
+
+  const runAction = (a: PaletteAction) => {
+    onClose()
+    Promise.resolve().then(() => a.run({ navigate, library: entries, toast })).catch(() => toast(`"${a.label}" failed`))
+  }
 
   const go = useCallback(
     (a: { id: number; anilist_id: number | null }) => {
@@ -43,13 +72,13 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
       onClose()
     } else if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setSelectedIndex((i) => Math.min(i + 1, results.length - 1))
+      setSelectedIndex((i) => Math.min(i + 1, count - 1))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       setSelectedIndex((i) => Math.max(i - 1, 0))
-    } else if (e.key === 'Enter' && results[selectedIndex]) {
-      const r = results[selectedIndex]
-      go(r)
+    } else if (e.key === 'Enter') {
+      if (selectedIndex < actions.length) runAction(actions[selectedIndex])
+      else if (shown[selectedIndex - actions.length]) go(shown[selectedIndex - actions.length])
     }
   }
 
@@ -75,17 +104,31 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search anime..."
+            placeholder="Search anime or type a command..."
             className="flex-1 bg-transparent px-3 py-4 text-sm text-text-1 placeholder:text-text-3 focus:outline-none"
           />
           <kbd className="rounded bg-bg-2 px-1.5 py-0.5 font-mono text-xs text-text-3">Esc</kbd>
         </div>
 
-        <ul className="max-h-96 overflow-y-auto p-2">
+        <ul ref={listRef} className="max-h-96 overflow-y-auto p-2">
+          {actions.map((a, i) => (
+            <li key={a.id}>
+              <button
+                onClick={() => runAction(a)}
+                data-selected={i === selectedIndex || undefined}
+                className={`flex w-full items-baseline gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                  i === selectedIndex ? 'bg-bg-2 text-text-1' : 'text-text-2 hover:bg-bg-2'
+                }`}
+              >
+                <span className="shrink-0 font-medium text-text-1">{a.label}</span>
+                {a.hint && <span className="truncate text-xs text-text-3">{a.hint}</span>}
+              </button>
+            </li>
+          ))}
           {loading && (
             <li className="px-3 py-6 text-center text-sm text-text-3">Searching...</li>
           )}
-          {!loading && query && results.length === 0 && (
+          {!loading && query && count === 0 && (
             <li className="px-3 py-6 text-center text-sm text-text-3">No results found</li>
           )}
           {!loading &&
@@ -93,8 +136,9 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
               <li key={anime.id}>
                 <button
                   onClick={() => go(anime)}
+                  data-selected={i + actions.length === selectedIndex || undefined}
                   className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
-                    i === selectedIndex ? 'bg-bg-2 text-text-1' : 'text-text-2 hover:bg-bg-2'
+                    i + actions.length === selectedIndex ? 'bg-bg-2 text-text-1' : 'text-text-2 hover:bg-bg-2'
                   }`}
                 >
                   {anime.cover_url ? (

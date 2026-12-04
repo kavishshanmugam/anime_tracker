@@ -92,6 +92,11 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.on('media-key', fn)
       return () => { ipcRenderer.removeListener('media-key', fn) }
     },
+    onOpenPalette: (callback: () => void) => {
+      const fn = () => callback()
+      ipcRenderer.on('open-palette', fn)
+      return () => { ipcRenderer.removeListener('open-palette', fn) }
+    },
     onDeepLink: (callback: (url: string) => void) => {
       ipcRenderer.removeAllListeners('deep-link')
       ipcRenderer.on('deep-link', (_event, url) => callback(url))

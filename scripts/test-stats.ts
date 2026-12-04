@@ -1,6 +1,9 @@
 // Tests for the stats branch: streaks, year in review, command palette, update check. Run: npm run test:stats
 import assert from 'node:assert/strict'
 import { dayKey, streaks, wrapped, parseGenres, type WrappedShow, type WrappedRows } from '../src/lib/stats'
+import { ACTIONS, continueActions, filterActions } from '../src/lib/palette'
+import { NAV } from '../src/lib/nav'
+import type { AnimeWithEntry } from '../src/types'
 
 let passed = 0, failed = 0
 function test(name: string, fn: () => void) {
@@ -95,6 +98,63 @@ test('parseGenres: JSON array, comma list, junk', () => {
   assert.deepEqual(parseGenres('["A","B"]'), ['A', 'B'])
   assert.deepEqual(parseGenres('A, B,'), ['A', 'B'])
   assert.deepEqual(parseGenres(null), [])
+})
+
+console.log('\n[Command palette]')
+const lib = (id: number, o: { status?: string; progress?: number; last?: string; total?: number; airing?: string } = {}): AnimeWithEntry => ({
+  id, title: `Show ${id}`, title_en: null, mal_id: null, airing_status: o.airing ?? 'FINISHED', episodes_total: o.total ?? 12,
+  entry: { my_status: o.status ?? 'watching', progress: o.progress ?? 0, last_watched_at: o.last ?? null },
+} as AnimeWithEntry)
+test('empty query keeps every action, in order', () => {
+  assert.deepEqual(filterActions(ACTIONS, ''), ACTIONS)
+  assert.deepEqual(filterActions(ACTIONS, '   '), ACTIONS)
+})
+test('filters by case-insensitive substring of the label', () => {
+  assert.deepEqual(filterActions(ACTIONS, 'SURPR').map(a => a.id), ['surprise'])
+  assert.deepEqual(filterActions(ACTIONS, ' sync ').map(a => a.id), ['sync'])
+  assert.deepEqual(filterActions(ACTIONS, 'backup').map(a => a.id), ['export'])
+  assert.deepEqual(filterActions(ACTIONS, 'zzz'), [])
+})
+test('registry: every main page plus Stats, Year in review, Settings; unique ids', () => {
+  const ids = ACTIONS.map(a => a.id)
+  assert.equal(new Set(ids).size, ids.length)
+  for (const to of [...NAV.map(n => n.to), '/stats', '/wrapped', '/settings']) assert.ok(ids.includes(`go:${to}`), to)
+  for (const id of ['surprise', 'sync', 'export']) assert.ok(ids.includes(id), id)
+  assert.deepEqual(filterActions(ACTIONS, 'go to').length, NAV.length + 3)
+})
+test('page actions navigate to their route', () => {
+  const went: string[] = []
+  ACTIONS.find(a => a.id === 'go:/wrapped')!.run({ navigate: to => went.push(to), library: [], toast: () => {} })
+  assert.deepEqual(went, ['/wrapped'])
+})
+test('Surprise me opens a Plan to Watch show by local id, or says there is none', () => {
+  const went: string[] = [], said: string[] = []
+  const ctx = (library: AnimeWithEntry[]) => ({ navigate: (to: string) => went.push(to), library, toast: (m: string) => said.push(m) })
+  const surprise = ACTIONS.find(a => a.id === 'surprise')!
+  surprise.run(ctx([lib(1), lib(7, { status: 'plan_to_watch' })]))
+  assert.deepEqual(went, ['/anime/7'])
+  surprise.run(ctx([lib(1)]))
+  assert.equal(went.length, 1); assert.equal(said.length, 1)
+})
+test('Continue watching: most recently watched first, next episode, capped, only shows with something to watch', () => {
+  const acts = continueActions([
+    lib(1, { progress: 3, last: '2026-11-01T10:00:00Z' }),
+    lib(2, { progress: 5, last: '2026-12-01T10:00:00Z' }),
+    lib(3, { progress: 12, last: '2026-12-03T10:00:00Z' }), // finished all 12
+    lib(4, { status: 'on_hold', progress: 1, last: '2026-12-03T10:00:00Z' }),
+    lib(5, { progress: 0, last: '2026-10-01T10:00:00Z' }),
+    lib(6, { progress: 1, last: '2026-09-01T10:00:00Z' }),
+  ], [], Date.parse('2026-12-04T00:00:00Z'))
+  assert.deepEqual(acts.map(a => a.label), ['Continue watching Show 2 — Ep 6', 'Continue watching Show 1 — Ep 4', 'Continue watching Show 5 — Ep 1'])
+  const went: string[] = []
+  acts[0].run({ navigate: to => went.push(to), library: [], toast: () => {} })
+  assert.ok(went[0].startsWith('/watch/2/6?'), went[0])
+  assert.deepEqual(filterActions(acts, 'show 1').map(a => a.id), ['continue:1'])
+})
+test('Continue watching skips an airing show whose next episode is not out yet', () => {
+  const now = Date.parse('2026-12-04T00:00:00Z')
+  const schedule = [{ anime_id: 1, episode: 4, airing_at: '2026-12-06T00:00:00Z' }]
+  assert.deepEqual(continueActions([lib(1, { progress: 3, airing: 'RELEASING' })], schedule, now), [])
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)
