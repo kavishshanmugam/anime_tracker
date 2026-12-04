@@ -9,7 +9,7 @@ import { stripHtml } from '@/lib/watch'
 import { progressAfterWatching } from '@/lib/progress'
 import { clearResume, fmtTime, getResume, loadResume, setResume } from '@/lib/resume'
 import { displayTitle } from '@/lib/title'
-import { STILL_WATCHING_AFTER, bingeStep, shouldAskStillWatching } from '@/lib/player'
+import { SLEEP_CHOICES, STILL_WATCHING_AFTER, bingeStep, shouldAskStillWatching, sleepChoiceLabel, sleepDue, sleepRemaining, startSleep, type SleepChoice, type SleepTimer } from '@/lib/player'
 import { announceCompleted } from '@/components/FinishedModal'
 
 const MAX_AUTO_SWITCHES = 3
@@ -94,6 +94,32 @@ export default function Watch() {
   // "Still watching?": episodes auto-advanced in a row without any input (this page instance lives across episodes).
   const bingeRef = useRef(0)
   const [stillWatching, setStillWatching] = useState(false)
+  // Sleep timer: when it fires the video is paused and autoplay stops. Not remembered between visits.
+  const [sleep, setSleep] = useState<SleepTimer>({ mode: 'off' })
+  const [sleepChoice, setSleepChoice] = useState<SleepChoice>('off')
+  const [sleepLeft, setSleepLeft] = useState<number | null>(null)
+  const sleepRef = useRef<SleepTimer>(sleep)
+  sleepRef.current = sleep
+  const chooseSleep = useCallback((c: SleepChoice) => { setSleepChoice(c); setSleep(startSleep(c, Date.now())) }, [])
+  const fireSleep = useCallback(() => {
+    sleepRef.current = { mode: 'off' }
+    setSleep({ mode: 'off' })
+    setSleepChoice('off')
+    countdownCancelledRef.current = true
+    setCountdown(null)
+    setStillWatching(false)
+    let wid: number | null = null
+    try { wid = webviewRef.current?.getWebContentsId() ?? null } catch { /* no webview */ }
+    if (wid != null) window.api.stream.player(wid, { type: 'pause' }).catch(() => {})
+    setNotice('Sleep timer: playback paused')
+  }, [])
+  useEffect(() => {
+    if (sleep.mode !== 'time') { setSleepLeft(null); return }
+    const tick = () => { if (sleepDue(sleep, Date.now(), false)) fireSleep(); else setSleepLeft(sleepRemaining(sleep, Date.now())) }
+    tick()
+    const t = setInterval(tick, 1000)
+    return () => clearInterval(t)
+  }, [sleep, fireSleep])
   useEffect(() => {
     const onInput = () => { bingeRef.current = bingeStep(bingeRef.current, 'input') }
     const events = ['keydown', 'pointerdown', 'wheel'] as const
@@ -372,7 +398,9 @@ export default function Watch() {
       }
       // Autoplay: start the next-episode countdown at the end (or when the outro starts, if auto-skip is on).
       const ended = info.duration - info.time < 2
-      if (prefsRef.current.autoplay && hasNextEp && !countdownCancelledRef.current && (ended || outro)) {
+      if (sleepDue(sleepRef.current, Date.now(), ended)) fireSleep()
+      // "Sleep at the end of this episode" also holds back the outro countdown.
+      if (prefsRef.current.autoplay && hasNextEp && !countdownCancelledRef.current && sleepRef.current.mode !== 'episode' && (ended || outro)) {
         // Several episodes in a row with nobody touching anything: ask instead of playing on.
         if (shouldAskStillWatching(bingeRef.current)) { countdownCancelledRef.current = true; setStillWatching(true) }
         else setCountdown(c => c ?? COUNTDOWN)
@@ -394,7 +422,7 @@ export default function Watch() {
       setNearEnd(info.duration - info.time < 30)
     }, 1500)
     return () => clearInterval(timer)
-  }, [skips, onEpisodePage, markWatched, savePrefs, changeAudio, id, epNum, totalEps])
+  }, [skips, onEpisodePage, markWatched, savePrefs, changeAudio, fireSleep, id, epNum, totalEps])
 
   // Next-episode countdown.
   useEffect(() => {
@@ -781,7 +809,10 @@ export default function Watch() {
               <button onClick={openInBrowser} className={toolBtn} title="Open this episode's page in your normal browser">Open in browser</button>
               {/* Less-used controls */}
               <div className="relative">
-                <button onClick={() => setMoreMenu(v => !v)} className={toolBtn}>More ▾</button>
+                <button onClick={() => setMoreMenu(v => !v)} className={`${toolBtn} ${sleep.mode !== 'off' ? '!border-accent !text-accent' : ''}`}
+                  title={sleep.mode !== 'off' ? 'Sleep timer is on' : undefined}>
+                  {sleep.mode === 'time' ? `☾ ${fmtTime(sleepLeft ?? 0)} · ` : sleep.mode === 'episode' ? '☾ End of episode · ' : ''}More ▾
+                </button>
                 {moreMenu && (
                   <div className="absolute left-0 z-40 mt-1 w-64 rounded-card border border-border bg-bg-1 p-1 shadow-2xl">
                     <button onClick={() => savePrefs({ ...prefsRef.current, autoplay: !prefs.autoplay })} className={menuRow}
@@ -793,6 +824,14 @@ export default function Watch() {
                     <div className="my-1 border-t border-border" />
                     <button onClick={() => { setMoreMenu(false); togglePip() }} className={menuRow}>Picture-in-picture <span className="text-xs text-text-3">I</span></button>
                     <button onClick={() => { setMoreMenu(false); takeScreenshot() }} className={menuRow}>Screenshot this frame <span className="text-xs text-text-3">C</span></button>
+                    <div className="my-1 border-t border-border" />
+                    <p className="px-3 pb-1 pt-1.5 text-[11px] font-bold uppercase tracking-wide text-text-3">
+                      Sleep timer{sleep.mode === 'time' && sleepLeft != null ? ` · ${fmtTime(sleepLeft)} left` : ''}
+                    </p>
+                    {SLEEP_CHOICES.map(c => (
+                      <button key={c} onClick={() => { setMoreMenu(false); chooseSleep(c) }}
+                        className={`${menuRow} ${c === sleepChoice ? '!text-accent' : ''}`}>{sleepChoiceLabel(c)}{c === sleepChoice && <span className="text-xs">✓</span>}</button>
+                    ))}
                   </div>
                 )}
               </div>

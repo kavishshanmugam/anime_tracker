@@ -411,6 +411,15 @@ export function playerHook() {
     } catch (e: any) { out.error = String((e && e.message) || e) }
     return out
   }
+  /** Pause, or toggle play/pause. Returns whether the video is paused afterwards. */
+  S.playPause = (pauseOnly: boolean) => {
+    const v = (S.video as HTMLVideoElement | null) || findVideo()
+    if (!v) return null
+    if (pauseOnly || !v.paused) { v.pause(); return true }
+    const p = v.play()
+    if (p && p.catch) p.catch(() => {})
+    return false
+  }
   S.setSubs = (i: number) => {
     const v = S.video as HTMLVideoElement | null
     const c = v && captions(v)

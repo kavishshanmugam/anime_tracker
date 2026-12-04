@@ -5,7 +5,7 @@ import { pngFromDataUrl, rectInTop, savePng, screenshotFileName } from '../elect
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { STILL_WATCHING_AFTER, bingeStep, shouldAskStillWatching } from '../src/lib/player'
+import { STILL_WATCHING_AFTER, bingeStep, shouldAskStillWatching, sleepDue, sleepRemaining, startSleep } from '../src/lib/player'
 import { VO_CLEAR, VO_PINNED, VO_PIN_VIDEO, voListen } from '../electron/stream-resolver'
 
 let passed = 0, failed = 0
@@ -112,6 +112,28 @@ test('any input starts the count over', () => {
 test('custom limit', () => {
   assert.equal(shouldAskStillWatching(1, 1), true)
   assert.equal(shouldAskStillWatching(0, 1), false)
+})
+
+console.log('sleep timer')
+test('off never fires', () => {
+  const t = startSleep('off', 1000)
+  assert.equal(sleepDue(t, 9e15, true), false)
+  assert.equal(sleepRemaining(t, 0), null)
+})
+test('timed: fires when the minutes are up, shows the time left', () => {
+  const t = startSleep(15, 1_000_000)
+  assert.deepEqual(t, { mode: 'time', until: 1_000_000 + 15 * 60_000 })
+  assert.equal(sleepRemaining(t, 1_000_000), 900)
+  assert.equal(sleepRemaining(t, 1_000_000 + 60_500), 840) // rounds up: 839.5 s left
+  assert.equal(sleepDue(t, 1_000_000 + 15 * 60_000 - 1, true), false) // an episode ending early doesn't fire it
+  assert.equal(sleepDue(t, 1_000_000 + 15 * 60_000, false), true)
+  assert.equal(sleepRemaining(t, 1_000_000 + 99 * 60_000), 0)
+})
+test('end of this episode: fires only when the episode ends', () => {
+  const t = startSleep('episode', 0)
+  assert.equal(sleepDue(t, 9e15, false), false)
+  assert.equal(sleepDue(t, 0, true), true)
+  assert.equal(sleepRemaining(t, 0), null)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

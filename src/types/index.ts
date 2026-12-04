@@ -288,6 +288,8 @@ export interface ElectronAPI {
       (webContentsId: number, cmd: { type: 'seek'; time: number }): Promise<boolean | null>
       (webContentsId: number, cmd: { type: 'fullscreen' }): Promise<boolean | null>
       (webContentsId: number, cmd: { type: 'videoOnly'; on: boolean }): Promise<boolean | null>
+      /** Resolves true when the video is paused afterwards. */
+      (webContentsId: number, cmd: { type: 'pause' | 'playpause' }): Promise<boolean | null>
       /** 'on' | 'off' | 'error: …'; null = no video. */
       (webContentsId: number, cmd: { type: 'pip' }): Promise<string | null>
     }

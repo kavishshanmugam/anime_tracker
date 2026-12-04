@@ -10,3 +10,22 @@ export const bingeStep = (count: number, event: 'auto' | 'input'): number => (ev
 
 /** After `limit` hands-off episodes the next auto-advance is replaced by a "Still watching?" prompt. */
 export const shouldAskStillWatching = (count: number, limit = STILL_WATCHING_AFTER): boolean => count >= limit
+
+// ---------- Sleep timer ----------
+
+export type SleepTimer = { mode: 'off' } | { mode: 'episode' } | { mode: 'time'; until: number }
+export type SleepChoice = 'off' | 'episode' | number // number = minutes
+export const SLEEP_CHOICES: SleepChoice[] = ['off', 'episode', 15, 30, 60]
+
+export const startSleep = (choice: SleepChoice, now: number): SleepTimer =>
+  choice === 'off' || choice === 'episode' ? { mode: choice } : { mode: 'time', until: now + choice * 60_000 }
+
+/** Should it fire now? `episodeEnded` = the video has reached its end. */
+export const sleepDue = (t: SleepTimer, now: number, episodeEnded: boolean): boolean =>
+  t.mode === 'time' ? now >= t.until : t.mode === 'episode' && episodeEnded
+
+/** Seconds left on a timed sleep (null for off / end-of-episode). */
+export const sleepRemaining = (t: SleepTimer, now: number): number | null =>
+  t.mode === 'time' ? Math.max(0, Math.ceil((t.until - now) / 1000)) : null
+
+export const sleepChoiceLabel = (c: SleepChoice): string => (c === 'off' ? 'Off' : c === 'episode' ? 'End of this episode' : `${c} minutes`)

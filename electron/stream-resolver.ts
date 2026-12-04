@@ -190,6 +190,8 @@ type PlayerCommand =
   | { type: 'fullscreen' }
   | { type: 'videoOnly'; on: boolean }
   | { type: 'pip' }
+  | { type: 'pause' }
+  | { type: 'playpause' }
 
 function playerScript(cmd: PlayerCommand): string | null {
   switch (cmd?.type) {
@@ -222,6 +224,8 @@ function playerScript(cmd: PlayerCommand): string | null {
     }
     case 'fullscreen': return `window.__senpai.fullscreen()`
     case 'pip': return `window.__senpai.pip()`
+    case 'pause': return `window.__senpai.playPause(true)`
+    case 'playpause': return `window.__senpai.playPause(false)`
   }
   return null
 }
@@ -292,7 +296,7 @@ export async function takeScreenshot(wcId: number, meta: { show?: unknown; ep?: 
 }
 
 /** Commands that need user activation in the page (fullscreen, PiP) or may start playback (seek) — never the state poll. */
-const GESTURE: PlayerCommand['type'][] = ['fullscreen', 'seek', 'pip']
+const GESTURE: PlayerCommand['type'][] = ['fullscreen', 'seek', 'pip', 'playpause']
 export function playerCommand(wcId: number, cmd: PlayerCommand) {
   if (cmd?.type === 'videoOnly') return videoOnly(wcId, cmd.on === true)
   const script = playerScript(cmd)
