@@ -9,6 +9,7 @@ import type { MyStatus } from '@/types'
 import SourcesSettings from '@/components/SourcesSettings'
 import AccountsSettings from '@/components/AccountsSettings'
 import { exportBackup } from '@/lib/palette'
+import { useUpdate } from '@/hooks/useUpdate'
 
 const STATUS_LABELS: Record<MyStatus, string> = {
   watching: 'Watching',
@@ -378,18 +379,76 @@ export default function Settings() {
 
       </>)}
 
-      {tab === 'about' && (
+      {tab === 'about' && (<>
       <section className="space-y-1">
         <h2 className="font-display text-base font-semibold text-text-1">About</h2>
         <p className="text-sm text-text-2">Senpai - Anime Tracker</p>
         <p className="text-xs text-text-3">A desktop app for tracking your anime watching habits.</p>
       </section>
-      )}
+      <UpdatesSettings />
+      </>)}
     </div>
   )
 }
 
 type SettingsTab = 'profile' | 'playback' | 'sources' | 'accounts' | 'library' | 'about'
+
+function UpdatesSettings() {
+  const { state, check, install } = useUpdate()
+  if (!state) return null
+  const busy = state.status === 'checking' || state.status === 'downloading'
+  const mb = (n: number) => `${(n / 1_048_576).toFixed(1)} MB`
+  const status =
+    state.status === 'checking' ? 'Checking…'
+    : state.status === 'downloading' ? 'Downloading…'
+    : state.status === 'error' ? state.message ?? 'Could not check for updates'
+    : state.status === 'ready' ? `Senpai ${state.latest} is downloaded and ready to install`
+    : state.available ? `Senpai ${state.latest} is available`
+    : state.latest ? 'You have the latest version'
+    : 'Not checked yet'
+  return (
+    <section className="space-y-3">
+      <h2 className="font-display text-base font-semibold text-text-1">Updates</h2>
+      <p className="text-sm text-text-2">
+        Current version <span className="font-mono text-text-1">{state.current}</span>
+        {state.latest && <> · latest <span className="font-mono text-text-1">{state.latest}</span></>}
+      </p>
+      <p className={`text-xs ${state.status === 'error' ? 'text-status-dropped' : 'text-text-3'}`}>
+        {status}{state.checkedAt && !busy ? ` · checked ${new Date(state.checkedAt).toLocaleTimeString()}` : ''}
+      </p>
+      {state.status === 'downloading' && state.progress && (
+        <div className="space-y-1">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-bg-2">
+            <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${Math.round((state.progress.received / state.progress.total) * 100)}%` }} />
+          </div>
+          <p className="text-center text-xs text-text-3">{mb(state.progress.received)} / {mb(state.progress.total)}</p>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button onClick={check} disabled={busy}
+          className="rounded-card border border-border px-4 py-2 text-sm text-text-2 hover:bg-bg-1 disabled:opacity-50">Check now</button>
+        {state.available && state.canInstall && (
+          <button onClick={install} disabled={busy}
+            className="rounded-card bg-accent px-4 py-2 text-sm font-medium text-text-1 hover:bg-accent-hover disabled:opacity-50">
+            {state.status === 'ready' ? 'Install…' : 'Download & install'}
+          </button>
+        )}
+      </div>
+      {state.available && !state.canInstall && (
+        <p className="text-xs text-text-3">This release has no installer attached; get it from the project's GitHub releases page.</p>
+      )}
+      {state.available && state.canInstall && (
+        <p className="text-xs text-text-3">
+          The installer is downloaded from GitHub and you are asked before it runs. It is not code-signed, so Windows may warn about it.
+        </p>
+      )}
+      {state.available && state.notes && (
+        // Release notes are shown as plain text on purpose (never rendered as HTML / Markdown).
+        <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-card border border-border bg-bg-1 p-3 font-body text-xs text-text-2">{state.notes}</pre>
+      )}
+    </section>
+  )
+}
 
 function PlaybackDefaults() {
   const [audio, setAudio] = useState<'sub' | 'dub'>('sub')

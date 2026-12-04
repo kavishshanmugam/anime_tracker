@@ -4,6 +4,7 @@ import fs from 'fs'
 import { initDatabase, registerAllHandlers, getAppState, setAppState } from './database'
 import { registerStreamHandlers, guardWebview, getEngine, flushStreamState, STREAM_PARTITION } from './stream-resolver'
 import { registerAccountHandlers } from './accounts'
+import { initUpdater } from './updater'
 
 const isDev = !app.isPackaged
 
@@ -193,6 +194,7 @@ app.whenReady().then(async () => {
   mainWindow?.webContents.on('render-process-gone', dropMediaKeys)
   mainWindow?.webContents.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) dropMediaKeys() }) // a reload; hash routes are in-place
   startExtensionServer()
+  initUpdater(() => mainWindow)
 })
 
 app.on('before-quit', () => {

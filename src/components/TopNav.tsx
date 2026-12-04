@@ -8,6 +8,7 @@ import { loadProfile, useProfile } from '@/hooks/useProfile'
 import { Avatar } from './ProfileSettings'
 
 import { NAV } from '@/lib/nav'
+import { useUpdate } from '@/hooks/useUpdate'
 
 export { NAV }
 // Airing sync runs once per app session (TopNav mounts on several pages).
@@ -40,6 +41,7 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
   const { notifications, unreadCount, addNotification, markAllRead, clearAll } = useNotifications()
   const close = () => setMenu(null)
   const profile = useProfile()
+  const update = useUpdate()
   const bellRef = useOutside(menu === 'bell', close)
 
   useEffect(close, [location.pathname])
@@ -103,6 +105,12 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
         <div className="min-w-2 flex-1" />
 
         <div className="flex shrink-0 items-center gap-1">
+          {update.available && (
+            <button onClick={() => navigate('/settings?tab=about')} title={`Senpai ${update.latest} is available — open Settings to install it`}
+              className="mr-1 whitespace-nowrap rounded-full border border-accent/40 bg-accent/10 px-3 py-1 text-xs font-semibold text-accent transition-colors hover:bg-accent/20">
+              Update available
+            </button>
+          )}
           {/* Search: a real box on wide windows, an icon on narrow ones */}
           <button onClick={() => setPaletteOpen(true)} title="Search any anime or run a command (Ctrl+K)"
             className="mr-1 hidden h-9 w-56 items-center gap-2 rounded-full border border-border bg-black/30 px-3 text-sm text-text-3 transition-colors hover:border-accent hover:text-text-1 xl:flex">

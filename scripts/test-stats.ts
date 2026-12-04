@@ -1,5 +1,10 @@
 // Tests for the stats branch: streaks, year in review, command palette, update check. Run: npm run test:stats
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import { compareVersions, isNewer, isAllowedDownloadUrl, safeAssetName, pickInstaller, download, type Installer } from '../electron/updater'
 import { dayKey, streaks, wrapped, parseGenres, type WrappedShow, type WrappedRows } from '../src/lib/stats'
 import { ACTIONS, continueActions, filterActions } from '../src/lib/palette'
 import { NAV } from '../src/lib/nav'
@@ -157,5 +162,161 @@ test('Continue watching skips an airing show whose next episode is not out yet',
   assert.deepEqual(continueActions([lib(1, { progress: 3, airing: 'RELEASING' })], schedule, now), [])
 })
 
-console.log(`\n${passed} passed, ${failed} failed`)
-process.exit(failed ? 1 : 0)
+console.log('\n[Update check]')
+test('compareVersions: plain, v-prefix, multi-digit parts', () => {
+  assert.ok(compareVersions('1.2.3', '1.2.3') === 0)
+  assert.ok(compareVersions('v1.2.4', '1.2.3')! > 0)
+  assert.ok(compareVersions('1.2.3', 'v1.3.0')! < 0)
+  assert.ok(compareVersions('0.10.0', '0.9.9')! > 0) // numeric, not string, comparison
+  assert.ok(compareVersions('2.0.0', '1.99.99')! > 0)
+  assert.ok(compareVersions(' v1.0.0 ', '1.0.0+build.5') === 0) // build metadata is ignored
+})
+test('compareVersions: pre-releases sort before their release, and among themselves', () => {
+  assert.ok(compareVersions('1.0.0-beta', '1.0.0')! < 0)
+  assert.ok(compareVersions('1.0.0', '1.0.0-rc.1')! > 0)
+  assert.ok(compareVersions('1.0.0-alpha', '1.0.0-beta')! < 0)
+  assert.ok(compareVersions('1.0.0-beta.2', '1.0.0-beta.10')! < 0)
+  assert.ok(compareVersions('1.0.0-beta', '1.0.0-beta.1')! < 0)
+  assert.ok(compareVersions('1.0.0-1', '1.0.0-alpha')! < 0)
+  assert.ok(compareVersions('1.0.1-beta', '1.0.0')! > 0)
+})
+test('compareVersions / isNewer: malformed input is never "newer"', () => {
+  for (const bad of ['', 'latest', '1.2', '1.2.3.4', 'v', '1.2.x', '1.0.0-', '-1.0.0', '1..0', 'release-1.2.3', null, undefined, 123, {}]) {
+    assert.equal(compareVersions(bad, '1.0.0'), null, String(bad))
+    assert.equal(compareVersions('1.0.0', bad), null, String(bad))
+    assert.equal(isNewer(bad, '0.0.1'), false, String(bad))
+    assert.equal(isNewer('9.9.9', bad), false, String(bad))
+  }
+  assert.equal(isNewer('v0.2.0', '0.1.0'), true)
+  assert.equal(isNewer('0.1.0', '0.1.0'), false)
+  assert.equal(isNewer('0.1.0-beta', '0.1.0'), false)
+  assert.equal(isNewer('0.0.9', '0.1.0'), false)
+})
+test('isAllowedDownloadUrl: only https github.com and *.githubusercontent.com', () => {
+  for (const ok of [
+    'https://github.com/kavishshanmugam/anime_tracker/releases/download/v1.0.0/Senpai.Setup.1.0.0.exe',
+    'https://objects.githubusercontent.com/github-production-release-asset/1/abc?sig=x',
+    'https://release-assets.githubusercontent.com/x', 'https://GITHUB.com/x',
+  ]) assert.equal(isAllowedDownloadUrl(ok), true, ok)
+  for (const bad of [
+    'http://github.com/x', 'ftp://github.com/x', 'file:///C:/x.exe',
+    'https://github.com.evil.com/x', 'https://evilgithubusercontent.com/x', 'https://githubusercontent.com.evil.com/x',
+    'https://notgithub.com/x', 'https://api.github.com/x', 'https://gist.github.com/x', 'https://githubusercontent.com/x',
+    'https://github.com@evil.com/x', 'https://evil.com/github.com', 'https://evil.com/?h=.githubusercontent.com', 'https://evil.com#.githubusercontent.com',
+    'https://user:pw@github.com/x', 'https://github.com:8443/x', 'https://github.com./x', 'https://x.githubusercontent.com./x',
+    '//github.com/x', 'github.com/x', '', null, undefined, 5,
+  ]) assert.equal(isAllowedDownloadUrl(bad), false, String(bad))
+  // A backslash is a path separator to the URL parser fetch itself uses, so this really is github.com (path "/@evil.com/x").
+  assert.equal(new URL('https://github.com\\@evil.com/x').hostname, 'github.com')
+  assert.equal(isAllowedDownloadUrl('https://github.com\\@evil.com/x'), true)
+  assert.equal(pickInstaller([{ name: 'a.exe', size: 1, browser_download_url: 'https://github.com\\@evil.com/x' }])!.url, 'https://github.com/@evil.com/x')
+})
+test('safeAssetName: .exe only, no paths, no odd characters, no device names', () => {
+  assert.equal(safeAssetName('Senpai.Setup.1.2.0.exe'), 'Senpai.Setup.1.2.0.exe')
+  assert.equal(safeAssetName('Senpai Setup 1.2.0.EXE'), 'Senpai Setup 1.2.0.EXE')
+  assert.equal(safeAssetName('..\\..\\Start Menu\\evil.exe'), 'evil.exe')
+  assert.equal(safeAssetName('../../evil.exe'), 'evil.exe')
+  assert.equal(safeAssetName('C:\\Windows\\x.exe'), 'x.exe')
+  assert.equal(safeAssetName('a<b>|"c*?.exe'), 'a_b___c__.exe')
+  assert.equal(safeAssetName('sén pai\u202Egnp.exe'), 's_n pai_gnp.exe')
+  assert.equal(safeAssetName('...hidden.exe'), 'hidden.exe')
+  assert.equal(safeAssetName('x'.repeat(200) + '.exe')!.length, 120)
+  for (const bad of ['Senpai.zip', 'setup.exe.txt', 'setup.exe ', 'setup.exe.', '.exe', '..exe', 'exe', '', 'x.exe:stream', 'a.exe/', 'CON.exe', 'nul.exe', 'com1.exe', 'LPT9.setup.exe', 'x'.repeat(300) + '.exe', null, undefined, 7])
+    assert.equal(safeAssetName(bad), null, String(bad))
+})
+test('pickInstaller: first usable .exe; bad host, size or name is skipped', () => {
+  const url = 'https://github.com/o/r/releases/download/v1/Senpai.Setup.exe'
+  const sha = 'a'.repeat(64)
+  assert.deepEqual(pickInstaller([
+    { name: 'latest.yml', browser_download_url: url, size: 10 },
+    { name: 'Senpai.Setup.exe', browser_download_url: 'https://evil.com/Senpai.Setup.exe', size: 10 },
+    { name: 'Senpai.Setup.exe', browser_download_url: url, size: 400 * 1024 * 1024 }, // over the 300 MB cap
+    { name: 'Senpai.Setup.exe', browser_download_url: url, size: 0 },
+    { name: 'Senpai.Setup.exe', browser_download_url: url, size: 1234, digest: `sha256:${sha.toUpperCase()}` },
+  ]), { name: 'Senpai.Setup.exe', url, size: 1234, sha256: sha })
+  assert.equal(pickInstaller([{ name: 'a.exe', browser_download_url: url, size: 5, digest: 'md5:abc' }])!.sha256, null)
+  for (const none of [[], null, undefined, 'x', [null], [{}], [{ name: 'a.exe' }]]) assert.equal(pickInstaller(none), null)
+})
+
+async function downloadTests() {
+  const atest = async (name: string, fn: () => Promise<void>) => {
+    try { await fn(); passed++; console.log(`  ✓ ${name}`) } catch (e: any) { failed++; console.log(`  ✕ ${name}\n      ${e.message}`) }
+  }
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'senpai-test-'))
+  const body = Buffer.from('MZ fake installer bytes')
+  const sha256 = crypto.createHash('sha256').update(body).digest('hex')
+  const start = 'https://github.com/o/r/releases/download/v1/Setup.exe'
+  const cdn = 'https://release-assets.githubusercontent.com/asset/1?sig=abc'
+  const asset = (o: Partial<Installer> = {}): Installer => ({ name: 'Setup.exe', url: start, size: body.length, sha256, ...o })
+  const realFetch = globalThis.fetch
+  let asked: string[] = []
+  const serve = (routes: Record<string, () => Response>) => {
+    asked = []
+    globalThis.fetch = (async (url: any, init: any) => {
+      asked.push(String(url))
+      assert.equal(init?.redirect, 'manual') // redirects must never be followed automatically
+      const r = routes[String(url)]
+      if (!r) throw new Error(`unexpected request to ${url}`)
+      return r()
+    }) as typeof fetch
+  }
+  const redirect = (location: string) => () => new Response(null, { status: 302, headers: { location } })
+  const file = (b: Buffer = body) => () => new Response(b, { status: 200 })
+  const leftovers = () => fs.readdirSync(root).length
+
+  await atest('download: follows a GitHub redirect, writes the file into a fresh folder, reports progress', async () => {
+    serve({ [start]: redirect(cdn), [cdn]: file() })
+    const seen: number[] = []
+    const out = await download(asset(), root, (received, total) => { seen.push(received); assert.equal(total, body.length) })
+    assert.deepEqual(asked, [start, cdn])
+    assert.deepEqual(fs.readFileSync(out), body)
+    assert.equal(path.basename(out), 'Setup.exe')
+    assert.notEqual(path.dirname(out), root); assert.equal(path.dirname(path.dirname(out)), root)
+    assert.ok(seen.length >= 1)
+    fs.rmSync(path.dirname(out), { recursive: true })
+  })
+  await atest('download: relative redirects are resolved against the current hop', async () => {
+    serve({ [start]: redirect('/o/r/other'), 'https://github.com/o/r/other': file() })
+    fs.rmSync(path.dirname(await download(asset(), root)), { recursive: true })
+  })
+  for (const evil of ['https://github.com.evil.com/Setup.exe', 'https://evilgithubusercontent.com/Setup.exe', 'http://github.com/o/r/Setup.exe']) {
+    await atest(`download: refuses a redirect to ${evil} without requesting it`, async () => {
+      serve({ [start]: redirect(evil), [evil]: file() })
+      await assert.rejects(download(asset(), root), /not GitHub/)
+      assert.deepEqual(asked, [start])
+      assert.equal(leftovers(), 0)
+    })
+  }
+  await atest('download: refuses a first URL that is not GitHub', async () => {
+    serve({})
+    await assert.rejects(download(asset({ url: 'https://evil.com/Setup.exe' }), root), /not GitHub/)
+    assert.deepEqual(asked, [])
+  })
+  await atest('download: gives up on a redirect loop', async () => {
+    serve({ [start]: redirect(start) })
+    await assert.rejects(download(asset(), root), /Too many redirects/)
+    assert.ok(asked.length <= 6)
+  })
+  await atest('download: wrong size, wrong checksum and HTTP errors fail and leave nothing behind', async () => {
+    serve({ [start]: file(Buffer.concat([body, body])) })
+    await assert.rejects(download(asset(), root), /larger|size/)
+    serve({ [start]: file(body.subarray(0, 5)) })
+    await assert.rejects(download(asset(), root), /incomplete|size/)
+    serve({ [start]: file(Buffer.from(body.toString().replace('fake', 'evil'))) })
+    await assert.rejects(download(asset(), root), /checksum/)
+    serve({ [start]: () => new Response('nope', { status: 404 }) })
+    await assert.rejects(download(asset(), root), /HTTP 404/)
+    assert.equal(leftovers(), 0)
+  })
+  await atest('download: no published checksum → size check only', async () => {
+    serve({ [start]: file() })
+    fs.rmSync(path.dirname(await download(asset({ sha256: null }), root)), { recursive: true })
+  })
+  globalThis.fetch = realFetch
+  fs.rmSync(root, { recursive: true, force: true })
+}
+
+downloadTests().then(() => {
+  console.log(`\n${passed} passed, ${failed} failed`)
+  process.exit(failed ? 1 : 0)
+})

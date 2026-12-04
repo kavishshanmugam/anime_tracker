@@ -83,6 +83,16 @@ contextBridge.exposeInMainWorld('api', {
     logout: (service: 'anilist' | 'mal') => ipcRenderer.invoke('accounts:logout', service),
     syncAll: () => ipcRenderer.invoke('accounts:syncAll'),
   },
+  update: {
+    state: () => ipcRenderer.invoke('update:state'),
+    check: () => ipcRenderer.invoke('update:check'),
+    install: () => ipcRenderer.invoke('update:install'),
+    onState: (callback: (state: unknown) => void) => {
+      const fn = (_e: unknown, state: unknown) => callback(state)
+      ipcRenderer.on('update:state', fn)
+      return () => { ipcRenderer.removeListener('update:state', fn) }
+    },
+  },
   app: {
     getDataPath: () => ipcRenderer.invoke('app:getDataPath'),
     setFullscreen: (on: boolean) => ipcRenderer.invoke('app:setFullscreen', on),

@@ -35,6 +35,21 @@ export interface ResolveResult {
 export interface AccountView { clientId: string; connected: boolean; user: string | null; lastSync: number | null; lastError: string | null; expiresAt: number | null }
 export interface AccountsStatus { anilist: AccountView | null; mal: AccountView | null; anilistRedirect: string; malRedirect: string }
 
+/** Mirrors UpdateState in electron/updater.ts. */
+export interface UpdateState {
+  current: string
+  latest: string | null
+  available: boolean
+  /** The release has an installer the app is willing to download. */
+  canInstall: boolean
+  /** Release notes as written. Plain text: render as text, never as HTML. */
+  notes: string
+  status: 'idle' | 'checking' | 'downloading' | 'ready' | 'error'
+  message?: string
+  progress?: { received: number; total: number }
+  checkedAt?: number
+}
+
 export interface PlayerState {
   time: number
   duration: number
@@ -332,6 +347,14 @@ export interface ElectronAPI {
     login: (service: 'anilist' | 'mal') => Promise<{ ok: boolean; message: string }>
     logout: (service: 'anilist' | 'mal') => Promise<AccountsStatus>
     syncAll: () => Promise<AccountsStatus & { pushed: number }>
+  }
+  update: {
+    state: () => Promise<UpdateState>
+    /** Asks GitHub for the latest release. Never throws for offline / no release: see `status` and `message`. */
+    check: () => Promise<UpdateState>
+    /** Downloads the installer (progress arrives through onState), then asks with a native dialog before running it. */
+    install: () => Promise<UpdateState>
+    onState: (callback: (state: UpdateState) => void) => () => void
   }
   app: {
     getDataPath: () => Promise<string>
