@@ -15,6 +15,7 @@ import { airedFromMeta, getEpisodeFlags, getEpisodeMeta, withFlags, type Episode
 import { episodeTag } from '@/lib/player'
 import { latestAired, type ScheduleRow } from '@/lib/upnext'
 import WatchOrder from '@/components/WatchOrder'
+import Credits from '@/components/Credits'
 import { watchPath, stripHtml } from '@/lib/watch'
 import { displayTitle } from '@/lib/title'
 import { announceCompleted } from '@/components/FinishedModal'
@@ -53,7 +54,7 @@ export default function AnimeDetail() {
   const { toast } = useToast()
   const [synopsisExpanded, setSynopsisExpanded] = useState(false)
   const [epPage, setEpPage] = useState(0)
-  const [tab, setTab] = useState<'episodes' | 'order' | 'tracking' | 'more'>('episodes')
+  const [tab, setTab] = useState<'episodes' | 'order' | 'cast' | 'tracking' | 'more'>('episodes')
   const [actionsOpen, setActionsOpen] = useState(false)
   const [schedule, setSchedule] = useState<ScheduleRow[]>([])
   const [dubCount, setDubCount] = useState<number | null>(null)
@@ -435,6 +436,7 @@ export default function AnimeDetail() {
         <div className="flex gap-8">
           {tabBtn('episodes', listed && total && listed < total ? `Episodes (${listed} of ${total})` : listed ? `Episodes (${listed})` : 'Episodes')}
           {anime.anilist_id ? tabBtn('order', 'Watch Order') : null}
+          {anime.anilist_id ? tabBtn('cast', 'Characters & Staff') : null}
           {tabBtn('tracking', 'Your Tracking')}
           {tabBtn('more', 'More')}
         </div>
@@ -442,6 +444,7 @@ export default function AnimeDetail() {
 
       <div className="space-y-8 px-4 pt-6 lg:px-10">
         {tab === 'order' && anime.anilist_id && <WatchOrder anilistId={anime.anilist_id} />}
+        {tab === 'cast' && anime.anilist_id && <Credits anilistId={anime.anilist_id} />}
 
         {tab === 'episodes' && (
           listed > 0 ? (

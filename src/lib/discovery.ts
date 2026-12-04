@@ -76,6 +76,36 @@ export function trailerLink(trailer: { id?: unknown; site?: unknown } | null | u
   return null
 }
 
+export interface Person { id: number; name: string }
+export interface CharacterCredit { id: number; name: string; image: string | null; role: string; jp: Person | null; en: Person | null }
+export interface StaffCredit { id: number; name: string; image: string | null; role: string }
+export interface Credits { characters: CharacterCredit[]; staff: StaffCredit[] }
+const creditsCache = new Map<number, Promise<Credits>>()
+
+/** Top 25 characters (main first) with their Japanese / English voice actors, and the top 25 staff. Cached for the session. */
+export function getCredits(anilistId: number): Promise<Credits> {
+  let p = creditsCache.get(anilistId)
+  if (!p) {
+    const person = (v: any): Person | null => (v?.id ? { id: v.id, name: v.name?.full ?? 'Unknown' } : null)
+    p = gqlRaw(`query ($id: Int) { Media(id: $id, type: ANIME) {
+      characters(sort: [ROLE, RELEVANCE, ID], perPage: 25) { edges { role node { id name { full } image { medium } }
+        jp: voiceActors(language: JAPANESE, sort: [RELEVANCE, ID]) { id name { full } }
+        en: voiceActors(language: ENGLISH, sort: [RELEVANCE, ID]) { id name { full } } } }
+      staff(sort: [RELEVANCE, ID], perPage: 25) { edges { role node { id name { full } image { medium } } } } } }`, { id: anilistId })
+      .then(d => ({
+        characters: (d.Media?.characters?.edges ?? []).filter((e: any) => e?.node).map((e: any) => ({
+          id: e.node.id, name: e.node.name?.full ?? 'Unknown', image: e.node.image?.medium ?? null, role: e.role ?? '', jp: person(e.jp?.[0]), en: person(e.en?.[0]),
+        })),
+        staff: (d.Media?.staff?.edges ?? []).filter((e: any) => e?.node).map((e: any) => ({
+          id: e.node.id, name: e.node.name?.full ?? 'Unknown', image: e.node.image?.medium ?? null, role: e.role ?? '',
+        })),
+      }))
+    p.catch(() => creditsCache.delete(anilistId))
+    creditsCache.set(anilistId, p)
+  }
+  return p
+}
+
 export interface ShowExtras { trailer: TrailerLink | null; studio: { id: number; name: string } | null }
 const extrasCache = new Map<number, Promise<ShowExtras>>()
 
