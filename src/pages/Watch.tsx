@@ -82,7 +82,7 @@ export default function Watch() {
     try { wid = webviewRef.current?.getWebContentsId() ?? null } catch { /* no webview yet */ }
     if (wid == null) return
     const pinned = await window.api.stream.player(wid, { type: 'videoOnly', on }).catch(() => null)
-    if (on && !pinned) setNotice("Video only: couldn't find the video on this page yet — it applies once the video loads")
+    if (on && !pinned && videoOnlyRef.current) setNotice("Video only: couldn't find the video on this page yet — it applies once the video loads")
   }, [])
   const startedRef = useRef(false)
   const toggleFullscreenRef = useRef<() => void>(() => {})

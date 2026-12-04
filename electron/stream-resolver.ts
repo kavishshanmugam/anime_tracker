@@ -149,7 +149,16 @@ export const VO_PIN_VIDEO = `(() => {
 
 /** Turn "video only" on/off for the player webview. Returns whether the video is pinned now.
  *  Fails safe: if the frame holding the video can't be found or pinned, every change is undone. */
-export async function videoOnly(wcId: number, on: boolean): Promise<boolean> {
+// One at a time per webview, in the order requested: an "on" still searching for the video can never
+// finish after (and undo) a later "off".
+const voQueue = new Map<number, Promise<unknown>>()
+export function videoOnly(wcId: number, on: boolean): Promise<boolean> {
+  const next = (voQueue.get(wcId) ?? Promise.resolve()).then(() => applyVideoOnly(wcId, on), () => applyVideoOnly(wcId, on))
+  voQueue.set(wcId, next)
+  next.finally(() => { if (voQueue.get(wcId) === next) voQueue.delete(wcId) }).catch(() => {})
+  return next
+}
+async function applyVideoOnly(wcId: number, on: boolean): Promise<boolean> {
   const wc = streamWebview(wcId)
   if (!wc) return false
   const frames = liveFrames(wc)
