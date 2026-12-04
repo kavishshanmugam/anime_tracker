@@ -2,7 +2,7 @@
 // Run: npm run test:discovery
 import assert from 'node:assert/strict'
 import { buildBecauseShelves, pickRandom, pickSeeds, type RecNode } from '../src/lib/recommend'
-import { trailerLink } from '../src/lib/discovery'
+import { trailerLink, worksItems, type CardMedia } from '../src/lib/discovery'
 import type { AnimeWithEntry } from '../src/types'
 
 let passed = 0, failed = 0
@@ -129,6 +129,17 @@ test('whatever is accepted parses to https on the expected host', () => {
       assert.equal(parsed.protocol, 'https:'); assert.equal(parsed.host, h); assert.equal(parsed.username, '')
     }
   }
+})
+
+console.log('\n[Studio / staff pages]')
+const card = (id: number, o: Record<string, unknown> = {}) => ({ id, idMal: null, type: 'ANIME', isAdult: false, title: { romaji: `M${id}`, english: null }, ...o }) as unknown as CardMedia
+test('adult titles, manga and empty nodes are dropped', () => {
+  const out = worksItems([{ media: card(1) }, { media: card(2, { isAdult: true }) }, { media: card(3, { type: 'MANGA' }) }, { media: null }, { media: card(4, { type: undefined }) }])
+  assert.deepEqual(out.map(i => i.media.id), [1, 4])
+})
+test('one card per show; different roles are joined, repeats are not', () => {
+  const out = worksItems([{ media: card(1), role: 'as Eren' }, { media: card(2), role: null }, { media: card(1), role: 'Theme Song' }, { media: card(1), role: 'as Eren' }, { media: card(2), role: 'Director' }])
+  assert.deepEqual(out.map(i => [i.media.id, i.role]), [[1, 'as Eren · Theme Song'], [2, 'Director']])
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

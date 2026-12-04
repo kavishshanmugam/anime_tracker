@@ -1,4 +1,4 @@
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, Link } from 'react-router-dom'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useAnimeDetail } from '@/hooks/useAnimeDetail'
 import { useToast } from '@/hooks/useToast'
@@ -339,7 +339,9 @@ export default function AnimeDetail() {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-text-2">
               {anime.mean_score && <span className="font-semibold text-text-1">★ {anime.mean_score}%</span>}
               {infoPairs.filter(([l]) => l !== 'Score').map(([label, value]) => (
-                <span key={label}><span className="text-text-3">{label}</span> {value}</span>
+                <span key={label}><span className="text-text-3">{label}</span> {label === 'Studio' && extras?.studio
+                  ? <Link to={`/studio/${extras.studio.id}`} className="hover:text-accent hover:underline">{value}</Link>
+                  : value}</span>
               ))}
               {anime.airing_status && <span><span className="text-text-3">Status</span> {anime.airing_status === 'RELEASING' ? 'Airing' : anime.airing_status === 'FINISHED' ? 'Finished' : anime.airing_status === 'NOT_YET_RELEASED' ? 'Upcoming' : anime.airing_status}</span>}
               {dubOf(anime.mal_id, anime.airing_status) !== 'unknown' && (

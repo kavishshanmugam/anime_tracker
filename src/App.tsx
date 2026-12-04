@@ -17,6 +17,7 @@ const AnimeDetail = lazy(() => import('@/pages/AnimeDetail'))
 const Onboarding = lazy(() => import('@/pages/Onboarding'))
 const Seasonal = lazy(() => import('@/pages/Seasonal'))
 const BrowseAll = lazy(() => import('@/pages/BrowseAll'))
+const Works = lazy(() => import('@/pages/Works'))
 const Settings = lazy(() => import('@/pages/Settings'))
 const Watch = lazy(() => import('@/pages/Watch'))
 const Layout = lazy(() => import('@/components/Layout'))
@@ -59,6 +60,8 @@ function AppRoutes() {
         <Route path="/seasonal" element={<Suspense fallback={<LoadingFallback />}><Seasonal /></Suspense>} />
         <Route path="/browse" element={<Suspense fallback={<LoadingFallback />}><BrowseAll /></Suspense>} />
         <Route path="/anime/:id" element={<Suspense fallback={<LoadingFallback />}><AnimeDetail /></Suspense>} />
+        <Route path="/studio/:id" element={<Suspense fallback={<LoadingFallback />}><Works kind="studio" /></Suspense>} />
+        <Route path="/staff/:id" element={<Suspense fallback={<LoadingFallback />}><Works kind="staff" /></Suspense>} />
         <Route path="/settings" element={<Suspense fallback={<LoadingFallback />}><Settings /></Suspense>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

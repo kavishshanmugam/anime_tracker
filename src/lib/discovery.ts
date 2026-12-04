@@ -1,5 +1,63 @@
-// Show-page extras (trailer, studio id) from AniList — things the main media query / local DB don't carry.
+// Show-page extras (trailer, studio id) and the studio / staff pages — AniList data the main media query / local DB don't carry.
 import { gqlRaw } from './anilist'
+
+// ---------------- studio / staff pages ----------------
+
+export interface CardMedia {
+  id: number; idMal: number | null; type?: string | null; isAdult?: boolean | null; title: { romaji: string; english: string | null }
+  coverImage: { large: string; extraLarge: string | null }; description: string | null; meanScore: number | null
+  genres: string[]; format: string | null; status: string | null; episodes: number | null; seasonYear: number | null
+}
+export interface WorksItem { media: CardMedia; role?: string }
+export interface WorksPage { name: string; image: string | null; about: string; items: WorksItem[]; hasNext: boolean }
+export type WorksSort = 'POPULARITY_DESC' | 'START_DATE_DESC'
+
+const CARD = `id idMal type isAdult title { romaji english } coverImage { large extraLarge } description meanScore genres format status episodes seasonYear`
+
+/** One entry per anime (adult titles and non-anime dropped — these connections can't filter them server-side); roles for the same show are joined. */
+export function worksItems(raw: { media: CardMedia | null | undefined; role?: string | null }[]): WorksItem[] {
+  const byId = new Map<number, WorksItem>()
+  for (const { media, role } of raw) {
+    if (!media || media.isAdult || (media.type && media.type !== 'ANIME')) continue
+    const hit = byId.get(media.id)
+    if (!hit) byId.set(media.id, { media, role: role || undefined })
+    else if (role && !hit.role?.split(' · ').includes(role)) hit.role = hit.role ? `${hit.role} · ${role}` : role
+  }
+  return [...byId.values()]
+}
+
+export async function getStudioWorks(id: number, sort: WorksSort, page: number): Promise<WorksPage> {
+  const d = await gqlRaw(`query ($id: Int, $sort: [MediaSort], $page: Int) {
+    Studio(id: $id) { name media(sort: $sort, page: $page, perPage: 30) { pageInfo { hasNextPage } nodes { ${CARD} } } } }`, { id, sort: [sort], page })
+  if (!d.Studio) throw new Error('Studio not found')
+  return {
+    name: d.Studio.name, image: null, about: 'Studio',
+    items: worksItems((d.Studio.media?.nodes ?? []).map((media: CardMedia) => ({ media }))),
+    hasNext: !!d.Studio.media?.pageInfo?.hasNextPage,
+  }
+}
+
+/** A person's anime: voice roles ("as Character") first, then production credits. */
+export async function getStaffWorks(id: number, sort: WorksSort, page: number): Promise<WorksPage> {
+  const d = await gqlRaw(`query ($id: Int, $sort: [MediaSort], $page: Int) {
+    Staff(id: $id) { name { full } image { large } primaryOccupations
+      characterMedia(sort: $sort, page: $page, perPage: 30) { pageInfo { hasNextPage } edges { characters { name { full } } node { ${CARD} } } }
+      staffMedia(sort: $sort, type: ANIME, page: $page, perPage: 30) { pageInfo { hasNextPage } edges { staffRole node { ${CARD} } } } } }`, { id, sort: [sort], page })
+  const s = d.Staff
+  if (!s) throw new Error('Person not found')
+  const voiced = (s.characterMedia?.edges ?? []).map((e: any) => {
+    const names = (e.characters ?? []).map((c: any) => c?.name?.full).filter(Boolean).join(', ')
+    return { media: e.node, role: names ? `as ${names}` : null }
+  })
+  const credits = (s.staffMedia?.edges ?? []).map((e: any) => ({ media: e.node, role: e.staffRole }))
+  return {
+    name: s.name?.full ?? 'Unknown', image: s.image?.large ?? null, about: (s.primaryOccupations ?? []).join(' · '),
+    items: worksItems([...voiced, ...credits]),
+    hasNext: !!(s.characterMedia?.pageInfo?.hasNextPage || s.staffMedia?.pageInfo?.hasNextPage),
+  }
+}
+
+// ---------------- show page ----------------
 
 export interface TrailerLink { url: string; thumbnail: string; site: 'YouTube' | 'Dailymotion' }
 
