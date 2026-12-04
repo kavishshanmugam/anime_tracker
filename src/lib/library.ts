@@ -1,5 +1,5 @@
-// Pure logic for My List (filters, sort, custom tags) — no DOM, no IPC. Covered by scripts/test-library.ts.
-import type { Anime, LibraryEntry } from '../types'
+// Pure logic for My List (filters, sort, custom tags, bulk edits) — no DOM, no IPC. Covered by scripts/test-library.ts.
+import type { Anime, LibraryEntry, MyStatus } from '../types'
 import { displayTitle } from './title'
 
 export type LibraryItem = Anime & { entry: LibraryEntry }
@@ -134,4 +134,23 @@ export function tagCounts(items: { entry: { custom_tags: string | null } }[]): {
     if (cur) cur.count++; else byKey.set(tagKey(name), { name, count: 1 })
   }
   return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name))
+}
+
+// ---------- Bulk edit ----------
+
+export type BulkAction = { status: MyStatus } | { score: number | null } | { tag: string }
+
+/**
+ * What to write for one ticked show, or null to leave it alone (already has it / can't apply).
+ * Completing follows the single-show "Mark completed": progress jumps to the last episode and a finish date is set;
+ * shows that are still airing or haven't started are skipped, as in the franchise watch order.
+ */
+export function bulkPatch(item: LibraryItem, action: BulkAction, today: string): Partial<LibraryEntry> | null {
+  const e = item.entry
+  if ('tag' in action) return !cleanTag(action.tag) || hasTag(e.custom_tags, action.tag) ? null : { custom_tags: addTag(e.custom_tags, action.tag) }
+  if ('score' in action) return (e.my_score ?? null) === action.score ? null : { my_score: action.score }
+  if (e.my_status === action.status) return null
+  if (action.status !== 'completed') return { my_status: action.status }
+  if (item.airing_status === 'RELEASING' || item.airing_status === 'NOT_YET_RELEASED') return null
+  return { my_status: 'completed', progress: item.episodes_total ?? e.progress, finished_at: e.finished_at ?? today }
 }

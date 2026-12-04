@@ -9,7 +9,6 @@ interface LibraryContextValue {
   refresh: () => Promise<void>
   updateEntry: (animeId: number, partial: Partial<LibraryEntry>) => Promise<void>
   deleteEntry: (animeId: number) => Promise<void>
-  bulkUpdate: (animeIds: number[], partial: Partial<LibraryEntry>) => Promise<void>
 }
 
 const LibraryContext = createContext<LibraryContextValue | null>(null)
@@ -59,18 +58,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     }
   }, [])
 
-  const bulkUpdate = useCallback(async (animeIds: number[], partial: Partial<LibraryEntry>) => {
-    setEntries(prev => prev.map(e =>
-      animeIds.includes(e.entry.anime_id) ? { ...e, entry: { ...e.entry, ...partial } } : e
-    ))
-    if (window.api) {
-      await Promise.all(animeIds.map(id =>
-        window.api.db.upsertLibraryEntry({ anime_id: id, ...partial })
-      ))
-    }
-  }, [])
-
-  const value = { entries, loading, refresh, updateEntry, deleteEntry, bulkUpdate }
+  const value = { entries, loading, refresh, updateEntry, deleteEntry }
 
   return createElement(LibraryContext.Provider, { value }, children)
 }

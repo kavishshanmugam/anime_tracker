@@ -1,6 +1,6 @@
-// Tests for My List's pure logic (filters, sort, tags). Run: npm run test:library
+// Tests for My List's pure logic (filters, sort, tags, bulk edits). Run: npm run test:library
 import assert from 'node:assert/strict'
-import { NO_FILTERS, activeFilterCount, addTag, formatTags, hasTag, matchesFilters, parseFilters, parseTags, removeTag, renameTag, sortLibrary, tagCounts, yearInRange,
+import { NO_FILTERS, activeFilterCount, addTag, bulkPatch, formatTags, hasTag, matchesFilters, parseFilters, parseTags, removeTag, renameTag, sortLibrary, tagCounts, yearInRange,
   type LibraryItem } from '../src/lib/library'
 
 let passed = 0, failed = 0
@@ -12,11 +12,11 @@ let nextId = 1
 /** A list item; `entry` fields can be given flat alongside the show's. */
 function item(over: Record<string, unknown> = {}): LibraryItem {
   const id = nextId++
-  const { my_score = null, progress = 0, last_watched_at = null, custom_tags = null, my_status = 'watching', ...show } = over
+  const { my_score = null, progress = 0, last_watched_at = null, custom_tags = null, my_status = 'watching', finished_at = null, ...show } = over
   return {
     id, title: `Show ${id}`, title_en: null, genres: '[]', tags: '[]', format: 'TV', season_year: 2020, studio: null, airing_status: 'FINISHED',
     ...show,
-    entry: { id, anime_id: id, my_status, my_score, progress, last_watched_at, custom_tags },
+    entry: { id, anime_id: id, my_status, my_score, progress, last_watched_at, custom_tags, finished_at },
   } as unknown as LibraryItem
 }
 const f = (over: Partial<typeof NO_FILTERS>) => ({ ...NO_FILTERS, ...over })
@@ -128,6 +128,35 @@ test('hasTag ignores capitals', () => {
 test('all tags in use, with counts, A–Z', () => {
   assert.deepEqual(tagCounts([item({ custom_tags: 'Rewatch,Comfort' }), item({ custom_tags: 'comfort' }), item()]),
     [{ name: 'Comfort', count: 2 }, { name: 'Rewatch', count: 1 }])
+})
+
+console.log('bulk edit')
+const today = '2026-12-04'
+test('status: written only where it differs', () => {
+  assert.deepEqual(bulkPatch(item({ my_status: 'watching' }), { status: 'on_hold' }, today), { my_status: 'on_hold' })
+  assert.equal(bulkPatch(item({ my_status: 'on_hold' }), { status: 'on_hold' }, today), null)
+})
+test('completed: progress goes to the last episode and a finish date is set (an existing one is kept)', () => {
+  assert.deepEqual(bulkPatch(item({ episodes_total: 12, progress: 3 }), { status: 'completed' }, today),
+    { my_status: 'completed', progress: 12, finished_at: today })
+  assert.deepEqual(bulkPatch(item({ episodes_total: null, progress: 3, finished_at: '2020-01-01' }), { status: 'completed' }, today),
+    { my_status: 'completed', progress: 3, finished_at: '2020-01-01' })
+})
+test('completed: shows still airing or not out yet are left alone', () => {
+  assert.equal(bulkPatch(item({ airing_status: 'RELEASING', episodes_total: 12 }), { status: 'completed' }, today), null)
+  assert.equal(bulkPatch(item({ airing_status: 'NOT_YET_RELEASED' }), { status: 'completed' }, today), null)
+  assert.deepEqual(bulkPatch(item({ airing_status: 'RELEASING' }), { status: 'dropped' }, today), { my_status: 'dropped' })
+})
+test('score: set, clear, and skip when unchanged', () => {
+  assert.deepEqual(bulkPatch(item({ my_score: null }), { score: 8 }, today), { my_score: 8 })
+  assert.deepEqual(bulkPatch(item({ my_score: 8 }), { score: null }, today), { my_score: null })
+  assert.equal(bulkPatch(item({ my_score: 8 }), { score: 8 }, today), null)
+  assert.equal(bulkPatch(item({ my_score: null }), { score: null }, today), null)
+})
+test('tag: added to what the show already has; skipped if it has it', () => {
+  assert.deepEqual(bulkPatch(item({ custom_tags: 'Rewatch' }), { tag: ' Comfort shows ' }, today), { custom_tags: 'Rewatch,Comfort shows' })
+  assert.equal(bulkPatch(item({ custom_tags: 'Rewatch' }), { tag: 'rewatch' }, today), null)
+  assert.equal(bulkPatch(item(), { tag: ' , ' }, today), null)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)
