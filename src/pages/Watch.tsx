@@ -10,7 +10,7 @@ import { progressAfterWatching } from '@/lib/progress'
 import { clearResume, fmtTime, getResume, loadResume, setResume } from '@/lib/resume'
 import { displayTitle } from '@/lib/title'
 import { getShowPrefs, loadShowPrefs, setShowPrefs, withShowPrefs } from '@/lib/showprefs'
-import { SLEEP_CHOICES, STILL_WATCHING_AFTER, bingeStep, shouldAskStillWatching, sleepChoiceLabel, sleepDue, sleepRemaining, startSleep, type SleepChoice, type SleepTimer } from '@/lib/player'
+import { SLEEP_CHOICES, STILL_WATCHING_AFTER, bingeStep, episodeTag, shouldAskStillWatching, sleepChoiceLabel, sleepDue, sleepRemaining, startSleep, type SleepChoice, type SleepTimer } from '@/lib/player'
 import { announceCompleted } from '@/components/FinishedModal'
 
 const MAX_AUTO_SWITCHES = 3
@@ -782,7 +782,7 @@ export default function Watch() {
                   E{epNum}{currentMeta?.title ? ` - ${currentMeta.title}` : ''}
                 </h1>
                 <p className="mt-1 text-sm text-text-3">
-                  {[total ? `Episode ${epNum} of ${total}` : `Episode ${epNum}`,
+                  {[total ? `Episode ${epNum} of ${total}` : `Episode ${epNum}`, episodeTag(currentMeta),
                     currentMeta?.airAt ? `Aired ${new Date(currentMeta.airAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}` : null,
                     anime?.duration ? `${anime.duration} min` : null, result?.origin ? `via ${new URL(result.origin).hostname}` : null,
                     player?.height ? `${player.height}p` : null, player && player.rate !== 1 ? `${player.rate}x` : null].filter(Boolean).join(' · ')}
@@ -915,11 +915,13 @@ export default function Watch() {
               <div ref={upNextRef} className={theater ? 'grid grid-cols-1 gap-1 p-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4' : 'flex-1 space-y-1 overflow-y-auto p-2 lg:max-h-[calc(100vh-190px)]'}>
                 {Array.from({ length: Math.min(upNextCount, epNum + 40) - Math.max(1, epNum - 10) + 1 }, (_, i) => Math.max(1, epNum - 10) + i).map(n => {
                   const meta = epMeta.get(n)
+                  const tag = episodeTag(meta)
                   return (
                     <div key={n} data-current={n === epNum ? 'true' : undefined}>
                       <EpisodeCard layout="row" episode={n} episodeTitle={meta?.title}
                         thumbnail={meta?.thumbnail} fallback={anime?.banner_url ?? anime?.cover_url}
                         current={n === epNum} watched={n <= progress || watchedSet.has(n)}
+                        badge={tag && <span className="rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">{tag}</span>}
                         onClick={() => n !== epNum && navigateEp(n)} />
                     </div>
                   )

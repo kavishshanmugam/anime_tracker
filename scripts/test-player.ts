@@ -5,7 +5,7 @@ import { pngFromDataUrl, rectInTop, savePng, screenshotFileName } from '../elect
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { STILL_WATCHING_AFTER, bingeStep, shouldAskStillWatching, sleepDue, sleepRemaining, startSleep } from '../src/lib/player'
+import { STILL_WATCHING_AFTER, bingeStep, episodeTag, shouldAskStillWatching, sleepDue, sleepRemaining, startSleep } from '../src/lib/player'
 import { mergeShowPrefs, withShowPrefs } from '../src/lib/showprefs'
 import { VO_CLEAR, VO_PINNED, VO_PIN_VIDEO, voListen } from '../electron/stream-resolver'
 
@@ -161,6 +161,17 @@ test('only the most recently touched shows are kept', () => {
   let all = {}
   for (let i = 1; i <= 5; i++) all = mergeShowPrefs(all, i, { rate: 1 }, i, 3)
   assert.deepEqual(Object.keys(all).sort(), ['3', '4', '5'])
+})
+
+console.log('filler / recap tag')
+test('reads optional flags defensively', () => {
+  assert.equal(episodeTag({ number: 1, title: 'x', filler: true }), 'Filler')
+  assert.equal(episodeTag({ number: 1, recap: true }), 'Recap')
+  assert.equal(episodeTag({ number: 1, filler: true, recap: true }), 'Filler')
+  assert.equal(episodeTag({ number: 1, title: 'x' }), null)
+  assert.equal(episodeTag({ filler: 'yes' }), null)
+  assert.equal(episodeTag(undefined), null)
+  assert.equal(episodeTag(null), null)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

@@ -29,3 +29,11 @@ export const sleepRemaining = (t: SleepTimer, now: number): number | null =>
   t.mode === 'time' ? Math.max(0, Math.ceil((t.until - now) / 1000)) : null
 
 export const sleepChoiceLabel = (c: SleepChoice): string => (c === 'off' ? 'Off' : c === 'episode' ? 'End of this episode' : `${c} minutes`)
+
+// ---------- Filler / recap tag ----------
+
+/** ponytail: `filler` / `recap` arrive on EpisodeMeta from a later branch — read defensively until the type has them. */
+export const episodeTag = (meta: unknown): 'Filler' | 'Recap' | null => {
+  const m = meta as { filler?: boolean; recap?: boolean } | null | undefined
+  return m?.filler === true ? 'Filler' : m?.recap === true ? 'Recap' : null
+}
