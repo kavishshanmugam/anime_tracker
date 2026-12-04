@@ -94,6 +94,7 @@ export default function Watch() {
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [onEpisodePage, setOnEpisodePage] = useState(false)
   const [sourceMenu, setSourceMenu] = useState(false)
+  const [moreMenu, setMoreMenu] = useState(false)
   const [player, setPlayer] = useState<PlayerState | null>(null)
   const [prefs, setPrefs] = useState<PlayerPrefs>(DEFAULT_PREFS)
   const prefsRef = useRef<PlayerPrefs>(DEFAULT_PREFS)
@@ -394,6 +395,16 @@ export default function Watch() {
     setActiveSkip(null)
   }, [activeSkip])
 
+  // ponytail: the webview lives in this page, so PiP ends when you leave the Watch page. Keeping it alive
+  // across pages means hoisting the webview into the app shell.
+  const togglePip = useCallback(async () => {
+    const wid = wcId()
+    const r = wid != null ? await window.api.stream.player(wid, { type: 'pip' }).catch(() => null) : null
+    setNotice(r === 'on' ? 'Picture-in-picture on — it stays open while you are on this page'
+      : r === 'off' ? 'Picture-in-picture off'
+      : r ? `Picture-in-picture isn't available for this video (${r.replace(/^error: /, '')})` : 'Picture-in-picture: no video is playing yet')
+  }, [])
+
   // Opens the page that's playing right now in your normal browser (falls back to a web search if nothing is loaded).
   const openInBrowser = () => {
     let url = ''
@@ -457,6 +468,7 @@ export default function Watch() {
       if ((e.target as HTMLElement)?.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return
       switch (e.key) {
         case 'v': toggleVideoOnly(); break
+        case 'i': togglePip(); break
         case 's': if (activeSkip) handleSkip(); break
         case 'f': toggleFullscreen(); break
         case 't': toggleTheater(); break
@@ -473,7 +485,7 @@ export default function Watch() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [activeSkip, isFullscreen, videoFs, id, toggleTheater, toggleVideoOnly, handleSkip, toggleFullscreen, navigate, navigateEp, epNum, hasNext, stepSpeed])
+  }, [activeSkip, isFullscreen, videoFs, id, toggleTheater, toggleVideoOnly, togglePip, handleSkip, toggleFullscreen, navigate, navigateEp, epNum, hasNext, stepSpeed])
 
   const skipLabel = activeSkip?.type === 'op' ? 'Skip Intro'
     : activeSkip?.type === 'ed' ? 'Skip Outro'
@@ -555,6 +567,7 @@ export default function Watch() {
     }
   }
 
+  const menuRow = 'flex w-full items-center justify-between rounded px-3 py-2 text-left text-sm text-text-2 hover:bg-bg-2 hover:text-text-1'
   const toolBtn = 'rounded-[4px] border border-border bg-bg-1 px-3 py-1.5 text-xs font-semibold text-text-2 hover:text-text-1 hover:bg-bg-2 disabled:opacity-50'
 
   return (
@@ -726,6 +739,15 @@ export default function Watch() {
               <button onClick={toggleVideoOnly} className={`${toolBtn} ${videoOnly ? '!border-accent !text-accent' : ''}`} title="Hide the site's page around the video (V)">{videoOnly ? '▣ Video only on' : '▣ Video only'}</button>
               <button onClick={toggleFullscreen} className={toolBtn} title="Fullscreen the video (also the ⛶ button on the video itself)">{isFullscreen || videoFs ? 'Exit fullscreen' : '⛶ Fullscreen'}</button>
               <button onClick={openInBrowser} className={toolBtn} title="Open this episode's page in your normal browser">Open in browser</button>
+              {/* Less-used controls */}
+              <div className="relative">
+                <button onClick={() => setMoreMenu(v => !v)} className={toolBtn}>More ▾</button>
+                {moreMenu && (
+                  <div className="absolute left-0 z-40 mt-1 w-64 rounded-card border border-border bg-bg-1 p-1 shadow-2xl">
+                    <button onClick={() => { setMoreMenu(false); togglePip() }} className={menuRow}>Picture-in-picture <span className="text-xs text-text-3">I</span></button>
+                  </div>
+                )}
+              </div>
             </div>
 
             {linkOpen && (
@@ -757,7 +779,7 @@ export default function Watch() {
             <details className="text-xs text-text-3">
               <summary className="cursor-pointer select-none hover:text-text-1">Keyboard shortcuts</summary>
               <div className="mt-2 grid max-w-xl grid-cols-2 gap-x-6 gap-y-1 sm:grid-cols-3">
-                {[['F', 'Fullscreen'], ['T', 'Theater mode'], ['V', 'Video only'], ['S', 'Skip intro / outro'], ['N', 'Next episode'], ['P', 'Previous episode'], ['[  ]', 'Slower / faster'], ['Esc', 'Back'], ['⚙', 'Speed & quality (on the video)']].map(([k, label]) => (
+                {[['F', 'Fullscreen'], ['T', 'Theater mode'], ['V', 'Video only'], ['I', 'Picture-in-picture'], ['S', 'Skip intro / outro'], ['N', 'Next episode'], ['P', 'Previous episode'], ['[  ]', 'Slower / faster'], ['Esc', 'Back'], ['⚙', 'Speed & quality (on the video)']].map(([k, label]) => (
                   <span key={k} className="flex items-center gap-2"><kbd className="min-w-[28px] rounded border border-border bg-bg-1 px-1.5 py-0.5 text-center font-mono text-[11px] text-text-2">{k}</kbd>{label}</span>
                 ))}
               </div>

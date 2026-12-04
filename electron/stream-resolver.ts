@@ -179,6 +179,7 @@ type PlayerCommand =
   | { type: 'seek'; time: number }
   | { type: 'fullscreen' }
   | { type: 'videoOnly'; on: boolean }
+  | { type: 'pip' }
 
 function playerScript(cmd: PlayerCommand): string | null {
   switch (cmd?.type) {
@@ -210,8 +211,17 @@ function playerScript(cmd: PlayerCommand): string | null {
       return `window.__senpai.seek(${t})`
     }
     case 'fullscreen': return `window.__senpai.fullscreen()`
+    case 'pip': return `window.__senpai.pip()`
   }
   return null
+}
+
+/** Commands that need user activation in the page (fullscreen, PiP) or may start playback (seek) — never the state poll. */
+const GESTURE: PlayerCommand['type'][] = ['fullscreen', 'seek', 'pip']
+export function playerCommand(wcId: number, cmd: PlayerCommand) {
+  if (cmd?.type === 'videoOnly') return videoOnly(wcId, cmd.on === true)
+  const script = playerScript(cmd)
+  return script ? inVideoFrame(wcId, script, GESTURE.includes(cmd.type)) : null
 }
 
 export function registerStreamHandlers(getAppState: (key: string) => string | null, setAppState: (key: string, value: string) => void) {
@@ -246,12 +256,7 @@ export function registerStreamHandlers(getAppState: (key: string) => string | nu
   ipcMain.handle('stream:clearCache', (_ev, title?: string) => e.clearCache(title))
   ipcMain.handle('stream:getSkipTimes', (_ev, malId: number, ep: number, duration?: number) => fetchSkipTimes(malId, ep, duration))
 
-  ipcMain.handle('stream:player', (_ev, wcId: number, cmd: PlayerCommand) => {
-    if (cmd?.type === 'videoOnly') return videoOnly(Number(wcId), cmd.on === true)
-    const script = playerScript(cmd)
-    // Only fullscreen (needs activation) and seek (may start playback) run as a user gesture — never the state poll.
-    return script ? inVideoFrame(Number(wcId), script, cmd?.type === 'fullscreen' || cmd?.type === 'seek') : null
-  })
+  ipcMain.handle('stream:player', (_ev, wcId: number, cmd: PlayerCommand) => playerCommand(Number(wcId), cmd))
 
   // Settings
   ipcMain.handle('sources:snapshot', () => e.snapshot())

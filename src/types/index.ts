@@ -286,6 +286,8 @@ export interface ElectronAPI {
       (webContentsId: number, cmd: { type: 'seek'; time: number }): Promise<boolean | null>
       (webContentsId: number, cmd: { type: 'fullscreen' }): Promise<boolean | null>
       (webContentsId: number, cmd: { type: 'videoOnly'; on: boolean }): Promise<boolean | null>
+      /** 'on' | 'off' | 'error: …'; null = no video. */
+      (webContentsId: number, cmd: { type: 'pip' }): Promise<string | null>
     }
     onBlocked: (callback: (info: { kind: string; detail: string }) => void) => () => void
   }

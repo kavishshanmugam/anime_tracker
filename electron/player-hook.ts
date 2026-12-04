@@ -378,6 +378,17 @@ export function playerHook() {
     ;(box as HTMLElement).requestFullscreen().catch(() => { v.requestFullscreen().catch(() => {}) })
     return true
   }
+  /** Picture-in-picture toggle (needs a user gesture). Resolves 'on' | 'off' | 'error: …'. */
+  S.pip = () => {
+    const v = (S.video as HTMLVideoElement | null) || findVideo()
+    if (!v) return null
+    const fail = (e: any) => `error: ${(e && e.message) || e}`
+    try {
+      if (document.pictureInPictureElement) return document.exitPictureInPicture().then(() => 'off', fail)
+      v.disablePictureInPicture = false // some players switch it off for no good reason
+      return v.requestPictureInPicture().then(() => 'on', fail)
+    } catch (e) { return fail(e) }
+  }
   S.setSubs = (i: number) => {
     const v = S.video as HTMLVideoElement | null
     const c = v && captions(v)
