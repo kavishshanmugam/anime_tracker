@@ -281,6 +281,23 @@ export async function getBecauseShelves(library: AnimeWithEntry[], fetchRecs: (i
   return buildBecauseShelves(seeds, bySource, library, { exclude })
 }
 
+/**
+ * "Surprise me": a random Plan to Watch show. Finished shows are preferred, then airing ones, then anything.
+ * `maxEpisodes` keeps only shows known to be that short; `excludeId` (local id) avoids re-picking the current one.
+ */
+export function pickRandom(
+  library: AnimeWithEntry[],
+  opts: { maxEpisodes?: number; excludeId?: number; random?: () => number } = {},
+): AnimeWithEntry | null {
+  const pool = library.filter(e => e.entry?.my_status === 'plan_to_watch' && e.id !== opts.excludeId
+    && (!opts.maxEpisodes || (e.episodes_total != null && e.episodes_total <= opts.maxEpisodes)))
+  const finished = pool.filter(e => e.airing_status === 'FINISHED')
+  const airing = pool.filter(e => e.airing_status === 'RELEASING')
+  const from = finished.length ? finished : airing.length ? airing : pool
+  if (!from.length) return null
+  return from[Math.min(from.length - 1, Math.floor((opts.random ?? Math.random)() * from.length))]
+}
+
 /** Forget a dismissed / added show in the cached list straight away. */
 export function dropFromCache(anilistId: number) {
   if (memo) memo = { ...memo, list: memo.list.filter(r => r.anilistId !== anilistId) }

@@ -7,7 +7,7 @@ import Shelf from '@/components/Shelf'
 import PosterCard from '@/components/PosterCard'
 import EpisodeCard from '@/components/EpisodeCard'
 import { getRecommendations, getSeasonAnime, getTrendingAnime } from '@/lib/anilist'
-import { getBecauseShelves, getPersonalRecommendations, pickSources, type BecauseShelf, type Recommendation } from '@/lib/recommend'
+import { getBecauseShelves, getPersonalRecommendations, pickRandom, pickSources, type BecauseShelf, type Recommendation } from '@/lib/recommend'
 import { getEpisodeMeta, type EpisodeMeta } from '@/lib/episodes'
 import { ensureLocal, watchPath } from '@/lib/watch'
 import { computeUpNext, timeUntil, type ScheduleRow } from '@/lib/upnext'
@@ -43,6 +43,9 @@ export default function Home() {
   const dubOf = useDubs()
   const [recs, setRecs] = useState<Recommendation[]>([])
   const [because, setBecause] = useState<BecauseShelf[]>([])
+  const [surpriseId, setSurpriseId] = useState<number | null>(null)
+  const [surpriseMax, setSurpriseMax] = useState(0)
+  const [surpriseEmpty, setSurpriseEmpty] = useState(false)
 
   // Personal picks (cached for a day, so this is instant after the first run).
   useEffect(() => {
@@ -88,6 +91,14 @@ export default function Home() {
     .filter(e => e.entry?.my_status === 'completed')
     .sort((a, b) => (b.entry?.finished_at ?? b.entry?.last_watched_at ?? '').localeCompare(a.entry?.finished_at ?? a.entry?.last_watched_at ?? ''))
     .slice(0, 20), [entries])
+  // "Surprise me": the pick is looked up in `entries` so it disappears once it leaves the watchlist.
+  const surprise = watchlist.find(e => e.id === surpriseId)
+  const rollSurprise = () => {
+    const opts = { maxEpisodes: surpriseMax || undefined }
+    const pick = pickRandom(entries, { ...opts, excludeId: surprise?.id }) ?? pickRandom(entries, opts) // only one candidate → keep showing it
+    setSurpriseId(pick?.id ?? null)
+    setSurpriseEmpty(!pick)
+  }
   const libraryByAnilist = useMemo(() => {
     const byAl = new Map(entries.filter(e => e.anilist_id).map(e => [e.anilist_id!, e]))
     const byMal = new Map(entries.filter(e => e.mal_id).map(e => [e.mal_id!, e]))
@@ -334,6 +345,38 @@ export default function Home() {
             ))}
           </Shelf>
         ))}
+
+        {watchlist.length > 1 && (
+          <section className="mx-4 flex flex-wrap items-center gap-4 rounded-card border border-border bg-bg-1 p-4 lg:mx-10">
+            {surprise && (
+              <button onClick={() => navigate(`/anime/${surprise.id}`)} title="Show details" className="h-[96px] w-[64px] shrink-0 overflow-hidden rounded-[4px] bg-bg-2">
+                {surprise.cover_url && <img src={surprise.cover_url} alt="" className="h-full w-full object-cover" />}
+              </button>
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="font-display text-lg font-bold text-text-1">{surprise ? displayTitle(surprise) : "Can't decide what to watch?"}</p>
+              <p className="text-sm text-text-3">
+                {surprise
+                  ? [surprise.format, surprise.episodes_total ? `${surprise.episodes_total} eps` : '', surprise.season_year, surprise.mean_score ? `★ ${surprise.mean_score}%` : ''].filter(Boolean).join(' · ')
+                  : surpriseEmpty ? 'Nothing on your watchlist is that short.' : `A random pick from the ${watchlist.length} shows on your watchlist.`}
+              </p>
+            </div>
+            <select value={surpriseMax} onChange={e => { setSurpriseMax(Number(e.target.value)); setSurpriseEmpty(false) }} title="Longest show to pick"
+              className="rounded-card border border-border bg-bg-0 px-3 py-1.5 text-sm text-text-1">
+              <option value={0}>Any length</option>
+              <option value={13}>Up to 13 episodes</option>
+              <option value={26}>Up to 26 episodes</option>
+            </select>
+            {surprise && (
+              <button onClick={() => navigate(watchPath(surprise, (surprise.entry?.progress ?? 0) + 1))}
+                className="rounded-[4px] bg-accent px-5 py-2.5 text-sm font-bold uppercase text-white hover:bg-accent-hover">Watch</button>
+            )}
+            <button onClick={rollSurprise}
+              className={surprise ? 'rounded-[4px] border border-border px-5 py-2.5 text-sm font-bold uppercase text-text-2 hover:bg-bg-2' : 'rounded-[4px] bg-accent px-5 py-2.5 text-sm font-bold uppercase text-white hover:bg-accent-hover'}>
+              {surprise ? 'Pick another' : 'Surprise me'}
+            </button>
+          </section>
+        )}
 
         {watchlist.length > 0 && (
           <Shelf title="Your Watchlist" viewAll="/library?status=plan_to_watch">{watchlist.map(libraryPoster)}</Shelf>

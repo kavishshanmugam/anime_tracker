@@ -1,7 +1,7 @@
 // Tests for the discovery features' pure logic ("Because you watched" shelves, random pick, countdowns, trailer links).
 // Run: npm run test:discovery
 import assert from 'node:assert/strict'
-import { buildBecauseShelves, pickSeeds, type RecNode } from '../src/lib/recommend'
+import { buildBecauseShelves, pickRandom, pickSeeds, type RecNode } from '../src/lib/recommend'
 import type { AnimeWithEntry } from '../src/types'
 
 let passed = 0, failed = 0
@@ -66,6 +66,35 @@ test('a seed with no recommendations (fetch failed) is skipped; perShelf caps th
   const a = show(1), b = show(2)
   const out = buildBecauseShelves([a, b], new Map([[1002, recs(1, 2, 3, 4, 5, 6)]]), [a, b], { perShelf: 5 })
   assert.deepEqual(out.map(s => [s.seed.id, s.items.length]), [[2, 5]])
+})
+
+console.log('\n[Surprise me]')
+const ptw = (id: number, o: Record<string, unknown> = {}) => show(id, { my_status: 'plan_to_watch', ...o })
+test('only Plan to Watch shows are picked; an empty watchlist gives null', () => {
+  const lib = [show(1), show(2, { my_status: 'watching' }), ptw(3)]
+  for (const r of [0, 0.5, 0.999999]) assert.equal(pickRandom(lib, { random: () => r })?.id, 3)
+  assert.equal(pickRandom([show(1)]), null)
+  assert.equal(pickRandom([]), null)
+})
+test('finished shows are preferred, then airing ones, then upcoming', () => {
+  const lib = [ptw(1, { airing_status: 'NOT_YET_RELEASED' }), ptw(2, { airing_status: 'RELEASING' }), ptw(3), ptw(4)]
+  assert.equal(pickRandom(lib, { random: () => 0 })?.id, 3)
+  assert.equal(pickRandom(lib, { random: () => 0.99 })?.id, 4)
+  assert.equal(pickRandom(lib.slice(0, 2), { random: () => 0.99 })?.id, 2)
+  assert.equal(pickRandom(lib.slice(0, 1), { random: () => 0.99 })?.id, 1)
+})
+test('random() returning exactly 1 stays in range', () => {
+  assert.equal(pickRandom([ptw(1), ptw(2)], { random: () => 1 })?.id, 2)
+})
+test('maxEpisodes keeps short shows with a known length', () => {
+  const lib = [ptw(1, { episodes_total: 24 }), ptw(2, { episodes_total: 12 }), ptw(3, { episodes_total: null })]
+  for (const r of [0, 0.5, 0.99]) assert.equal(pickRandom(lib, { maxEpisodes: 13, random: () => r })?.id, 2)
+  assert.equal(pickRandom(lib, { maxEpisodes: 6 }), null)
+})
+test('excludeId avoids the current pick; null when it was the only one', () => {
+  const lib = [ptw(1), ptw(2)]
+  for (const r of [0, 0.99]) assert.equal(pickRandom(lib, { excludeId: 1, random: () => r })?.id, 2)
+  assert.equal(pickRandom([ptw(1)], { excludeId: 1 }), null)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)
