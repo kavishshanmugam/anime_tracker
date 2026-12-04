@@ -330,6 +330,9 @@ export interface ElectronAPI {
   app: {
     getDataPath: () => Promise<string>
     setFullscreen: (on: boolean) => Promise<void>
+    /** Hold / release the keyboard media keys (play-pause, next, previous) for the Watch page. */
+    setMediaKeys: (on: boolean) => Promise<void>
+    onMediaKey: (callback: (key: 'playpause' | 'next' | 'previous') => void) => () => void
     onDeepLink: (callback: (url: string) => void) => void
   }
 }

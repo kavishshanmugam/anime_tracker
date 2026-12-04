@@ -84,6 +84,12 @@ contextBridge.exposeInMainWorld('api', {
   app: {
     getDataPath: () => ipcRenderer.invoke('app:getDataPath'),
     setFullscreen: (on: boolean) => ipcRenderer.invoke('app:setFullscreen', on),
+    setMediaKeys: (on: boolean) => ipcRenderer.invoke('app:setMediaKeys', on),
+    onMediaKey: (callback: (key: 'playpause' | 'next' | 'previous') => void) => {
+      const fn = (_e: unknown, key: 'playpause' | 'next' | 'previous') => callback(key)
+      ipcRenderer.on('media-key', fn)
+      return () => { ipcRenderer.removeListener('media-key', fn) }
+    },
     onDeepLink: (callback: (url: string) => void) => {
       ipcRenderer.removeAllListeners('deep-link')
       ipcRenderer.on('deep-link', (_event, url) => callback(url))

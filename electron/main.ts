@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell } from 'electron'
 import path from 'path'
 import fs from 'fs'
 import { initDatabase, registerAllHandlers, getAppState, setAppState } from './database'
@@ -108,6 +108,7 @@ function createWindow(): void {
   })
 
   mainWindow.on('closed', () => {
+    globalShortcut.unregisterAll()
     mainWindow = null
   })
 }
@@ -164,11 +165,21 @@ app.whenReady().then(async () => {
   registerStreamHandlers(getAppState, setAppState)
   registerAccountHandlers()
   ipcMain.handle('app:setFullscreen', (_e, on: boolean) => { mainWindow?.setFullScreen(!!on) })
+  // Keyboard media keys → the Watch page. They are global shortcuts, so they're held only while a Watch page
+  // is open (other apps don't receive them meanwhile) and released when it closes or the app quits.
+  const mediaKeys = { MediaPlayPause: 'playpause', MediaNextTrack: 'next', MediaPreviousTrack: 'previous' }
+  ipcMain.handle('app:setMediaKeys', (_e, on: boolean) => {
+    for (const [accelerator, key] of Object.entries(mediaKeys)) {
+      globalShortcut.unregister(accelerator)
+      if (on === true) globalShortcut.register(accelerator, () => mainWindow?.webContents.send('media-key', key))
+    }
+  })
   createWindow()
   startExtensionServer()
 })
 
 app.on('before-quit', () => {
+  globalShortcut.unregisterAll()
   flushStreamState()
   if (wss) { try { wss.close() } catch {} }
 })

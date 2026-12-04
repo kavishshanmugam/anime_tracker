@@ -531,6 +531,18 @@ export default function Watch() {
 
   const hasNext = !totalEps || epNum < totalEps
 
+  // Keyboard media keys (play/pause, next, previous) work while this page is open.
+  useEffect(() => {
+    window.api?.app.setMediaKeys(true).catch(() => {})
+    return () => { window.api?.app.setMediaKeys(false).catch(() => {}) }
+  }, [])
+  useEffect(() => window.api?.app.onMediaKey(key => {
+    bingeRef.current = bingeStep(bingeRef.current, 'input')
+    if (key === 'next') { if (hasNext) navigateEp(epNum + 1) }
+    else if (key === 'previous') { if (epNum > 1) navigateEp(epNum - 1) }
+    else { const wid = wcId(); if (wid != null) window.api.stream.player(wid, { type: 'playpause' }).catch(() => {}) }
+  }), [hasNext, epNum, navigateEp])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return
@@ -880,7 +892,7 @@ export default function Watch() {
             <details className="text-xs text-text-3">
               <summary className="cursor-pointer select-none hover:text-text-1">Keyboard shortcuts</summary>
               <div className="mt-2 grid max-w-xl grid-cols-2 gap-x-6 gap-y-1 sm:grid-cols-3">
-                {[['F', 'Fullscreen'], ['T', 'Theater mode'], ['V', 'Video only'], ['I', 'Picture-in-picture'], ['C', 'Screenshot'], ['S', 'Skip intro / outro'], ['N', 'Next episode'], ['P', 'Previous episode'], ['[  ]', 'Slower / faster'], ['Esc', 'Back'], ['⚙', 'Speed & quality (on the video)']].map(([k, label]) => (
+                {[['F', 'Fullscreen'], ['T', 'Theater mode'], ['V', 'Video only'], ['I', 'Picture-in-picture'], ['C', 'Screenshot'], ['S', 'Skip intro / outro'], ['N', 'Next episode'], ['P', 'Previous episode'], ['[  ]', 'Slower / faster'], ['Esc', 'Back'], ['⏯ ⏭ ⏮', 'Media keys: play/pause, next, previous'], ['⚙', 'Speed & quality (on the video)']].map(([k, label]) => (
                   <span key={k} className="flex items-center gap-2"><kbd className="min-w-[28px] rounded border border-border bg-bg-1 px-1.5 py-0.5 text-center font-mono text-[11px] text-text-2">{k}</kbd>{label}</span>
                 ))}
               </div>
