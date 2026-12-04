@@ -31,11 +31,11 @@ export default function HeroCarousel({ slides }: { slides: HeroSlide[] }) {
   }, [i, paused, slides.length])
 
   // Reserve the hero's height while data loads so the page doesn't jump.
-  if (!slides.length) return <div className="h-[72vh] min-h-[460px] max-h-[760px] w-full bg-gradient-to-b from-bg-1 to-bg-0" />
+  if (!slides.length) return <div data-theme="dark" className="h-[72vh] min-h-[460px] max-h-[760px] w-full bg-gradient-to-b from-bg-1 to-bg-0" />
   const s = slides[Math.min(i, slides.length - 1)]
 
   return (
-    <div className="relative h-[72vh] min-h-[460px] max-h-[760px] w-full overflow-hidden"
+    <div data-theme="dark" className="relative h-[72vh] min-h-[460px] max-h-[760px] w-full overflow-hidden"
       onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
       {/* Art (cross-fade) */}
       {slides.map((sl, idx) => (

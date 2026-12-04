@@ -1,4 +1,10 @@
 import type { Config } from 'tailwindcss'
+import plugin from 'tailwindcss/plugin'
+import { PALETTES, channels, type Theme } from './src/lib/theme'
+
+// Colour tokens are CSS variables (space-separated channels, so `bg-bg-1/80` keeps working); values come from src/lib/theme.ts.
+const token = (name: string) => `rgb(var(--${name}) / <alpha-value>)`
+const vars = (theme: Theme) => Object.fromEntries(Object.entries(PALETTES[theme]).map(([k, hex]) => [`--${k}`, channels(hex)]))
 
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
@@ -6,28 +12,28 @@ export default {
     extend: {
       colors: {
         bg: {
-          0: '#0F1113',
-          1: '#16191C',
-          2: '#1D2125',
+          0: token('bg-0'),
+          1: token('bg-1'),
+          2: token('bg-2'),
         },
-        border: '#262B30',
+        border: token('border'),
         text: {
-          1: '#ECEEF0',
-          2: '#A2ACB4',
-          3: '#6B767E',
+          1: token('text-1'),
+          2: token('text-2'),
+          3: token('text-3'),
         },
         accent: {
-          DEFAULT: '#7E7BF2',
-          hover: '#9492F5',
+          DEFAULT: token('accent'),
+          hover: token('accent-hover'),
         },
         status: {
-          watching: '#7E7BF2',
-          completed: '#4FD1A1',
-          planned: '#A2ACB4',
-          'plan_to_watch': '#A2ACB4',
-          onhold: '#E0A46B',
-          'on_hold': '#E0A46B',
-          dropped: '#E06B6B',
+          watching: token('accent'),
+          completed: token('status-completed'),
+          planned: token('text-2'),
+          'plan_to_watch': token('text-2'),
+          onhold: token('status-onhold'),
+          'on_hold': token('status-onhold'),
+          dropped: token('status-dropped'),
         },
       },
       fontFamily: {
@@ -40,5 +46,11 @@ export default {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    plugin(({ addBase }) => addBase({
+      // Dark is the default, and can be re-asserted on a subtree drawn over artwork / video (hero, posters, Watch page).
+      ':root, [data-theme="dark"]': { ...vars('dark'), 'color-scheme': 'dark', color: 'rgb(var(--text-1))' },
+      ':root[data-theme="light"]': { ...vars('light'), 'color-scheme': 'light' },
+    })),
+  ],
 } satisfies Config

@@ -81,11 +81,12 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
   const link = (active: boolean) =>
     `relative flex h-full shrink-0 items-center whitespace-nowrap px-3 xl:px-4 text-sm font-semibold transition-colors ${active ? 'text-text-1' : 'text-text-2 hover:text-text-1'}
      after:absolute after:bottom-0 after:left-3 after:right-3 after:h-[3px] after:rounded-full ${active ? 'after:bg-accent' : 'after:bg-transparent'}`
-  const iconBtn = 'relative flex h-10 w-10 items-center justify-center rounded-full text-text-2 hover:text-text-1 hover:bg-white/5 transition-colors'
+  const iconBtn = 'relative flex h-10 w-10 items-center justify-center rounded-full text-text-2 hover:text-text-1 hover:bg-text-1/5 transition-colors'
 
   return (
     <>
       <header
+        data-theme={overlay ? 'dark' : undefined /* floating over the hero art */}
         className={`sticky top-0 z-40 flex h-[60px] shrink-0 items-stretch px-4 lg:px-8 transition-colors duration-300 ${
           overlay ? 'bg-gradient-to-b from-black/70 to-transparent' : 'bg-bg-1 border-b border-border shadow-[0_2px_12px_rgba(0,0,0,.35)]'
         }`}
@@ -113,7 +114,7 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
           )}
           {/* Search: a real box on wide windows, an icon on narrow ones */}
           <button onClick={() => setPaletteOpen(true)} title="Search any anime or run a command (Ctrl+K)"
-            className="mr-1 hidden h-9 w-56 items-center gap-2 rounded-full border border-border bg-black/30 px-3 text-sm text-text-3 transition-colors hover:border-accent hover:text-text-1 xl:flex">
+            className="mr-1 hidden h-9 w-56 items-center gap-2 rounded-full border border-border bg-bg-0/50 px-3 text-sm text-text-3 transition-colors hover:border-accent hover:text-text-1 xl:flex">
             {Icon.search}<span className="flex-1 text-left">Search anime…</span><kbd className="font-mono text-[10px] opacity-70">Ctrl K</kbd>
           </button>
           <button onClick={() => setPaletteOpen(true)} className={`${iconBtn} xl:hidden`} title="Search (Ctrl+K)">{Icon.search}</button>
@@ -162,7 +163,7 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
           <button onClick={() => navigate('/settings')} title="Settings"
             className={`${iconBtn} ${location.pathname.startsWith('/settings') ? '!text-accent' : ''}`}>{Icon.gear}</button>
           <button onClick={() => navigate('/settings?tab=profile')} title={profile.name ? `${profile.name} — profile` : 'Set up your profile'}
-            className="ml-1 flex items-center gap-2 rounded-full p-1 pr-1 text-sm font-semibold text-text-2 hover:bg-white/5 hover:text-text-1 2xl:pr-3">
+            className="ml-1 flex items-center gap-2 rounded-full p-1 pr-1 text-sm font-semibold text-text-2 hover:bg-text-1/5 hover:text-text-1 2xl:pr-3">
             <Avatar profile={profile} />
             {profile.name && <span className="hidden max-w-[120px] truncate 2xl:block">{profile.name}</span>}
           </button>

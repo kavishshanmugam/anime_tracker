@@ -26,7 +26,7 @@ export default function EpisodeCard({
   const useThumb = !!thumbnail && !thumbFailed
   const img = useThumb ? thumbnail : fallbackFailed ? null : fallback
   const art = (
-    <div className={`relative aspect-video shrink-0 overflow-hidden rounded-[6px] bg-bg-2 ${layout === 'row' ? 'w-40' : 'w-full'}`}>
+    <div data-theme="dark" className={`relative aspect-video shrink-0 overflow-hidden rounded-[6px] bg-bg-2 ${layout === 'row' ? 'w-40' : 'w-full'}`}>
       {img ? (
         <img src={img} alt="" loading="lazy" onError={() => { if (useThumb) setThumbFailed(true); else setFallbackFailed(true) }}
           className={`h-full w-full object-cover transition-transform duration-300 group-hover/ep:scale-105 ${!useThumb ? 'opacity-60 blur-[1px]' : ''} ${watched ? 'opacity-50' : ''}`} />

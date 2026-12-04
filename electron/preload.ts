@@ -104,6 +104,7 @@ contextBridge.exposeInMainWorld('api', {
     getDataPath: () => ipcRenderer.invoke('app:getDataPath'),
     setFullscreen: (on: boolean) => ipcRenderer.invoke('app:setFullscreen', on),
     setMediaKeys: (on: boolean) => ipcRenderer.invoke('app:setMediaKeys', on),
+    setTheme: (theme: string) => ipcRenderer.invoke('app:setTheme', theme),
     onMediaKey: (callback: (key: 'playpause' | 'next' | 'previous') => void) => {
       const fn = (_e: unknown, key: 'playpause' | 'next' | 'previous') => callback(key)
       ipcRenderer.on('media-key', fn)

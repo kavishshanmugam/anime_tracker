@@ -329,6 +329,7 @@ export default function Library() {
                   <button
                     onClick={e => { e.stopPropagation(); handleMarkCompleted(item) }}
                     title="Mark completed"
+                    data-theme="dark"
                     className="absolute left-8 top-2 z-10 rounded bg-black/70 px-1.5 py-0.5 text-[11px] font-semibold text-status-completed opacity-0 transition-opacity hover:bg-status-completed hover:text-black group-hover:opacity-100"
                   >✓ Completed</button>
                 )}

@@ -32,7 +32,7 @@ export default function Shelf({ title, subtitle, viewAll, children }: {
     const el = rowRef.current
     if (el) el.scrollBy({ left: dir * el.clientWidth * 0.9, behavior: 'smooth' })
   }
-  const arrow = 'absolute top-0 bottom-8 z-10 hidden w-12 items-center justify-center text-3xl text-white transition-opacity md:flex'
+  const arrow = 'absolute top-0 bottom-8 z-10 hidden w-12 items-center justify-center text-3xl text-text-1 transition-opacity md:flex'
 
   return (
     <section className="group/shelf relative">

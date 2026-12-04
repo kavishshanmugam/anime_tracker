@@ -1,8 +1,9 @@
-import { useMemo, useRef } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useLibrary } from '@/hooks/useLibrary'
 import { useToast } from '@/hooks/useToast'
 import { AVATAR_COLORS, saveProfile, useProfile, type Profile } from '@/hooks/useProfile'
+import { getThemePref, setThemePref, type ThemePref } from '@/lib/theme'
 
 export function Avatar({ profile, size = 32 }: { profile: Profile; size?: number }) {
   const style = { width: size, height: size, fontSize: Math.round(size * 0.42) }
@@ -47,6 +48,8 @@ export default function ProfileSettings() {
   const { toast } = useToast()
   const navigate = useNavigate()
   const fileRef = useRef<HTMLInputElement>(null)
+  const [theme, setTheme] = useState(getThemePref)
+  const pickTheme = (t: ThemePref) => { setTheme(t); setThemePref(t) }
 
   const stats = useMemo(() => {
     const scored = entries.filter(e => e.entry.my_score)
@@ -113,6 +116,11 @@ export default function ProfileSettings() {
       <Row title="Open on" hint="The page you see when Senpai starts.">
         <button className={seg(profile.startPage === 'home')} onClick={() => saveProfile({ startPage: 'home' })}>Home</button>
         <button className={seg(profile.startPage === 'library')} onClick={() => saveProfile({ startPage: 'library' })}>My List</button>
+      </Row>
+      <Row title="Theme" hint="System follows your Windows setting. The player page and artwork overlays stay dark.">
+        <button className={seg(theme === 'dark')} onClick={() => pickTheme('dark')}>Dark</button>
+        <button className={seg(theme === 'light')} onClick={() => pickTheme('light')}>Light</button>
+        <button className={seg(theme === 'system')} onClick={() => pickTheme('system')}>System</button>
       </Row>
     </section>
 

@@ -168,7 +168,7 @@ export default function ForYou() {
                 onClick={() => navigate(anilistPath(rec.anilistId))}
                 onBookmark={() => handleAddToPlan(rec)}
               />
-              <button onClick={() => handleNotInterested(rec)} title="Not interested"
+              <button onClick={() => handleNotInterested(rec)} title="Not interested" data-theme="dark"
                 className="absolute right-1.5 top-1.5 z-10 rounded bg-black/70 px-1.5 py-0.5 text-[11px] text-text-2 hover:bg-status-dropped hover:text-white">✕</button>
             </div>
           ))}

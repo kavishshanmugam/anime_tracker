@@ -668,7 +668,7 @@ export default function Watch() {
   const toolBtn = 'rounded-[4px] border border-border bg-bg-1 px-3 py-1.5 text-xs font-semibold text-text-2 hover:text-text-1 hover:bg-bg-2 disabled:opacity-50'
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-bg-0">
+    <div data-theme="dark" className="flex h-screen flex-col overflow-hidden bg-bg-0">
       <TopNav />
       <div className="flex-1 overflow-y-auto">
         <div className={`mx-auto grid grid-cols-1 gap-6 px-4 py-5 lg:px-8 ${theater ? 'max-w-[2200px]' : 'max-w-[1800px] lg:grid-cols-[minmax(0,1fr)_380px]'}`}>

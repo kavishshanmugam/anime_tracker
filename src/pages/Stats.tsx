@@ -23,11 +23,11 @@ interface StatsData {
 }
 
 const STATUS_COLORS: Record<MyStatus, string> = {
-  watching: '#7E7BF2',
-  completed: '#4FD1A1',
-  plan_to_watch: '#8B8B8B',
-  on_hold: '#E0A46B',
-  dropped: '#E06B6B',
+  watching: 'rgb(var(--accent))',
+  completed: 'rgb(var(--status-completed))',
+  plan_to_watch: 'rgb(var(--text-3))',
+  on_hold: 'rgb(var(--status-onhold))',
+  dropped: 'rgb(var(--status-dropped))',
 }
 
 const STATUS_LABELS: Record<MyStatus, string> = {
@@ -55,12 +55,10 @@ function Heatmap({ data }: { data: Record<string, number> }) {
   const max = Math.max(...cells.map(c => c.count), 1)
 
   const getColor = (count: number) => {
-    if (count === 0) return 'var(--color-bg-2, #1a1a2e)'
+    if (count === 0) return 'rgb(var(--bg-2))'
     const intensity = Math.min(count / max, 1)
-    if (intensity <= 0.25) return '#2d4a3e'
-    if (intensity <= 0.5) return '#3b6b54'
-    if (intensity <= 0.75) return '#4FD1A1'
-    return '#3ee89a'
+    // one hue, four strengths: reads the same way on dark and light
+    return `rgb(var(--status-completed) / ${intensity <= 0.25 ? 0.3 : intensity <= 0.5 ? 0.55 : intensity <= 0.75 ? 0.8 : 1})`
   }
 
   // Group into weeks (columns)
@@ -217,7 +215,7 @@ export default function Stats() {
           <h2 className="mb-3 font-display text-base font-semibold text-text-1">Top Genres</h2>
           <div className="space-y-1.5">
             {topGenres.map(g => (
-              <Bar key={g.genre} value={g.count} max={maxGenre} color="#7E7BF2" label={g.genre} count={g.count} />
+              <Bar key={g.genre} value={g.count} max={maxGenre} color="rgb(var(--accent))" label={g.genre} count={g.count} />
             ))}
           </div>
         </section>
@@ -229,7 +227,7 @@ export default function Stats() {
           <h2 className="mb-3 font-display text-base font-semibold text-text-1">Top Studios</h2>
           <div className="space-y-1.5">
             {stats.byStudio.map(s => (
-              <Bar key={s.studio} value={s.count} max={maxStudio} color="#7E7BF2" label={s.studio} count={s.count} />
+              <Bar key={s.studio} value={s.count} max={maxStudio} color="rgb(var(--accent))" label={s.studio} count={s.count} />
             ))}
           </div>
         </section>
@@ -241,7 +239,7 @@ export default function Stats() {
           <h2 className="mb-3 font-display text-base font-semibold text-text-1">Score Distribution</h2>
           <div className="space-y-1.5">
             {stats.scoreDistribution.map(s => (
-              <Bar key={s.score} value={s.count} max={maxScore} color="#4FD1A1" label={`${s.score}`} count={s.count} />
+              <Bar key={s.score} value={s.count} max={maxScore} color="rgb(var(--status-completed))" label={`${s.score}`} count={s.count} />
             ))}
           </div>
         </section>
@@ -253,7 +251,7 @@ export default function Stats() {
           <h2 className="mb-3 font-display text-base font-semibold text-text-1">By Year</h2>
           <div className="space-y-1.5">
             {stats.byYear.map(y => (
-              <Bar key={y.year} value={y.count} max={maxYear} color="#E0A46B" label={`${y.year}`} count={y.count} />
+              <Bar key={y.year} value={y.count} max={maxYear} color="rgb(var(--status-onhold))" label={`${y.year}`} count={y.count} />
             ))}
           </div>
         </section>

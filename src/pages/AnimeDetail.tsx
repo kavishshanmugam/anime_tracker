@@ -314,7 +314,7 @@ export default function AnimeDetail() {
   return (
     <div className="pb-16">
       {/* Hero */}
-      <div className="relative min-h-[520px] w-full">
+      <div data-theme="dark" className="relative min-h-[520px] w-full">
         {/* Art is clipped on its own layer so menus in the hero can overflow it. */}
         <div className="absolute inset-0 overflow-hidden">
           {anime.banner_url ? (
@@ -659,7 +659,7 @@ export default function AnimeDetail() {
               <section>
                 <h2 className="mb-3 font-display text-lg font-bold text-text-1">Trailer</h2>
                 <a href={trailer.url} target="_blank" rel="noopener noreferrer" title={`Opens ${trailer.site} in your browser`}
-                  className="group relative block aspect-video w-full max-w-md overflow-hidden rounded-card border border-border bg-bg-2">
+                  data-theme="dark" className="group relative block aspect-video w-full max-w-md overflow-hidden rounded-card border border-border bg-bg-2">
                   <img src={trailer.thumbnail} alt="" loading="lazy" onError={e => { e.currentTarget.style.display = 'none' }} className="h-full w-full object-cover" />
                   <span className="absolute inset-0 flex items-center justify-center bg-black/30 group-hover:bg-black/50">
                     <span className="flex h-14 w-14 items-center justify-center rounded-full bg-accent/90 text-white">

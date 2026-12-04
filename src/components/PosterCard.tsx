@@ -30,7 +30,7 @@ export default function PosterCard({
 }: PosterCardProps) {
   return (
     <div className={`group/card relative shrink-0 cursor-pointer ${width ?? 'w-full'}`} onClick={onClick}>
-      <div className="relative aspect-[2/3] overflow-hidden rounded-[6px] bg-bg-2">
+      <div data-theme="dark" className="relative aspect-[2/3] overflow-hidden rounded-[6px] bg-bg-2">
         {cover ? (
           <img src={cover} alt={title} loading="lazy" className="h-full w-full object-cover transition-transform duration-300 group-hover/card:scale-105" />
         ) : (

@@ -282,7 +282,7 @@ export default function Home() {
                       E{upcoming.episode} airs in {timeUntil(Date.parse(upcoming.airing_at), now)}
                     </p>
                   )}
-                  <div className={`absolute right-2 top-2 flex gap-1 transition-opacity ${cardMenu === e.id ? 'opacity-100' : 'opacity-0 group-hover/cw:opacity-100'}`}>
+                  <div data-theme="dark" className={`absolute right-2 top-2 flex gap-1 transition-opacity ${cardMenu === e.id ? 'opacity-100' : 'opacity-0 group-hover/cw:opacity-100'}`}>
                     <button onClick={() => markNext(e)} title={`Mark E${next} watched`}
                       className="rounded bg-black/70 px-2 py-1 text-[11px] font-semibold text-text-1 hover:bg-accent">✓ E{next}</button>
                     <button onClick={() => setCardMenu(cardMenu === e.id ? null : e.id)} title="More"

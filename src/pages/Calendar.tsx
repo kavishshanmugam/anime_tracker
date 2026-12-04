@@ -160,12 +160,12 @@ export default function Calendar() {
       <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-3">
         <span className="flex items-center gap-1.5"><span className="h-3 w-1 rounded bg-accent" />Your shows (watching or on your watchlist)</span>
         <label className="flex cursor-pointer items-center gap-1.5 hover:text-text-1">
-          <input type="checkbox" checked={showPopular} onChange={e => setShowPopular(e.target.checked)} className="accent-[var(--accent,#7c6cf0)]" />
+          <input type="checkbox" checked={showPopular} onChange={e => setShowPopular(e.target.checked)} className="accent-accent" />
           Also show the 20 most popular shows airing now
         </label>
         <label className="flex cursor-pointer items-center gap-1.5 hover:text-text-1"
           title="Shows each of your shows' English dub status. Dates for dubbed episodes aren't available, so episodes stay on their original air date.">
-          <input type="checkbox" checked={showDub} onChange={e => setShowDub(e.target.checked)} className="accent-[var(--accent,#7c6cf0)]" />
+          <input type="checkbox" checked={showDub} onChange={e => setShowDub(e.target.checked)} className="accent-accent" />
           Dub
         </label>
         {!loading && items.length === 0 && <span>· Nothing from your lists is airing this {view}.</span>}
