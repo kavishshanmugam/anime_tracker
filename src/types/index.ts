@@ -269,6 +269,8 @@ export interface ElectronAPI {
       scoreDistribution: { score: number; count: number }[]; byYear: { year: number; count: number }[]
       recentlyCompleted: Anime[]; meanScore: number | null; epsPerWeek: number; heatmap: Record<string, number>
     }>
+    /** Rows for the year in review; feed them to wrapped() in @/lib/stats. */
+    getWrapped: (year: number) => Promise<import('@/lib/stats').WrappedRows>
     search: (query: string) => Promise<Anime[]>
     getAppState: (key: string) => Promise<string | null>
     setAppState: (key: string, value: string) => Promise<void>

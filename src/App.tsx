@@ -13,6 +13,7 @@ const ComingForYou = lazy(() => import('@/pages/ComingForYou'))
 const Calendar = lazy(() => import('@/pages/Calendar'))
 const ForYou = lazy(() => import('@/pages/ForYou'))
 const Stats = lazy(() => import('@/pages/Stats'))
+const Wrapped = lazy(() => import('@/pages/Wrapped'))
 const AnimeDetail = lazy(() => import('@/pages/AnimeDetail'))
 const Onboarding = lazy(() => import('@/pages/Onboarding'))
 const Seasonal = lazy(() => import('@/pages/Seasonal'))
@@ -57,6 +58,7 @@ function AppRoutes() {
         <Route path="/calendar" element={<Suspense fallback={<LoadingFallback />}><Calendar /></Suspense>} />
         <Route path="/for-you" element={<Suspense fallback={<LoadingFallback />}><ForYou /></Suspense>} />
         <Route path="/stats" element={<Suspense fallback={<LoadingFallback />}><Stats /></Suspense>} />
+        <Route path="/wrapped/:year?" element={<Suspense fallback={<LoadingFallback />}><Wrapped /></Suspense>} />
         <Route path="/seasonal" element={<Suspense fallback={<LoadingFallback />}><Seasonal /></Suspense>} />
         <Route path="/browse" element={<Suspense fallback={<LoadingFallback />}><BrowseAll /></Suspense>} />
         <Route path="/anime/:id" element={<Suspense fallback={<LoadingFallback />}><AnimeDetail /></Suspense>} />

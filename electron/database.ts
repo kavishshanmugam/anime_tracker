@@ -560,6 +560,29 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
     return { totalAnime, totalEpisodes, totalHours: Math.round(totalMinutes / 60), byStatus, byGenre, scoreDistribution, byYear, recentlyCompleted, meanScore, epsPerWeek, heatmap }
   })
 
+  // Rows for the year in review (aggregated by wrapped() in src/lib/stats.ts). Days are local, like the Stats page.
+  ipcMain.handle('db:getWrapped', (_e, year: unknown) => {
+    if (typeof year !== 'number' || !Number.isInteger(year) || year < 1970 || year > 2100) throw new Error('getWrapped: bad year')
+    const y = String(year)
+    const years = query(`
+      SELECT strftime('%Y', watched_at, 'localtime') AS y FROM watch_event
+      UNION SELECT substr(finished_at, 1, 4) FROM library_entry
+      UNION SELECT substr(started_at, 1, 4) FROM library_entry
+    `).map(r => Number(r.y)).filter(n => Number.isInteger(n) && n >= 1970 && n <= 2100).sort((a, b) => b - a)
+    const events = query(`
+      SELECT anime_id, episode, date(watched_at, 'localtime') AS day FROM watch_event
+      WHERE strftime('%Y', watched_at, 'localtime') = ? ORDER BY watched_at, id
+    `, [y])
+    const shows = query(`
+      SELECT a.id, a.title, a.title_en, a.cover_url, a.genres, a.studio, a.duration,
+        le.my_score, le.my_status, le.started_at, le.finished_at
+      FROM anime a LEFT JOIN library_entry le ON le.anime_id = a.id
+      WHERE substr(le.finished_at, 1, 4) = ? OR substr(le.started_at, 1, 4) = ?
+        OR a.id IN (SELECT anime_id FROM watch_event WHERE strftime('%Y', watched_at, 'localtime') = ?)
+    `, [y, y, y])
+    return { years, events, shows }
+  })
+
   ipcMain.handle('db:getAppState', (_e, key: string) => {
     const rows = query('SELECT value FROM app_state WHERE key = ?', [key])
     return rows[0]?.value ?? null

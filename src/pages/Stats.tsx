@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import EmptyState from '@/components/EmptyState'
 import { SkeletonText } from '@/components/Skeleton'
 import type { MyStatus, Anime } from '@/types'
@@ -154,7 +154,12 @@ export default function Stats() {
 
   return (
     <div className="p-6 space-y-8">
-      <h1 className="font-display text-3xl font-black text-text-1">Stats</h1>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="font-display text-3xl font-black text-text-1">Stats</h1>
+        <Link to="/wrapped" className="rounded-card border border-border px-4 py-2 text-sm text-text-2 hover:bg-bg-1 hover:text-text-1">
+          {new Date().getFullYear()} in review →
+        </Link>
+      </div>
 
       {/* Overview cards */}
       <div className="grid grid-cols-3 gap-4 md:grid-cols-5">

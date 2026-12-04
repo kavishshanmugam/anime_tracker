@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('api', {
     exportData: () => ipcRenderer.invoke('db:exportData'),
     importData: (json: string) => ipcRenderer.invoke('db:importData', json),
     getStats: () => ipcRenderer.invoke('db:getStats'),
+    getWrapped: (year: number) => ipcRenderer.invoke('db:getWrapped', year),
     search: (query: string) => ipcRenderer.invoke('db:search', query),
     getAppState: (key: string) => ipcRenderer.invoke('db:getAppState', key),
     setAppState: (key: string, value: string) => ipcRenderer.invoke('db:setAppState', key, value),
