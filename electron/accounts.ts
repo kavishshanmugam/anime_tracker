@@ -3,8 +3,8 @@
 // the merge rules are in sync-merge.ts). Tokens are encrypted with safeStorage.
 import { BrowserWindow, ipcMain, net, safeStorage, shell } from 'electron'
 import crypto from 'node:crypto'
-import { applySync, getAllEntryAnimeIds, getAnimeRow, getAppState, getEntryRow, getSyncEntries, onEntryChanged, setAppState } from './database'
-import { MAL_STATUS, fuzzy, isRewatching, mergePlan, normalise, summarise, toAniListStatus, type Service } from './sync-merge'
+import { applySync, findAnimeIds, getAllEntryAnimeIds, getAnimeRow, getAppState, getEntryRow, getSyncEntries, onEntryChanged, setAppState } from './database'
+import { MAL_STATUS, fuzzy, isRewatching, mergePlan, normalise, placeAddition, summarise, toAniListStatus, type Service } from './sync-merge'
 
 interface Account { clientId: string; token?: string; refresh?: string; expiresAt?: number; user?: string; lastSync?: number; lastError?: string }
 interface AccountsState { anilist?: Account; mal?: Account }
@@ -256,6 +256,14 @@ export function registerAccountHandlers(backupDb: () => void) {
       const plan = mergePlan(service, getSyncEntries(), entries)
       if (rejected) plan.notes.unshift(`${rejected} ${rejected === 1 ? 'entry' : 'entries'} from ${site} had values Senpai does not understand and ${rejected === 1 ? 'was' : 'were'} ignored`)
       plan.notes.unshift(...notes)
+      // A site-only show whose two ids belong to two different shows here cannot be placed safely: not added, and said so
+      // (in the preview and after applying alike).
+      plan.newLocal = plan.newLocal.filter(r => {
+        const o = findAnimeIds(r.malId, r.anilistId)
+        if (placeAddition(o.byMal, o.byAniList).action !== 'reject') return true
+        plan.notes.push(`${r.title}: its AniList and MyAnimeList ids point at two different shows in Senpai — not added`)
+        return false
+      })
       const summary = summarise(plan)
       if (!apply) return { ok: true as const, ...summary }
 

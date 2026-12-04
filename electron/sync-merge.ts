@@ -167,6 +167,17 @@ export function idsToFill(
   return out
 }
 
+/**
+ * Where a show that is only on the site goes, given the anime rows (if any) that already have its MAL id / its AniList id:
+ * both ids on two different rows → reject (attaching the entry to either could be the wrong show); one row → reuse it;
+ * none → create a bare row.
+ */
+export function placeAddition(byMal: number | null | undefined, byAniList: number | null | undefined): { action: 'create' } | { action: 'reuse'; id: number } | { action: 'reject' } {
+  if (byMal && byAniList && byMal !== byAniList) return { action: 'reject' }
+  const id = byMal || byAniList
+  return id ? { action: 'reuse', id } : { action: 'create' }
+}
+
 // ---- merge ----
 /** Clocks closer together than this cannot say which side is newer. */
 export const SKEW_MS = 5 * 60_000

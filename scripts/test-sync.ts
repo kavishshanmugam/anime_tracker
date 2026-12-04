@@ -4,10 +4,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  fromAniList, fromMal, normalise, mergePlan, summarise, parseLocalTime, parseIsoTime, toAniListStatus, isRewatching, fuzzy, idsToFill,
+  fromAniList, fromMal, normalise, mergePlan, summarise, parseLocalTime, parseIsoTime, toAniListStatus, isRewatching, fuzzy, idsToFill, placeAddition,
   AL_STATUS, MAL_STATUS, SKEW_MS, type LocalEntry, type RemoteEntry,
 } from '../electron/sync-merge'
-import { applySync, initDatabase, onEntryChanged, registerAllHandlers } from '../electron/database'
+import { applySync, findAnimeIds, initDatabase, onEntryChanged, registerAllHandlers } from '../electron/database'
 
 let passed = 0, failed = 0
 function test(name: string, fn: () => void) {
@@ -260,6 +260,14 @@ test('idsToFill: only empty columns, only ids no other row owns, only sane ids',
   assert.deepEqual(idsToFill({ id: 1, anilist_id: null, mal_id: null }, { anilist_id: 100 }, () => 1), { anilist_id: 100 })
   assert.deepEqual(idsToFill({ id: 1, anilist_id: null, mal_id: null }, { anilist_id: -1, mal_id: 1.5 as any }, none), {})
 })
+test('placeAddition: none → create, one → reuse, same row twice → reuse, two different rows → reject', () => {
+  assert.deepEqual(placeAddition(null, null), { action: 'create' })
+  assert.deepEqual(placeAddition(undefined, undefined), { action: 'create' })
+  assert.deepEqual(placeAddition(7, null), { action: 'reuse', id: 7 })
+  assert.deepEqual(placeAddition(null, 8), { action: 'reuse', id: 8 })
+  assert.deepEqual(placeAddition(7, 7), { action: 'reuse', id: 7 })
+  assert.deepEqual(placeAddition(7, 8), { action: 'reject' })
+})
 
 console.log('\n[Preview summary]')
 test('counts, readable rows, cap', () => {
@@ -287,7 +295,8 @@ async function dbTests() {
   const a = call('db:upsertAnime', { anilist_id: 100, title: 'Show', episodes_total: 12, airing_status: 'FINISHED' })
   call('db:upsertLibraryEntry', { anime_id: a, my_status: 'watching', progress: 3 })
   const known = call('db:upsertAnime', { mal_id: 300, title: 'Known by MAL id' })
-  call('db:upsertAnime', { mal_id: 400, title: 'Owns MAL 400' })
+  const m400 = call('db:upsertAnime', { mal_id: 400, title: 'Owns MAL 400' })
+  const a500 = call('db:upsertAnime', { anilist_id: 500, title: 'Owns AniList 500' })
   pushed.length = 0
 
   console.log('\n[Applying a pull to the database]')
@@ -296,13 +305,20 @@ async function dbTests() {
     [
       { anilist_id: 101, mal_id: 201, title: 'Brand new', entry: { my_status: 'completed', progress: 24, my_score: 9, started_at: '2026-01-02', finished_at: '2026-02-03', rewatch_count: 1, source: 'anilist' } },
       { anilist_id: 102, mal_id: 300, title: 'Other title', entry: { my_status: 'plan_to_watch', progress: 0, my_score: null, started_at: null, finished_at: null, rewatch_count: 0, source: 'anilist' } },
+      // ids owned by two different rows (MAL 400 → 'Owns MAL 400', AniList 500 → 'Owns AniList 500'): must be refused
+      { anilist_id: 500, mal_id: 400, title: 'Split', entry: { my_status: 'completed', progress: 1, my_score: null, started_at: null, finished_at: null, rewatch_count: 0, source: 'anilist' } },
       { anilist_id: 100, mal_id: null, title: 'Show again', entry: { my_status: 'dropped', progress: 0, my_score: null, started_at: null, finished_at: null, rewatch_count: 0, source: 'anilist' } },
     ],
     [{ anime_id: a, mal_id: 400 }, { anime_id: a, mal_id: 200 }, { anime_id: known, mal_id: 301 }],
   )
   const entry = (id: number) => call('db:getLibraryEntry', id), anime = (id: number) => call('db:getAnime', id)
-  test('counts: 1 updated (the unknown show is not created), 2 added (the one already listed is refused), 1 linked', () =>
-    assert.deepEqual(res, { updated: 1, added: 2, linked: 1, failed: 2 }))
+  test('counts: 1 updated (the unknown show is not created), 2 added (the listed one and the split one are refused), 1 linked', () =>
+    assert.deepEqual(res, { updated: 1, added: 2, linked: 1, failed: 3 }))
+  test('a site-only show whose ids belong to two different shows is attached to neither, and neither row is touched', () => {
+    assert.deepEqual(findAnimeIds(400, 500), { byMal: m400, byAniList: a500 })
+    assert.equal(entry(m400), null); assert.equal(entry(a500), null)
+    assert.deepEqual([anime(m400).anilist_id, anime(a500).mal_id], [null, null])
+  })
   test('values are written exactly: progress 12 of 12 does NOT turn the status to Completed or invent dates', () => {
     const e = entry(a)
     assert.deepEqual([e.my_status, e.progress, e.started_at, e.finished_at], ['watching', 12, null, null])

@@ -4,7 +4,7 @@ import fs from 'fs'
 import initSqlJs, { type Database } from 'sql.js'
 import zlib from 'node:zlib'
 import { autoStatus } from './auto-status'
-import { idsToFill, type IdFill } from './sync-merge'
+import { idsToFill, placeAddition, type IdFill } from './sync-merge'
 
 let db: Database
 
@@ -245,6 +245,14 @@ export function getSyncEntries(): any[] {
     le.started_at, le.finished_at, le.rewatch_count, le.updated_at FROM library_entry le JOIN anime a ON a.id = le.anime_id`)
 }
 
+/** The anime rows (ids) that already have this MAL id / this AniList id. */
+export function findAnimeIds(malId: number | null, anilistId: number | null): { byMal: number | null; byAniList: number | null } {
+  return {
+    byMal: (malId && query('SELECT id FROM anime WHERE mal_id = ?', [malId])[0]?.id) || null,
+    byAniList: (anilistId && query('SELECT id FROM anime WHERE anilist_id = ?', [anilistId])[0]?.id) || null,
+  }
+}
+
 /**
  * Write what a sync pull decided: patches for shows already in the list, plus shows that were only on the site
  * (a bare anime row — ids + title — unless the show is already known; the usual enrichment fills in the rest).
@@ -277,13 +285,13 @@ export function applySync(
     }
     for (const a of additions) {
       try {
-        // Same order as db:upsertAnime: MAL id first, then AniList id.
-        const known = (a.mal_id && query('SELECT id FROM anime WHERE mal_id = ?', [a.mal_id])[0])
-          || (a.anilist_id && query('SELECT id FROM anime WHERE anilist_id = ?', [a.anilist_id])[0])
-        const animeId: number = known ? known.id
+        const owners = findAnimeIds(a.mal_id, a.anilist_id)
+        const place = placeAddition(owners.byMal, owners.byAniList)
+        if (place.action === 'reject') throw new Error('ids point at two different shows') // accounts.ts filters these out with a note first
+        const animeId: number = place.action === 'reuse' ? place.id
           : run('INSERT INTO anime (mal_id, anilist_id, title) VALUES (?, ?, ?)', [a.mal_id, a.anilist_id, a.title]).lastId
         if (getEntryRow(animeId)) throw new Error('already in the list') // never overwrite an entry through the "new show" path
-        if (known) fillIds(animeId, a) // a show already known by one id learns the other
+        if (place.action === 'reuse') fillIds(animeId, a) // a show already known by one id learns the other
         upsertEntry({ ...a.entry, anime_id: animeId }, true)
         added++
       } catch { failed++ }
