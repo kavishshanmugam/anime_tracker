@@ -4,7 +4,7 @@ import type { Anime, LibraryEntry, PlayerState, ResolveResult, SkipTime } from '
 import TopNav from '@/components/TopNav'
 import AudioToggle from '@/components/AudioToggle'
 import EpisodeCard from '@/components/EpisodeCard'
-import { airedFromMeta, getEpisodeMeta, type EpisodeMeta } from '@/lib/episodes'
+import { airedFromMeta, getEpisodeFlags, getEpisodeMeta, withFlags, type EpisodeMeta } from '@/lib/episodes'
 import { stripHtml } from '@/lib/watch'
 import { progressAfterWatching } from '@/lib/progress'
 import { clearResume, fmtTime, getResume, loadResume, setResume } from '@/lib/resume'
@@ -158,7 +158,12 @@ export default function Watch() {
     window.api.db.getAnime(animeId).then(a => {
       setAnime(a)
       anilistIdRef.current = a?.anilist_id ?? undefined
-      if (a?.anilist_id) getEpisodeMeta(a.anilist_id).then(setEpMeta).catch(() => {})
+      if (a?.anilist_id) getEpisodeMeta(a.anilist_id).then(async meta => {
+        setEpMeta(meta)
+        // Filler / recap markers arrive afterwards (cached after the first look-up).
+        const flags = await getEpisodeFlags(a.mal_id, a.episodes_total)
+        if (flags && anilistIdRef.current === a.anilist_id) setEpMeta(withFlags(meta, flags))
+      }).catch(() => {})
     }).catch(() => {})
     window.api.db.getLibraryEntry(animeId).then(setEntry).catch(() => {})
     window.api.db.getWatchEvents(animeId).then(ev => setWatchedSet(new Set(ev.map(e => e.episode)))).catch(() => {})

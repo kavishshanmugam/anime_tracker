@@ -1,7 +1,10 @@
-// Tests for My List's pure logic (filters, sort, tags, bulk edits). Run: npm run test:library
+// Tests for My List's pure logic (filters, sort, tags, bulk edits) and the filler / recap flags. Run: npm run test:library
 import assert from 'node:assert/strict'
 import { NO_FILTERS, activeFilterCount, addTag, bulkPatch, formatTags, hasTag, matchesFilters, parseFilters, parseTags, removeTag, renameTag, sortLibrary, tagCounts, yearInRange,
   type LibraryItem } from '../src/lib/library'
+
+import { getEpisodeFlags, jikanFlags, wantsFlags, withFlags, type EpisodeMeta } from '../src/lib/episodes'
+import { episodeTag } from '../src/lib/player'
 
 let passed = 0, failed = 0
 function test(name: string, fn: () => void) {
@@ -159,5 +162,74 @@ test('tag: added to what the show already has; skipped if it has it', () => {
   assert.equal(bulkPatch(item(), { tag: ' , ' }, today), null)
 })
 
-console.log(`\n${passed} passed, ${failed} failed`)
-process.exit(failed ? 1 : 0)
+console.log('filler / recap flags')
+// Shape of https://api.jikan.moe/v4/anime/{id}/episodes (per the Jikan v4 docs).
+const page = (rows: unknown[], hasNext = false) => ({ pagination: { last_visible_page: 1, has_next_page: hasNext }, data: rows })
+const ep = (mal_id: number, filler = false, recap = false) => ({ mal_id, title: `Episode ${mal_id}`, aired: null, filler, recap })
+test('Jikan page → flagged episode numbers', () => {
+  assert.deepEqual(jikanFlags(page([ep(1), ep(2, true), ep(3, false, true), ep(4, true, true)], true)), { filler: [2, 4], recap: [3, 4], hasNext: true })
+  assert.deepEqual(jikanFlags(page([ep(1)])), { filler: [], recap: [], hasNext: false })
+})
+test('junk from Jikan means nothing flagged', () => {
+  for (const junk of [null, 'nope', {}, { data: 'x' }, { data: [null, { filler: true }, { mal_id: '7', filler: true }, { mal_id: 5, filler: 'yes' }] }])
+    assert.deepEqual(jikanFlags(junk), { filler: [], recap: [], hasNext: false })
+})
+test('flags land on the episode list without touching the rest (and the Watch page tag reads them)', () => {
+  const meta = new Map<number, EpisodeMeta>([[1, { number: 1, title: 'One', thumbnail: 't.jpg', airAt: 5 }], [2, { number: 2, title: 'Two', thumbnail: null, airAt: null }]])
+  const out = withFlags(meta, { filler: [2, 9], recap: [1] })
+  assert.deepEqual(out.get(1), { number: 1, title: 'One', thumbnail: 't.jpg', airAt: 5, recap: true })
+  assert.deepEqual(out.get(9), { number: 9, title: null, thumbnail: null, airAt: null, filler: true })
+  assert.deepEqual([episodeTag(out.get(1)), episodeTag(out.get(2)), episodeTag(out.get(3))], ['Recap', 'Filler', null])
+  assert.equal(meta.get(2)!.filler, undefined) // the original map is left alone
+})
+test('only long shows (or unknown length) with a MAL id are looked up', () => {
+  assert.equal(wantsFlags(21, 1100), true)
+  assert.equal(wantsFlags(21, null), true)
+  assert.equal(wantsFlags(21, 26), false)
+  assert.equal(wantsFlags(21, 12), false)
+  assert.equal(wantsFlags(null, 500), false)
+})
+
+async function fetchTests() {
+  const g = globalThis as any
+  const saved: Record<string, string> = {}
+  g.window = { api: { db: { getAppState: async (k: string) => saved[k] ?? null, setAppState: async (k: string, v: string) => { saved[k] = v } } } }
+  const calls: string[] = []
+  let respond: (url: string) => { ok: boolean; json: () => Promise<unknown> }
+  g.fetch = async (url: string) => { calls.push(url); return respond(url) }
+  const atest = async (name: string, fn: () => Promise<void>) => {
+    try { await fn(); passed++; console.log(`  ✓ ${name}`) } catch (e: any) { failed++; console.log(`  ✕ ${name}\n      ${e.message}`) }
+  }
+
+  await atest('short show: Jikan is never asked', async () => {
+    assert.equal(await getEpisodeFlags(1, 12), null)
+    assert.equal(calls.length, 0)
+  })
+  await atest('pages are fetched in order until the last one, then cached', async () => {
+    respond = url => ({ ok: true, json: async () => (url.endsWith('page=1') ? page([ep(1), ep(2, true)], true) : page([ep(101, false, true)])) })
+    assert.deepEqual(await getEpisodeFlags(21, 150), { filler: [2], recap: [101] })
+    assert.deepEqual(calls, ['https://api.jikan.moe/v4/anime/21/episodes?page=1', 'https://api.jikan.moe/v4/anime/21/episodes?page=2'])
+    assert.deepEqual(JSON.parse(saved.episode_flags1_21).flags, { filler: [2], recap: [101] })
+    await getEpisodeFlags(21, 150)
+    assert.equal(calls.length, 2)
+  })
+  await atest('a saved answer is used without asking again', async () => {
+    saved.episode_flags1_30 = JSON.stringify({ at: Date.now(), flags: { filler: [7], recap: [] } })
+    assert.deepEqual(await getEpisodeFlags(30, null), { filler: [7], recap: [] })
+    assert.equal(calls.length, 2)
+  })
+  await atest('rate-limited or offline: unknown, nothing saved, asked again next time', async () => {
+    calls.length = 0
+    respond = () => ({ ok: false, json: async () => ({}) })
+    assert.equal(await getEpisodeFlags(40, 200), null)
+    assert.equal(saved.episode_flags1_40, undefined)
+    respond = () => { throw new Error('offline') }
+    assert.equal(await getEpisodeFlags(40, 200), null)
+    assert.equal(calls.length, 2)
+  })
+}
+
+fetchTests().then(() => {
+  console.log(`\n${passed} passed, ${failed} failed`)
+  process.exit(failed ? 1 : 0)
+})

@@ -11,7 +11,8 @@ import TagEditor from '@/components/TagEditor'
 import AudioToggle, { useShowAudio } from '@/components/AudioToggle'
 import { useDubs } from '@/hooks/useDubs'
 import { DUB_LABEL } from '@/lib/dubs'
-import { airedFromMeta, getEpisodeMeta, type EpisodeMeta } from '@/lib/episodes'
+import { airedFromMeta, getEpisodeFlags, getEpisodeMeta, withFlags, type EpisodeMeta } from '@/lib/episodes'
+import { episodeTag } from '@/lib/player'
 import { latestAired, type ScheduleRow } from '@/lib/upnext'
 import WatchOrder from '@/components/WatchOrder'
 import { watchPath, stripHtml } from '@/lib/watch'
@@ -93,8 +94,16 @@ export default function AnimeDetail() {
 
   useEffect(() => {
     setEpMeta(new Map())
-    if (anime?.anilist_id) getEpisodeMeta(anime.anilist_id).then(setEpMeta).catch(() => {})
-  }, [anime?.anilist_id])
+    if (!anime?.anilist_id) return
+    let live = true
+    getEpisodeMeta(anime.anilist_id).then(async meta => {
+      if (live) setEpMeta(meta)
+      // Filler / recap markers arrive afterwards (slow the first time for long shows).
+      const flags = await getEpisodeFlags(anime.mal_id, anime.episodes_total)
+      if (live && flags) setEpMeta(withFlags(meta, flags))
+    }).catch(() => {})
+    return () => { live = false }
+  }, [anime?.anilist_id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const [audio, setAudio] = useShowAudio(anime?.id)
   const dubOf = useDubs()
@@ -451,7 +460,7 @@ export default function AnimeDetail() {
                   return (
                     <EpisodeCard key={ep} episode={ep} episodeTitle={meta?.title}
                       thumbnail={meta?.thumbnail} fallback={anime.banner_url ?? anime.cover_url}
-                      watched={watched}
+                      watched={watched} tag={episodeTag(meta)}
                       onToggleWatched={() => setWatchedUpTo(watched ? ep - 1 : ep)}
                       badge={ep === nextEp && entry && !watched ? <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">Up next</span> : undefined}
                       onClick={() => playEp(ep)} />

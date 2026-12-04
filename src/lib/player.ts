@@ -32,7 +32,7 @@ export const sleepChoiceLabel = (c: SleepChoice): string => (c === 'off' ? 'Off'
 
 // ---------- Filler / recap tag ----------
 
-/** ponytail: `filler` / `recap` arrive on EpisodeMeta from a later branch — read defensively until the type has them. */
+/** `filler` / `recap` come from Jikan via episodes.getEpisodeFlags (absent = not flagged or not known). */
 export const episodeTag = (meta: unknown): 'Filler' | 'Recap' | null => {
   const m = meta as { filler?: boolean; recap?: boolean } | null | undefined
   return m?.filler === true ? 'Filler' : m?.recap === true ? 'Recap' : null

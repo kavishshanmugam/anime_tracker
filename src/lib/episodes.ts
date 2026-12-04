@@ -1,6 +1,7 @@
 // Episode titles, thumbnails and air dates.
 //   Primary: ani.zip (TVDB-backed, keyed by AniList id) — English titles, artwork, exact air time.
 //   Fallback: AniList streamingEpisodes (official-stream titles/thumbnails) for anything missing.
+//   Filler / recap flags: Jikan (MyAnimeList), fetched separately for long shows — see getEpisodeFlags.
 import { getStreamingEpisodes } from './anilist'
 
 export interface EpisodeMeta {
@@ -11,6 +12,9 @@ export interface EpisodeMeta {
   airAt: number | null
   /** Short description of the episode, if known. */
   overview?: string | null
+  /** From Jikan, when known (absent = not flagged, or not looked up). */
+  filler?: boolean
+  recap?: boolean
 }
 
 const memory = new Map<number, Promise<Map<number, EpisodeMeta>>>()
@@ -91,4 +95,79 @@ export function airedFromMeta(meta: Map<number, EpisodeMeta>, now = Date.now()):
   if (!dated.length) return null
   const aired = dated.filter(e => e.airAt! <= now).map(e => e.number)
   return aired.length ? Math.max(...aired) : 0
+}
+
+// ---------- Filler / recap flags (Jikan) ----------
+
+/** Episode numbers flagged on MyAnimeList. */
+export interface EpisodeFlags { filler: number[]; recap: number[] }
+
+/** ponytail: short shows rarely have filler — only ask Jikan above this many episodes (or when the total is unknown). */
+const FLAGS_MIN_EPISODES = 26
+/** ponytail: 100 episodes a page, so this covers 1500 episodes; later ones just stay unflagged. Raise if a show outgrows it. */
+const FLAGS_MAX_PAGES = 15
+/** Jikan allows ~3 requests a second and 60 a minute. */
+const FLAGS_PAGE_DELAY = 400
+
+/** One page of Jikan's /anime/{id}/episodes → the flagged episode numbers on it, and whether more pages follow. */
+export function jikanFlags(json: unknown): EpisodeFlags & { hasNext: boolean } {
+  const j = json as { data?: unknown; pagination?: { has_next_page?: unknown } } | null
+  const rows: any[] = Array.isArray(j?.data) ? j!.data as any[] : []
+  const numbers = (key: 'filler' | 'recap') => rows.filter(r => r?.[key] === true && Number.isInteger(r?.mal_id) && r.mal_id > 0).map(r => r.mal_id as number)
+  return { filler: numbers('filler'), recap: numbers('recap'), hasNext: j?.pagination?.has_next_page === true }
+}
+
+/** Copy of the episode map with the flags set (episodes we have no other details for still get an entry). */
+export function withFlags(meta: Map<number, EpisodeMeta>, flags: EpisodeFlags): Map<number, EpisodeMeta> {
+  const out = new Map(meta)
+  const mark = (n: number, key: 'filler' | 'recap') => out.set(n, { ...(out.get(n) ?? { number: n, title: null, thumbnail: null, airAt: null }), [key]: true })
+  for (const n of flags.filler) mark(n, 'filler')
+  for (const n of flags.recap) mark(n, 'recap')
+  return out
+}
+
+export const wantsFlags = (malId: number | null | undefined, episodesTotal: number | null | undefined): boolean =>
+  !!malId && (episodesTotal == null || episodesTotal > FLAGS_MIN_EPISODES)
+
+async function loadFlags(malId: number): Promise<EpisodeFlags | null> {
+  const key = `episode_flags1_${malId}`
+  try {
+    const cached = await window.api?.db.getAppState(key)
+    if (cached) {
+      const { at, flags } = JSON.parse(cached) as { at: number; flags: EpisodeFlags }
+      if (Date.now() - at < TTL) return flags
+    }
+  } catch { /* ignore */ }
+
+  const flags: EpisodeFlags = { filler: [], recap: [] }
+  try {
+    for (let page = 1; page <= FLAGS_MAX_PAGES; page++) {
+      if (page > 1) await new Promise(r => setTimeout(r, FLAGS_PAGE_DELAY))
+      const res = await fetch(`https://api.jikan.moe/v4/anime/${malId}/episodes?page=${page}`)
+      if (!res.ok) return null // rate-limited or down: unknown for now, try again next time
+      const part = jikanFlags(await res.json())
+      flags.filler.push(...part.filler)
+      flags.recap.push(...part.recap)
+      if (!part.hasNext) break
+    }
+  } catch { return null }
+  window.api?.db.setAppState(key, JSON.stringify({ at: Date.now(), flags })).catch(() => {})
+  return flags
+}
+
+const flagsMemory = new Map<number, Promise<EpisodeFlags | null>>()
+
+/**
+ * Filler / recap episode numbers for a long show, or null when not looked up / not known. Never rejects.
+ * Slow the first time (one request per 100 episodes), so it is separate from getEpisodeMeta: show the list, then tag it.
+ */
+export function getEpisodeFlags(malId: number | null | undefined, episodesTotal: number | null | undefined): Promise<EpisodeFlags | null> {
+  if (!malId || !wantsFlags(malId, episodesTotal)) return Promise.resolve(null)
+  let p = flagsMemory.get(malId)
+  if (!p) {
+    p = loadFlags(malId).catch(() => null)
+    flagsMemory.set(malId, p)
+    p.then(f => { if (!f) flagsMemory.delete(malId) }) // a failure isn't remembered
+  }
+  return p
 }

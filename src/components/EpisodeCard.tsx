@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 
 /** 16:9 episode thumbnail card (Continue Watching, episode lists, Up Next). */
 export default function EpisodeCard({
-  thumbnail, fallback, seriesTitle, episode, episodeTitle, progress, watched, current, badge, onClick, layout = 'card', width, onToggleWatched,
+  thumbnail, fallback, seriesTitle, episode, episodeTitle, progress, watched, current, badge, tag, onClick, layout = 'card', width, onToggleWatched,
 }: {
   thumbnail?: string | null
   fallback?: string | null
@@ -13,6 +13,8 @@ export default function EpisodeCard({
   watched?: boolean
   current?: boolean
   badge?: ReactNode
+  /** "Filler" / "Recap" marker, bottom-left of the thumbnail. */
+  tag?: string | null
   onClick?: () => void
   layout?: 'card' | 'row'
   width?: string
@@ -52,6 +54,7 @@ export default function EpisodeCard({
           {watched ? <><span className="group-hover/ep:hidden">✓ Watched</span><span className="hidden group-hover/ep:inline">✕ Unwatch</span></> : '✓ Watched up to here'}
         </span>
       )}
+      {tag && <span className="absolute bottom-2 left-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">{tag}</span>}
       {progress != null && progress > 0 && (
         <div className="absolute inset-x-0 bottom-0 h-1 bg-black/60"><div className="h-full bg-accent" style={{ width: `${Math.min(100, progress * 100)}%` }} /></div>
       )}
