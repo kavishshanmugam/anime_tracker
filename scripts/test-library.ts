@@ -1,6 +1,7 @@
-// Tests for My List's pure logic (filters, sort). Run: npm run test:library
+// Tests for My List's pure logic (filters, sort, tags). Run: npm run test:library
 import assert from 'node:assert/strict'
-import { NO_FILTERS, activeFilterCount, matchesFilters, parseFilters, sortLibrary, yearInRange, type LibraryItem } from '../src/lib/library'
+import { NO_FILTERS, activeFilterCount, addTag, formatTags, hasTag, matchesFilters, parseFilters, parseTags, removeTag, renameTag, sortLibrary, tagCounts, yearInRange,
+  type LibraryItem } from '../src/lib/library'
 
 let passed = 0, failed = 0
 function test(name: string, fn: () => void) {
@@ -57,12 +58,19 @@ test('score range is inclusive and hides unscored shows', () => {
   assert.equal(matchesFilters(item({ my_score: 10 }), f({ scoreMax: '9' })), false)
   assert.equal(matchesFilters(item({ my_score: null }), f({ scoreMax: '9' })), false)
 })
+test('tags: a show needs every picked tag, whatever the capitals', () => {
+  const show = item({ custom_tags: 'Comfort shows,Rewatch' })
+  assert.equal(matchesFilters(show, f({ tags: ['comfort shows'] })), true)
+  assert.equal(matchesFilters(show, f({ tags: ['Comfort shows', 'Rewatch'] })), true)
+  assert.equal(matchesFilters(show, f({ tags: ['Comfort shows', 'Gym'] })), false)
+  assert.equal(matchesFilters(item(), f({ tags: ['Rewatch'] })), false)
+})
 test('count of active filters: a range or a multi-pick counts once', () => {
   assert.equal(activeFilterCount(NO_FILTERS), 0)
-  assert.equal(activeFilterCount(f({ genres: ['Action', 'Drama'], yearFrom: '2019', yearTo: '2021', scoreMin: '7', audio: 'dub' })), 4)
+  assert.equal(activeFilterCount(f({ genres: ['Action', 'Drama'], yearFrom: '2019', yearTo: '2021', scoreMin: '7', audio: 'dub', tags: ['Gym'] })), 5)
 })
 test('saved filters: round trip, and junk falls back to none', () => {
-  const saved = f({ genres: ['Action'], yearFrom: '2019', studio: 'MAPPA' })
+  const saved = f({ genres: ['Action'], yearFrom: '2019', studio: 'MAPPA', tags: ['Comfort shows'] })
   assert.deepEqual(parseFilters(JSON.stringify(saved)), saved)
   assert.deepEqual(parseFilters(null), NO_FILTERS)
   assert.deepEqual(parseFilters('{oops'), NO_FILTERS)
@@ -80,6 +88,47 @@ test('progress: furthest along first', () => assert.deepEqual(titles(sortLibrary
 test('year: newest first, unknown last', () => assert.deepEqual(titles(sortLibrary([a, b, c], 'year')), ['Monster', 'Bleach', 'Akira']))
 test('last watched: most recent first, never watched last', () => assert.deepEqual(titles(sortLibrary([a, b, c], 'last_updated')), ['Monster', 'Bleach', 'Akira']))
 test('sorting returns a copy', () => { const list = [a, b, c]; sortLibrary(list, 'title'); assert.deepEqual(list, [a, b, c]) })
+
+console.log('tags')
+test('reads what the show page used to write (plain commas, stray spaces)', () => {
+  assert.deepEqual(parseTags('comfort, rewatch ,,gym'), ['comfort', 'rewatch', 'gym'])
+  assert.deepEqual(parseTags(null), [])
+  assert.deepEqual(parseTags(''), [])
+})
+test('round trip; duplicates collapse (first spelling wins); none = null', () => {
+  assert.equal(formatTags(parseTags('Comfort shows,Rewatch')), 'Comfort shows,Rewatch')
+  assert.equal(formatTags(['Gym', 'gym', ' GYM ']), 'Gym')
+  assert.equal(formatTags([]), null)
+  assert.equal(formatTags(['', '  ']), null)
+})
+test('add: appended once, commas in the name become spaces', () => {
+  assert.equal(addTag(null, 'Comfort shows'), 'Comfort shows')
+  assert.equal(addTag('Comfort shows', 'Rewatch'), 'Comfort shows,Rewatch')
+  assert.equal(addTag('Comfort shows', 'comfort SHOWS'), 'Comfort shows')
+  assert.equal(addTag('A', 'slow, cosy'), 'A,slow cosy')
+  assert.equal(addTag('A', '   '), 'A')
+})
+test('remove: by name, last one out leaves null', () => {
+  assert.equal(removeTag('A,B,C', 'b'), 'A,C')
+  assert.equal(removeTag('A', 'A'), null)
+  assert.equal(removeTag('A', 'Z'), 'A')
+  assert.equal(removeTag(null, 'Z'), null)
+})
+test('rename: in place; onto an existing tag merges; other shows untouched', () => {
+  assert.equal(renameTag('A,B,C', 'B', 'Bee'), 'A,Bee,C')
+  assert.equal(renameTag('A,B,C', 'b', 'C'), 'A,C')
+  assert.equal(renameTag('A,B', 'a', 'a'), 'a,B')
+  assert.equal(renameTag('A,B', 'Z', 'Q'), 'A,B')
+  assert.equal(renameTag(null, 'Z', 'Q'), null)
+})
+test('hasTag ignores capitals', () => {
+  assert.equal(hasTag('Comfort shows,Rewatch', 'rewatch'), true)
+  assert.equal(hasTag('Comfort shows', 'Comfort'), false)
+})
+test('all tags in use, with counts, A–Z', () => {
+  assert.deepEqual(tagCounts([item({ custom_tags: 'Rewatch,Comfort' }), item({ custom_tags: 'comfort' }), item()]),
+    [{ name: 'Comfort', count: 2 }, { name: 'Rewatch', count: 1 }])
+})
 
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

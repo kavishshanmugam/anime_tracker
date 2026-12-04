@@ -7,6 +7,7 @@ import StatusBadge from '@/components/StatusBadge'
 import { SkeletonText } from '@/components/Skeleton'
 import type { MyStatus } from '@/types'
 import EpisodeCard from '@/components/EpisodeCard'
+import TagEditor from '@/components/TagEditor'
 import AudioToggle, { useShowAudio } from '@/components/AudioToggle'
 import { useDubs } from '@/hooks/useDubs'
 import { DUB_LABEL } from '@/lib/dubs'
@@ -552,36 +553,10 @@ export default function AnimeDetail() {
           {/* Tags */}
           <div>
             <label className="block text-xs text-text-3 mb-1">Tags</label>
-            <div className="flex flex-wrap gap-1.5 mb-1.5">
-              {(entry?.custom_tags ? entry.custom_tags.split(',').filter(Boolean) : []).map(tag => (
-                <span key={tag} className="flex items-center gap-1 rounded-full bg-bg-2 px-2 py-0.5 text-xs text-text-2">
-                  {tag.trim()}
-                  <button
-                    onClick={() => {
-                      const tags = (entry?.custom_tags ?? '').split(',').filter(t => t.trim() && t.trim() !== tag.trim())
-                      handleUpdate({ custom_tags: tags.length ? tags.join(',') : null })
-                    }}
-                    className="text-text-3 hover:text-text-1"
-                  >&times;</button>
-                </span>
-              ))}
-            </div>
-            <input
-              type="text"
-              placeholder="Add tag and press Enter..."
-              className="w-full rounded-card border border-border bg-bg-0 px-2 py-1 text-sm text-text-1"
-              onKeyDown={e => {
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  const val = (e.target as HTMLInputElement).value.trim()
-                  if (!val) return
-                  const existing = (entry?.custom_tags ?? '').split(',').filter(Boolean).map(t => t.trim())
-                  if (existing.includes(val)) return
-                  handleUpdate({ custom_tags: [...existing, val].join(',') })
-                  ;(e.target as HTMLInputElement).value = ''
-                }
-              }}
-            />
+            {/* ponytail: this page keeps its own copy of the entry, so the tag change is saved through it as well
+                (the same value written twice; Undo restores from that copy). Drop when this page reads the shared library. */}
+            {entry ? <TagEditor animeId={anime.id} onChange={custom_tags => updateEntry({ custom_tags })} />
+              : <p className="text-xs text-text-3">Add this show to your list to tag it.</p>}
           </div>
 
           {/* Notes */}

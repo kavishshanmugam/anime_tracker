@@ -18,7 +18,8 @@ import { watchPath } from '@/lib/watch'
 import { progressAfterWatching } from '@/lib/progress'
 import { useProfile } from '@/hooks/useProfile'
 import FilterPanel, { FilterChips } from '@/components/FilterPanel'
-import { LIBRARY_SORTS, NO_FILTERS, activeFilterCount, matchesFilters, parseFilters, sortLibrary, type LibraryFilters, type LibrarySort } from '@/lib/library'
+import TagEditor, { TagManager } from '@/components/TagEditor'
+import { LIBRARY_SORTS, NO_FILTERS, activeFilterCount, matchesFilters, parseFilters, parseTags, sortLibrary, tagCounts, type LibraryFilters, type LibrarySort } from '@/lib/library'
 
 type ViewMode = 'grid' | 'list'
 const FORMAT_LABEL: Record<string, string> = { TV: 'TV Series', TV_SHORT: 'TV Short', MOVIE: 'Movie', SPECIAL: 'Special', OVA: 'OVA', ONA: 'ONA', MUSIC: 'Music' }
@@ -59,6 +60,8 @@ export default function Library() {
   const [bulkStatus, setBulkStatus] = useState<MyStatus | ''>('')
   const [bulkScore, setBulkScore] = useState('')
   const [menuOpen, setMenuOpen] = useState<number | null>(null)
+  const [tagEdit, setTagEdit] = useState<number | null>(null)
+  const [manageTags, setManageTags] = useState(false)
   const dubOf = useDubs()
   const { name } = useProfile()
 
@@ -90,6 +93,14 @@ export default function Library() {
     for (const e of entries) { if (e.season_year) set.add(e.season_year) }
     return [...set].sort((a, b) => b - a)
   }, [entries])
+
+  const tagNames = useMemo(() => tagCounts(entries).map(t => t.name), [entries])
+  // Pick up changes made on other pages (tags, status) — the shared library only reloads when asked.
+  useEffect(() => { refresh().catch(() => {}) }, [refresh])
+  // A tag that was renamed or deleted can't stay switched on as a filter.
+  useEffect(() => {
+    if (!loading && filters.tags.some(t => !tagNames.includes(t))) setFilter({ tags: filters.tags.filter(t => tagNames.includes(t)) })
+  }, [tagNames]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const allStudios = useMemo(() => [...new Set(entries.map(e => e.studio).filter((s): s is string => !!s))].sort(), [entries])
 
@@ -180,6 +191,14 @@ export default function Library() {
     navigate(`/anime/${anime.id}`)
   }
 
+  const tagPopover = (animeId: number) => (
+    <div onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}
+      className="absolute right-0 z-20 mt-1 w-64 cursor-default rounded-card border border-border bg-bg-1 p-3 text-left shadow-lg">
+      <TagEditor animeId={animeId} autoFocus />
+      <button onClick={() => setTagEdit(null)} className="mt-2 text-xs text-text-3 hover:text-text-1">Done</button>
+    </div>
+  )
+
   if (loading) return <div><SkeletonGrid /></div>
   const sel = 'rounded-card border border-border bg-bg-1 px-2 py-1.5 text-sm text-text-1'
 
@@ -246,7 +265,10 @@ export default function Library() {
               <option value="">Any studio</option>
               {allStudios.map(s => <option key={s} value={s}>{s}</option>)}
             </select>
+            <FilterChips label="Tags" options={tagNames} value={filters.tags} onChange={tags => setFilter({ tags })} />
             <FilterSelects audio={filters.audio} setAudio={audio => setFilter({ audio })} status={filters.airing} setStatus={airing => setFilter({ airing })} />
+            <button onClick={() => setManageTags(m => !m)} className="text-xs text-text-3 hover:text-text-1">{manageTags ? 'Hide tag manager' : 'Manage tags…'}</button>
+            {manageTags && <TagManager />}
           </FilterPanel>
           <div className="flex rounded-card border border-border overflow-hidden">
             <button
@@ -305,7 +327,7 @@ export default function Library() {
                 {!selectMode && (
                   <div className="absolute top-2 right-2 z-10">
                     <button
-                      onClick={e => { e.stopPropagation(); setMenuOpen(menuOpen === item.id ? null : item.id) }}
+                      onClick={e => { e.stopPropagation(); setTagEdit(null); setMenuOpen(menuOpen === item.id ? null : item.id) }}
                       className="rounded bg-black/50 px-1.5 py-0.5 text-white text-xs opacity-0 group-hover:opacity-100 transition-opacity hover:bg-black/70"
                     >...</button>
                     {menuOpen === item.id && (
@@ -316,6 +338,10 @@ export default function Library() {
                             className="block w-full px-3 py-1.5 text-left text-sm text-text-1 hover:bg-bg-2"
                           >Mark completed</button>
                         )}
+                        <button
+                          onClick={e => { e.stopPropagation(); setMenuOpen(null); setTagEdit(item.id) }}
+                          className="block w-full px-3 py-1.5 text-left text-sm text-text-1 hover:bg-bg-2"
+                        >Tags…</button>
                         {!item.cover_url && item.mal_id && (
                           <button
                             onClick={e => { e.stopPropagation(); handleEnrich(item) }}
@@ -328,6 +354,7 @@ export default function Library() {
                         >Remove</button>
                       </div>
                     )}
+                    {tagEdit === item.id && tagPopover(item.id)}
                   </div>
                 )}
               </div>
@@ -366,6 +393,7 @@ export default function Library() {
                   <div className="mt-0.5 flex items-center gap-2 text-xs text-text-3">
                     {statusFilter === 'all' && <StatusBadge status={item.entry.my_status} />}
                     <span>{[item.season_year, item.airing_status === 'RELEASING' ? 'Airing' : ''].filter(Boolean).join(' · ')}</span>
+                    {parseTags(item.entry.custom_tags).map(t => <span key={t} className="rounded-full bg-bg-2 px-2 py-0.5 text-[11px] text-text-2">{t}</span>)}
                   </div>
                 </div>
                 <select
@@ -392,7 +420,7 @@ export default function Library() {
                 {!selectMode && (
                   <div className="relative">
                     <button
-                      onClick={e => { e.stopPropagation(); setMenuOpen(menuOpen === item.id ? null : item.id) }}
+                      onClick={e => { e.stopPropagation(); setTagEdit(null); setMenuOpen(menuOpen === item.id ? null : item.id) }}
                       className="text-text-3 hover:text-text-1 text-sm px-1"
                     >...</button>
                     {menuOpen === item.id && (
@@ -403,6 +431,10 @@ export default function Library() {
                             className="block w-full px-3 py-1.5 text-left text-sm text-text-1 hover:bg-bg-2"
                           >Mark completed</button>
                         )}
+                        <button
+                          onClick={e => { e.stopPropagation(); setMenuOpen(null); setTagEdit(item.id) }}
+                          className="block w-full px-3 py-1.5 text-left text-sm text-text-1 hover:bg-bg-2"
+                        >Tags…</button>
                         {!item.cover_url && item.mal_id && (
                           <button
                             onClick={e => { e.stopPropagation(); handleEnrich(item) }}
@@ -415,6 +447,7 @@ export default function Library() {
                         >Remove</button>
                       </div>
                     )}
+                    {tagEdit === item.id && tagPopover(item.id)}
                   </div>
                 )}
               </div>
