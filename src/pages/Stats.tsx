@@ -4,6 +4,7 @@ import EmptyState from '@/components/EmptyState'
 import { SkeletonText } from '@/components/Skeleton'
 import type { MyStatus, Anime } from '@/types'
 import { displayTitle } from '@/lib/title'
+import { dayKey, streaks } from '@/lib/stats'
 
 interface StatsData {
   totalAnime: number
@@ -11,12 +12,14 @@ interface StatsData {
   totalHours: number
   byStatus: Record<MyStatus, number>
   byGenre: { genre: string; count: number }[]
+  byStudio: { studio: string; count: number }[]
   scoreDistribution: { score: number; count: number }[]
   byYear: { year: number; count: number }[]
   recentlyCompleted: Anime[]
   meanScore: number | null
   epsPerWeek: number
   heatmap: Record<string, number>
+  activeDays: string[]
 }
 
 const STATUS_COLORS: Record<MyStatus, string> = {
@@ -43,7 +46,7 @@ function Heatmap({ data }: { data: Record<string, number> }) {
     for (let i = 364; i >= 0; i--) {
       const d = new Date(today)
       d.setDate(d.getDate() - i)
-      const key = d.toISOString().split('T')[0]
+      const key = dayKey(d) // local day, like the keys from db:getStats
       result.push({ date: key, count: data[key] || 0 })
     }
     return result
@@ -149,6 +152,9 @@ export default function Stats() {
   const maxStatus = Math.max(...statusEntries.map(([, v]) => v), 1)
   const topGenres = stats.byGenre.slice(0, 10)
   const maxGenre = Math.max(...topGenres.map(g => g.count), 1)
+  const maxStudio = Math.max(...stats.byStudio.map(s => s.count), 1)
+  const streak = streaks(stats.activeDays, dayKey(new Date()))
+  const days = (n: number) => `${n} day${n !== 1 ? 's' : ''}`
   const maxScore = Math.max(...stats.scoreDistribution.map(s => s.count), 1)
   const maxYear = Math.max(...stats.byYear.map(y => y.count), 1)
 
@@ -180,7 +186,14 @@ export default function Stats() {
       {/* Watch Heatmap */}
       {Object.keys(stats.heatmap).length > 0 && (
         <section>
-          <h2 className="mb-3 font-display text-base font-semibold text-text-1">Watch Activity</h2>
+          <div className="mb-3 flex flex-wrap items-baseline gap-x-6 gap-y-1">
+            <h2 className="font-display text-base font-semibold text-text-1">Watch Activity</h2>
+            <p className="text-xs text-text-3" title="Days in a row with at least one episode watched or marked in Senpai. Today still counts as part of the streak until the day ends.">
+              Current streak <span className="font-mono text-sm font-bold text-text-1">{days(streak.current)}</span>
+              <span className="mx-2">·</span>
+              Longest <span className="font-mono text-sm font-bold text-text-1">{days(streak.longest)}</span>
+            </p>
+          </div>
           <Heatmap data={stats.heatmap} />
         </section>
       )}
@@ -202,6 +215,18 @@ export default function Stats() {
           <div className="space-y-1.5">
             {topGenres.map(g => (
               <Bar key={g.genre} value={g.count} max={maxGenre} color="#7E7BF2" label={g.genre} count={g.count} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Studio breakdown */}
+      {stats.byStudio.length > 0 && (
+        <section>
+          <h2 className="mb-3 font-display text-base font-semibold text-text-1">Top Studios</h2>
+          <div className="space-y-1.5">
+            {stats.byStudio.map(s => (
+              <Bar key={s.studio} value={s.count} max={maxStudio} color="#7E7BF2" label={s.studio} count={s.count} />
             ))}
           </div>
         </section>

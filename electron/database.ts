@@ -547,17 +547,26 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
     const epsLast30 = recentEvents[0]?.count ?? 0
     const epsPerWeek = Math.round((epsLast30 / 30) * 7 * 10) / 10
 
-    // Watch heatmap: daily episode counts for the last 365 days
-    const oneYearAgo = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString()
+    // Watch heatmap: daily episode counts for the last 365 days, keyed by the user's local day
+    // (watched_at is stored in UTC; an evening episode must not land on the next or previous day).
+    const oneYearAgo = new Date(Date.now() - 366 * 24 * 60 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ') // same format as watched_at
     const heatmapRows = query(`
-      SELECT date(watched_at) as day, COUNT(*) as count
+      SELECT date(watched_at, 'localtime') as day, COUNT(*) as count
       FROM watch_event WHERE watched_at >= ?
       GROUP BY day ORDER BY day
     `, [oneYearAgo])
     const heatmap: Record<string, number> = {}
     for (const r of heatmapRows) { if (r.day) heatmap[r.day] = r.count }
 
-    return { totalAnime, totalEpisodes, totalHours: Math.round(totalMinutes / 60), byStatus, byGenre, scoreDistribution, byYear, recentlyCompleted, meanScore, epsPerWeek, heatmap }
+    // Every local day with at least one watched episode, all time (watch streaks).
+    const activeDays = query(`SELECT DISTINCT date(watched_at, 'localtime') as day FROM watch_event ORDER BY day`).map(r => r.day).filter(Boolean)
+
+    const byStudio = query(`
+      SELECT a.studio as studio, COUNT(*) as count FROM library_entry le JOIN anime a ON a.id = le.anime_id
+      WHERE a.studio IS NOT NULL AND a.studio != '' GROUP BY a.studio ORDER BY count DESC, a.studio LIMIT 10
+    `)
+
+    return { totalAnime, totalEpisodes, totalHours: Math.round(totalMinutes / 60), byStatus, byGenre, byStudio, scoreDistribution, byYear, recentlyCompleted, meanScore, epsPerWeek, heatmap, activeDays }
   })
 
   // Rows for the year in review (aggregated by wrapped() in src/lib/stats.ts). Days are local, like the Stats page.

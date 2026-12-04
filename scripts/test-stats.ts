@@ -7,6 +7,32 @@ function test(name: string, fn: () => void) {
   try { fn(); passed++; console.log(`  ✓ ${name}`) } catch (e: any) { failed++; console.log(`  ✕ ${name}\n      ${e.message}`) }
 }
 
+console.log('\n[Streaks]')
+test('no days → 0 / 0', () => assert.deepEqual(streaks([], '2026-12-04'), { current: 0, longest: 0 }))
+test('run ending today', () => assert.deepEqual(streaks(['2026-12-02', '2026-12-03', '2026-12-04'], '2026-12-04'), { current: 3, longest: 3 }))
+test('nothing watched yet today: yesterday keeps the streak alive', () =>
+  assert.deepEqual(streaks(['2026-12-01', '2026-12-02', '2026-12-03'], '2026-12-04'), { current: 3, longest: 3 }))
+test('last watched two days ago: streak is over, longest remains', () =>
+  assert.deepEqual(streaks(['2026-12-01', '2026-12-02'], '2026-12-04'), { current: 0, longest: 2 }))
+test('longest is an older run; order and duplicates do not matter', () =>
+  assert.deepEqual(streaks(['2026-12-04', '2026-11-03', '2026-11-01', '2026-11-02', '2026-11-02', '2026-11-04'], '2026-12-04'), { current: 1, longest: 4 }))
+test('runs cross month, year and leap-day boundaries', () => {
+  assert.deepEqual(streaks(['2026-11-30', '2026-12-01'], '2026-12-01'), { current: 2, longest: 2 })
+  assert.deepEqual(streaks(['2025-12-31', '2026-01-01'], '2026-01-01'), { current: 2, longest: 2 })
+  assert.deepEqual(streaks(['2028-02-28', '2028-02-29', '2028-03-01'], '2028-03-01'), { current: 3, longest: 3 })
+  assert.deepEqual(streaks(['2026-02-28', '2026-03-01'], '2026-03-01'), { current: 2, longest: 2 })
+})
+test('a gap of one day splits the run', () =>
+  assert.deepEqual(streaks(['2026-12-01', '2026-12-02', '2026-12-04'], '2026-12-04'), { current: 1, longest: 2 }))
+test('malformed days are ignored', () =>
+  assert.deepEqual(streaks(['', 'nope', '2026-02-31', '0000-00-00', '2026-12-04'], '2026-12-04'), { current: 1, longest: 1 }))
+test('dayKey is the LOCAL calendar day, not the UTC one', () => {
+  // Built from local parts, so this holds in any time zone: 23:30 and 00:30 local are different days.
+  assert.equal(dayKey(new Date(2026, 11, 4, 23, 30)), '2026-12-04')
+  assert.equal(dayKey(new Date(2026, 11, 5, 0, 30)), '2026-12-05')
+  assert.equal(dayKey(new Date(2026, 0, 1, 0, 0)), '2026-01-01')
+})
+
 console.log('\n[Year in review]')
 const show = (id: number, o: Partial<WrappedShow> = {}): WrappedShow => ({
   id, title: `Show ${id}`, title_en: null, cover_url: null, genres: null, studio: null, duration: null,

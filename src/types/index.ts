@@ -265,9 +265,11 @@ export interface ElectronAPI {
     importData: (json: string) => Promise<{ imported: number }>
     getStats: () => Promise<{
       totalAnime: number; totalEpisodes: number; totalHours: number
-      byStatus: Record<string, number>; byGenre: { genre: string; count: number }[]
+      byStatus: Record<string, number>; byGenre: { genre: string; count: number }[]; byStudio: { studio: string; count: number }[]
       scoreDistribution: { score: number; count: number }[]; byYear: { year: number; count: number }[]
       recentlyCompleted: Anime[]; meanScore: number | null; epsPerWeek: number; heatmap: Record<string, number>
+      /** Every local day ('YYYY-MM-DD') with a watched episode, all time. */
+      activeDays: string[]
     }>
     /** Rows for the year in review; feed them to wrapped() in @/lib/stats. */
     getWrapped: (year: number) => Promise<import('@/lib/stats').WrappedRows>
