@@ -6,7 +6,7 @@ import { useLibrary } from '@/hooks/useLibrary'
 import { useToast } from '@/hooks/useToast'
 import { useDubs } from '@/hooks/useDubs'
 import { getAnimeById, getRecommendations } from '@/lib/anilist'
-import { ensureLocal } from '@/lib/watch'
+import { anilistPath, ensureLocal } from '@/lib/watch'
 import { dropFromCache, getPersonalRecommendations, pickSources, type Recommendation } from '@/lib/recommend'
 import EmptyState from '@/components/EmptyState'
 import { SkeletonGrid } from '@/components/Skeleton'
@@ -165,7 +165,7 @@ export default function ForYou() {
                 meta={[rec.format ?? '', rec.episodes ? `${rec.episodes} eps` : '', rec.meanScore ? `★ ${rec.meanScore}%` : '', rec.matches.join(', ')]}
                 dub={dubOf(rec.malId, rec.status)}
                 subtitle={<span className="line-clamp-2" title={rec.because.join(', ')}>{reason(rec)}</span>}
-                onClick={() => navigate(`/anime/${rec.anilistId}`)}
+                onClick={() => navigate(anilistPath(rec.anilistId))}
                 onBookmark={() => handleAddToPlan(rec)}
               />
               <button onClick={() => handleNotInterested(rec)} title="Not interested"

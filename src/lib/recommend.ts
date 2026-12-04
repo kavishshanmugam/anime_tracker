@@ -117,13 +117,23 @@ export function notInLibrary(library: AnimeWithEntry[]) {
   return (anilistId: number, malId?: number | null) => !al.has(anilistId) && !(malId && mal.has(malId))
 }
 
+/** AniList ids of shows you've actually seen some of (dropped or only planned doesn't count). */
+const watchedIds = (library: AnimeWithEntry[]) =>
+  new Set(library.filter(e => ['completed', 'watching', 'on_hold'].includes(e.entry?.my_status ?? '')).map(e => e.anilist_id).filter((x): x is number => !!x))
+
+/** A sequel whose earlier season you haven't seen — not worth recommending yet. */
+const prequelUnseen = (m: RecNode['media'], watched: Set<number>) => {
+  const prequels = (m.relations?.edges ?? []).filter(x => x.relationType === 'PREQUEL').map(x => x.node.id)
+  return prequels.length > 0 && !prequels.some(id => watched.has(id))
+}
+
 /** Combine per-source AniList recommendations into a ranked list. */
 export function rankRecommendations(
   library: AnimeWithEntry[],
   recsBySource: Map<number, RecNode[]>,
   opts: { exclude?: Set<number>; limit?: number } = {},
 ): Recommendation[] {
-  const watched = new Set(library.filter(e => ['completed', 'watching', 'on_hold'].includes(e.entry?.my_status ?? '')).map(e => e.anilist_id).filter((x): x is number => !!x))
+  const watched = watchedIds(library)
   const isNew = notInLibrary(library)
   const exclude = opts.exclude ?? new Set<number>()
   const profile = tasteProfile(library)
@@ -134,9 +144,7 @@ export function rankRecommendations(
     for (const r of recsBySource.get(src.anilist_id!) ?? []) {
       const m = r.media
       if (!m || !isNew(m.id, m.idMal) || exclude.has(m.id)) continue
-      // Skip sequels whose earlier season you haven't seen (dropped or only planned doesn't count).
-      const prequels = (m.relations?.edges ?? []).filter(x => x.relationType === 'PREQUEL').map(x => x.node.id)
-      if (prequels.length && !prequels.some(id => watched.has(id))) continue
+      if (prequelUnseen(m, watched)) continue
       const strength = 0.4 + 0.6 * Math.min(1, Math.max(0, r.rating) / 40) // AniList votes for this link
       const c = cands.get(m.id) ?? { node: m, support: 0, penalty: 0, because: [] }
       if (negative) c.penalty += Math.abs(w) * strength
@@ -251,6 +259,7 @@ export function buildBecauseShelves(
 ): BecauseShelf[] {
   const { exclude = new Set<number>(), maxShelves = 3, perShelf = 20, minItems = 4 } = opts
   const isNew = notInLibrary(library)
+  const watched = watchedIds(library)
   const used = new Set<number>()
   const out: BecauseShelf[] = []
   for (const seed of seeds) {
@@ -258,7 +267,7 @@ export function buildBecauseShelves(
     const items: RecNode['media'][] = []
     for (const r of recsBySource.get(seed.anilist_id!) ?? []) {
       const m = r.media
-      if (!m || !isNew(m.id, m.idMal) || exclude.has(m.id) || used.has(m.id) || items.some(x => x.id === m.id)) continue
+      if (!m || !isNew(m.id, m.idMal) || exclude.has(m.id) || used.has(m.id) || items.some(x => x.id === m.id) || prequelUnseen(m, watched)) continue
       items.push(m)
       if (items.length >= perShelf) break
     }
@@ -270,9 +279,11 @@ export function buildBecauseShelves(
 }
 
 /** Up to three "Because you watched X" shelves (per-show recommendations come from the same 7-day cache as above). */
-export async function getBecauseShelves(library: AnimeWithEntry[], fetchRecs: (id: number) => Promise<RecNode[]>): Promise<BecauseShelf[]> {
-  let exclude = new Set<number>()
-  try { exclude = new Set(await window.api.db.getNotInterested()) } catch { /* */ }
+export async function getBecauseShelves(
+  library: AnimeWithEntry[], fetchRecs: (id: number) => Promise<RecNode[]>, alreadyShown: number[] = [],
+): Promise<BecauseShelf[]> {
+  const exclude = new Set<number>(alreadyShown) // AniList ids on the "Recommended for You" shelf
+  try { for (const id of await window.api.db.getNotInterested()) exclude.add(id) } catch { /* */ }
   const seeds = pickSeeds(library)
   const bySource = new Map<number, RecNode[]>()
   for (const s of seeds) {

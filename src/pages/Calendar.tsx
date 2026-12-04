@@ -6,6 +6,7 @@ import type { Anime, AiringScheduleItem } from '@/types'
 import { displayTitle } from '@/lib/title'
 import { getPopularAiring, type PopularAiring } from '@/lib/anilist'
 import { useDubs } from '@/hooks/useDubs'
+import { anilistPath } from '@/lib/watch'
 import type { DubStatus } from '@/lib/dubs'
 
 type AiringEntry = AiringScheduleItem & { anime: Anime }
@@ -101,7 +102,7 @@ export default function Calendar() {
     }
     if (showPopular) for (const p of popular) {
       if (mine.has(`${p.anilistId}:${p.episode}`)) continue
-      add({ key: `p${p.anilistId}-${p.episode}`, title: p.title, cover: p.cover, episode: p.episode, at: p.airingAt, mine: false, to: `/anime/${p.anilistId}` })
+      add({ key: `p${p.anilistId}-${p.episode}`, title: p.title, cover: p.cover, episode: p.episode, at: p.airingAt, mine: false, to: anilistPath(p.anilistId) })
     }
     // Your shows first, then by time.
     for (const list of m.values()) list.sort((a, b) => Number(b.mine) - Number(a.mine) || a.at.localeCompare(b.at))

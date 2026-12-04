@@ -2,7 +2,8 @@
 // Run: npm run test:discovery
 import assert from 'node:assert/strict'
 import { buildBecauseShelves, pickRandom, pickSeeds, type RecNode } from '../src/lib/recommend'
-import { trailerLink, worksItems, type CardMedia } from '../src/lib/discovery'
+import { mergeWorks, trailerLink, worksItems, type CardMedia } from '../src/lib/discovery'
+import { animeLookupOrder, anilistPath, parseAnimeParam } from '../src/lib/watch'
 import { nextAiringByAnime, timeUntil } from '../src/lib/upnext'
 import type { AnimeWithEntry } from '../src/types'
 
@@ -68,6 +69,14 @@ test('a seed with no recommendations (fetch failed) is skipped; perShelf caps th
   const a = show(1), b = show(2)
   const out = buildBecauseShelves([a, b], new Map([[1002, recs(1, 2, 3, 4, 5, 6)]]), [a, b], { perShelf: 5 })
   assert.deepEqual(out.map(s => [s.seed.id, s.items.length]), [[2, 5]])
+})
+
+test('sequels are skipped until you have seen the earlier season (same rule as Recommended for You)', () => {
+  const sequelOf = (id: number, prequel: number): RecNode => ({ ...rec(id), media: { ...rec(id).media, relations: { edges: [{ relationType: 'PREQUEL', node: { id: prequel } }] } } })
+  const a = show(1), seenS1 = show(2, { anilist_id: 70, my_status: 'watching' }), plannedS1 = show(3, { anilist_id: 80, my_status: 'plan_to_watch' })
+  const by = new Map([[1001, [sequelOf(71, 70), sequelOf(81, 80), sequelOf(91, 90), ...recs(1, 2, 3)]]])
+  const out = buildBecauseShelves([a], by, [a, seenS1, plannedS1])
+  assert.deepEqual(out[0].items.map(m => m.id), [71, 1, 2, 3])
 })
 
 console.log('\n[Surprise me]')
@@ -141,6 +150,38 @@ test('adult titles, manga and empty nodes are dropped', () => {
 test('one card per show; different roles are joined, repeats are not', () => {
   const out = worksItems([{ media: card(1), role: 'as Eren' }, { media: card(2), role: null }, { media: card(1), role: 'Theme Song' }, { media: card(1), role: 'as Eren' }, { media: card(2), role: 'Director' }])
   assert.deepEqual(out.map(i => [i.media.id, i.role]), [[1, 'as Eren · Theme Song'], [2, 'Director']])
+})
+
+test('paging: a later page adds roles to a show already listed instead of dropping it', () => {
+  const page1 = worksItems([{ media: card(1), role: 'as Eren' }, { media: card(2), role: 'as Sabito' }])
+  const out = mergeWorks(page1, worksItems([{ media: card(1), role: 'Theme Song' }, { media: card(3), role: 'as Shouto' }, { media: card(2), role: 'as Sabito' }]))
+  assert.deepEqual(out.map(i => [i.media.id, i.role]), [[1, 'as Eren · Theme Song'], [2, 'as Sabito'], [3, 'as Shouto']])
+  assert.equal(page1[0].role, 'as Eren') // the earlier list is not mutated (it is also the session cache)
+})
+test('paging with a sort keeps the whole list ordered: popularity, or newest with undated titles first', () => {
+  const pop = (id: number, popularity: number) => ({ media: card(id, { popularity }) })
+  assert.deepEqual(mergeWorks([pop(1, 900), pop(2, 100)], [pop(3, 500), pop(4, 50)], 'POPULARITY_DESC').map(i => i.media.id), [1, 3, 2, 4])
+  const on = (id: number, year: number | null, month: number | null = null) => ({ media: card(id, { startDate: { year, month, day: null } }) })
+  assert.deepEqual(mergeWorks([on(1, 2024, 4), on(2, 2019, 1)], [on(3, null), on(4, 2024, 10), on(5, 2024), on(6, null)], 'START_DATE_DESC').map(i => i.media.id), [3, 6, 4, 1, 5, 2])
+  assert.deepEqual(mergeWorks([pop(2, 100)], [pop(1, 900)]).map(i => i.media.id), [2, 1]) // no sort → arrival order (studio pages)
+})
+
+console.log('\n[Show page route]')
+test('AniList ids get their own route form; plain numbers stay local ids', () => {
+  assert.equal(anilistPath(21), '/anime/al-21')
+  assert.deepEqual(parseAnimeParam('al-21'), { anilistId: 21 })
+  assert.deepEqual(parseAnimeParam('21'), { localId: 21 })
+  assert.deepEqual(parseAnimeParam(anilistPath(16498).split('/').pop()), { anilistId: 16498 })
+})
+test('lookup order: al-<n> never touches local row ids; a plain number is local first, then the legacy AniList fallback', () => {
+  assert.deepEqual(animeLookupOrder('al-21').map(s => s.by), ['anilist', 'remote'])
+  assert.deepEqual(animeLookupOrder('21'), [{ by: 'local', id: 21 }, { by: 'anilist', id: 21 }, { by: 'remote', id: 21 }])
+  assert.deepEqual(animeLookupOrder('nope'), [])
+  assert.deepEqual(animeLookupOrder(undefined), [])
+})
+test('anything else is refused', () => {
+  for (const bad of [undefined, null, '', '0', 'al-0', 'al-', 'al', '-1', '1.5', '1e3', ' 21', '21 ', 'AL-21', 'al-21x', 'al--21', 'mal-21', 'NaN', '021', '99999999999'])
+    assert.equal(parseAnimeParam(bad), null, JSON.stringify(bad))
 })
 
 console.log('\n[Countdown]')

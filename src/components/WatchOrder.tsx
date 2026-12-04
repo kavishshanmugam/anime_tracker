@@ -4,7 +4,7 @@ import { useLibrary } from '@/hooks/useLibrary'
 import { useToast } from '@/hooks/useToast'
 import { getFranchise, type FranchiseEntry } from '@/lib/franchise'
 import { getAnimeById } from '@/lib/anilist'
-import { ensureLocal } from '@/lib/watch'
+import { anilistPath, ensureLocal } from '@/lib/watch'
 import StatusBadge from './StatusBadge'
 import type { LibraryEntry } from '@/types'
 
@@ -103,7 +103,7 @@ export default function WatchOrder({ anilistId }: { anilistId: number }) {
               className={`flex items-center gap-3 rounded-card border p-2 ${current ? 'border-accent/60 bg-accent/5' : 'border-border bg-bg-1'} ${f.kind === 'side' || f.kind === 'spinoff' ? 'ml-6' : ''}`}>
               <input type="checkbox" checked={checked.has(f.id)} onChange={() => toggle(f.id)} className="ml-1" />
               <span className="w-6 text-center font-mono text-sm font-bold text-text-3">{numbered ? n : '·'}</span>
-              <button onClick={() => navigate(`/anime/${local?.id ?? f.id}`)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+              <button onClick={() => navigate(local ? `/anime/${local.id}` : anilistPath(f.id))} className="flex min-w-0 flex-1 items-center gap-3 text-left">
                 <div className="h-16 w-11 shrink-0 overflow-hidden rounded-[4px] bg-bg-2">
                   {f.cover && <img src={f.cover} alt="" loading="lazy" className="h-full w-full object-cover" />}
                 </div>

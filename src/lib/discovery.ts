@@ -7,23 +7,38 @@ export interface CardMedia {
   id: number; idMal: number | null; type?: string | null; isAdult?: boolean | null; title: { romaji: string; english: string | null }
   coverImage: { large: string; extraLarge: string | null }; description: string | null; meanScore: number | null
   genres: string[]; format: string | null; status: string | null; episodes: number | null; seasonYear: number | null
+  popularity?: number | null; startDate?: { year: number | null; month: number | null; day: number | null } | null
 }
 export interface WorksItem { media: CardMedia; role?: string }
 export interface WorksPage { name: string; image: string | null; about: string; items: WorksItem[]; hasNext: boolean }
 export type WorksSort = 'POPULARITY_DESC' | 'START_DATE_DESC'
 
-const CARD = `id idMal type isAdult title { romaji english } coverImage { large extraLarge } description meanScore genres format status episodes seasonYear`
+const CARD = `id idMal type isAdult title { romaji english } coverImage { large extraLarge } description meanScore genres format status episodes seasonYear popularity startDate { year month day }`
+
+// Same order AniList uses: most popular first / newest first with undated (unannounced) titles on top.
+const sortKey = (m: CardMedia, sort: WorksSort) => sort === 'POPULARITY_DESC' ? m.popularity ?? 0
+  : m.startDate?.year ? m.startDate.year * 10000 + (m.startDate.month ?? 0) * 100 + (m.startDate.day ?? 0) : Infinity
+
+/**
+ * Add a page of works to what's already listed: one entry per anime, roles for the same show joined (also across pages).
+ * With `sort`, the result is re-ordered — needed for people, whose voice roles and staff credits arrive as two separately paged lists.
+ */
+export function mergeWorks(prev: WorksItem[], more: WorksItem[], sort?: WorksSort): WorksItem[] {
+  const byId = new Map(prev.map(i => [i.media.id, { ...i }]))
+  for (const it of more) {
+    const hit = byId.get(it.media.id)
+    if (!hit) byId.set(it.media.id, { ...it })
+    else if (it.role) for (const role of it.role.split(' · ')) if (!hit.role?.split(' · ').includes(role)) hit.role = hit.role ? `${hit.role} · ${role}` : role
+  }
+  const out = [...byId.values()]
+  if (sort) out.sort((a, b) => sortKey(b.media, sort) - sortKey(a.media, sort) || 0) // `|| 0`: Infinity - Infinity is NaN
+  return out
+}
 
 /** One entry per anime (adult titles and non-anime dropped — these connections can't filter them server-side); roles for the same show are joined. */
-export function worksItems(raw: { media: CardMedia | null | undefined; role?: string | null }[]): WorksItem[] {
-  const byId = new Map<number, WorksItem>()
-  for (const { media, role } of raw) {
-    if (!media || media.isAdult || (media.type && media.type !== 'ANIME')) continue
-    const hit = byId.get(media.id)
-    if (!hit) byId.set(media.id, { media, role: role || undefined })
-    else if (role && !hit.role?.split(' · ').includes(role)) hit.role = hit.role ? `${hit.role} · ${role}` : role
-  }
-  return [...byId.values()]
+export function worksItems(raw: { media: CardMedia | null | undefined; role?: string | null }[], sort?: WorksSort): WorksItem[] {
+  const ok = raw.filter((r): r is { media: CardMedia; role?: string | null } => !!r.media && !r.media.isAdult && !(r.media.type && r.media.type !== 'ANIME'))
+  return mergeWorks([], ok.map(({ media, role }) => ({ media, role: role || undefined })), sort)
 }
 
 export async function getStudioWorks(id: number, sort: WorksSort, page: number): Promise<WorksPage> {
@@ -52,7 +67,7 @@ export async function getStaffWorks(id: number, sort: WorksSort, page: number): 
   const credits = (s.staffMedia?.edges ?? []).map((e: any) => ({ media: e.node, role: e.staffRole }))
   return {
     name: s.name?.full ?? 'Unknown', image: s.image?.large ?? null, about: (s.primaryOccupations ?? []).join(' · '),
-    items: worksItems([...voiced, ...credits]),
+    items: worksItems([...voiced, ...credits], sort),
     hasNext: !!(s.characterMedia?.pageInfo?.hasNextPage || s.staffMedia?.pageInfo?.hasNextPage),
   }
 }

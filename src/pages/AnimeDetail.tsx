@@ -16,7 +16,7 @@ import { episodeTag } from '@/lib/player'
 import { latestAired, timeUntil, type ScheduleRow } from '@/lib/upnext'
 import WatchOrder from '@/components/WatchOrder'
 import Credits from '@/components/Credits'
-import { watchPath, stripHtml } from '@/lib/watch'
+import { anilistPath, watchPath, stripHtml } from '@/lib/watch'
 import { displayTitle } from '@/lib/title'
 import { announceCompleted } from '@/components/FinishedModal'
 import { getShowExtras, type ShowExtras } from '@/lib/discovery'
@@ -50,11 +50,11 @@ interface ExternalLink {
 export default function AnimeDetail() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { anime, entry, events, loading, updateEntry, deleteEntry, refresh } = useAnimeDetail(Number(id))
+  const { anime, entry, events, loading, updateEntry, deleteEntry, refresh } = useAnimeDetail(id)
   const { toast } = useToast()
   const [synopsisExpanded, setSynopsisExpanded] = useState(false)
   const [epPage, setEpPage] = useState(0)
-  const [tab, setTab] = useState<'episodes' | 'order' | 'cast' | 'tracking' | 'more'>('episodes')
+  const [pickedTab, setTab] = useState<'episodes' | 'order' | 'cast' | 'tracking' | 'more'>('episodes')
   const [actionsOpen, setActionsOpen] = useState(false)
   const [schedule, setSchedule] = useState<ScheduleRow[]>([])
   const [dubCount, setDubCount] = useState<number | null>(null)
@@ -160,6 +160,9 @@ export default function AnimeDetail() {
   if (!anime) {
     return <div className="flex items-center justify-center h-full text-text-2">Anime not found.</div>
   }
+
+  // The tab choice survives going from one show to the next; Watch Order / Characters need an AniList id, so fall back without one.
+  const tab = !anime.anilist_id && (pickedTab === 'order' || pickedTab === 'cast') ? 'episodes' : pickedTab
 
   let relations: Relation[] = []
   let externalLinks: ExternalLink[] = []
@@ -693,7 +696,7 @@ export default function AnimeDetail() {
                   {rels.map(rel => (
                     <button
                       key={rel.id}
-                      onClick={() => navigate(`/anime/${rel.id}`)}
+                      onClick={() => navigate(anilistPath(rel.id))}
                       className="shrink-0 w-28 text-left group"
                     >
                       <div className="aspect-[2/3] overflow-hidden rounded-card bg-bg-2">

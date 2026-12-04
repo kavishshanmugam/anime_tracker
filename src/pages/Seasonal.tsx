@@ -10,6 +10,7 @@ import { useLibrary } from '@/hooks/useLibrary'
 import { SkeletonGrid } from '@/components/Skeleton'
 import EmptyState from '@/components/EmptyState'
 import type { AniListMedia } from '@/types'
+import { anilistPath } from '@/lib/watch'
 
 const SEASONS = ['WINTER', 'SPRING', 'SUMMER', 'FALL'] as const
 
@@ -107,7 +108,7 @@ export default function Seasonal() {
                 meta={[media.format ?? '', media.episodes ? `${media.episodes} eps` : '', media.meanScore ? `★ ${media.meanScore}%` : '']}
                 subtitle={inLibrary ? <span className="text-accent">In your lists</span> : media.genres.slice(0, 2).join(' · ')}
                 dub={dubOf(media.idMal, media.status)}
-                onClick={() => navigate(`/anime/${media.id}`)}
+                onClick={() => navigate(anilistPath(media.id))}
                 onBookmark={inLibrary ? undefined : () => handleAddToPlan(media)}
                 bookmarked={inLibrary}
               />

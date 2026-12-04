@@ -7,9 +7,9 @@ import { useLibrary } from '@/hooks/useLibrary'
 import { useToast } from '@/hooks/useToast'
 import { useDubs } from '@/hooks/useDubs'
 import { getAnimeById } from '@/lib/anilist'
-import { getStaffWorks, getStudioWorks, type CardMedia, type WorksItem, type WorksSort } from '@/lib/discovery'
+import { getStaffWorks, getStudioWorks, mergeWorks, type CardMedia, type WorksItem, type WorksSort } from '@/lib/discovery'
 import { notInLibrary } from '@/lib/recommend'
-import { ensureLocal } from '@/lib/watch'
+import { anilistPath, ensureLocal } from '@/lib/watch'
 
 const SORTS: [WorksSort, string][] = [['POPULARITY_DESC', 'Most popular'], ['START_DATE_DESC', 'Newest']]
 
@@ -41,8 +41,8 @@ export default function Works({ kind }: { kind: 'studio' | 'staff' }) {
       if (!Number.isInteger(numId) || numId <= 0) throw new Error('bad id')
       const res = await (kind === 'studio' ? getStudioWorks : getStaffWorks)(numId, sort, p)
       if (req !== reqRef.current) return
-      const seen = new Set(prev?.items.map(i => i.media.id))
-      const next: Loaded = { ...res, items: [...(prev?.items ?? []), ...res.items.filter(i => !seen.has(i.media.id))], page: p }
+      // A person's voice roles and staff credits are two lists paged side by side → merge roles and keep the whole list in order.
+      const next: Loaded = { ...res, items: mergeWorks(prev?.items ?? [], res.items, kind === 'staff' ? sort : undefined), page: p }
       cache.set(key, next)
       setData(next)
     } catch {
@@ -110,7 +110,7 @@ export default function Works({ kind }: { kind: 'studio' | 'staff' }) {
                     {mine && <span className="text-accent">In your lists</span>}
                     <span className="line-clamp-2">{role ?? (mine ? '' : [m.seasonYear, m.genres.slice(0, 2).join(' · ')].filter(Boolean).join(' · '))}</span>
                   </>}
-                  onClick={() => navigate(`/anime/${m.id}`)}
+                  onClick={() => navigate(anilistPath(m.id))}
                   onBookmark={mine ? undefined : () => addToWatchlist(m)}
                   bookmarked={mine}
                 />

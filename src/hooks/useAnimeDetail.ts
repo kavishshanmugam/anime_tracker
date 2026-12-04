@@ -2,8 +2,10 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import type { Anime, LibraryEntry, WatchEvent } from '@/types'
 import { getAnimeById, mapAniListToAnime } from '@/lib/anilist'
 import { detectFranchiseEntries } from '@/lib/sync'
+import { animeLookupOrder } from '@/lib/watch'
 
-export function useAnimeDetail(id: number) {
+/** `param` is the `/anime/:id` route param (see animeLookupOrder). */
+export function useAnimeDetail(param: string | undefined) {
   const [anime, setAnime] = useState<Anime | null>(null)
   const [entry, setEntry] = useState<LibraryEntry | null>(null)
   const [events, setEvents] = useState<WatchEvent[]>([])
@@ -14,18 +16,22 @@ export function useAnimeDetail(id: number) {
     if (!window.api) { setLoading(false); return }
     setLoading(true)
     try {
-      let a = await window.api.db.getAnime(id)
-      if (!a) a = await window.api.db.getAnimeByAnilistId(id)
-
-      if (!a) {
-        try {
-          const media = await getAnimeById(id)
-          const mapped = mapAniListToAnime(media)
-          const newId = await window.api.db.upsertAnime(mapped)
-          a = await window.api.db.getAnime(newId)
-        } catch {
-          // AniList fetch failed
+      // `al-<n>` resolves by AniList id only; a plain number is a local row first (see animeLookupOrder).
+      let a: Anime | null = null
+      for (const step of animeLookupOrder(param)) {
+        if (step.by === 'local') a = await window.api.db.getAnime(step.id)
+        else if (step.by === 'anilist') a = await window.api.db.getAnimeByAnilistId(step.id)
+        else {
+          try {
+            const media = await getAnimeById(step.id)
+            const mapped = mapAniListToAnime(media)
+            const newId = await window.api.db.upsertAnime(mapped)
+            a = await window.api.db.getAnime(newId)
+          } catch {
+            // AniList fetch failed
+          }
         }
+        if (a) break
       }
 
       setAnime(a)
@@ -49,7 +55,7 @@ export function useAnimeDetail(id: number) {
     } finally {
       setLoading(false)
     }
-  }, [id])
+  }, [param])
 
   useEffect(() => { franchiseScanned.current = false; refresh() }, [refresh])
 

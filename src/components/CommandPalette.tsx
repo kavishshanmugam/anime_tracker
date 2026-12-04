@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useSearch } from '@/hooks/useSearch'
 import { displayTitle } from '@/lib/title'
+import { anilistPath } from '@/lib/watch'
 
 interface CommandPaletteProps {
   open: boolean
@@ -28,9 +29,11 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   }, [results])
 
   const go = useCallback(
-    (id: number | string) => {
+    (a: { id: number; anilist_id: number | null }) => {
       onClose()
-      navigate(`/anime/${id}`)
+      // Search results from AniList aren't saved yet (id 0) → open them by AniList id.
+      if (a.id) navigate(`/anime/${a.id}`)
+      else if (a.anilist_id) navigate(anilistPath(a.anilist_id))
     },
     [navigate, onClose],
   )
@@ -46,7 +49,7 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
       setSelectedIndex((i) => Math.max(i - 1, 0))
     } else if (e.key === 'Enter' && results[selectedIndex]) {
       const r = results[selectedIndex]
-      go(r.id || r.anilist_id || r.mal_id || 0)
+      go(r)
     }
   }
 
@@ -89,7 +92,7 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
             results.map((anime, i) => (
               <li key={anime.id}>
                 <button
-                  onClick={() => go(anime.id || anime.anilist_id || anime.mal_id || 0)}
+                  onClick={() => go(anime)}
                   className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
                     i === selectedIndex ? 'bg-bg-2 text-text-1' : 'text-text-2 hover:bg-bg-2'
                   }`}

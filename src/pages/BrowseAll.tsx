@@ -9,7 +9,7 @@ import { useToast } from '@/hooks/useToast'
 import { useDubs } from '@/hooks/useDubs'
 import { getAnimeById, gqlRaw } from '@/lib/anilist'
 import { getDubLists } from '@/lib/dubs'
-import { ensureLocal } from '@/lib/watch'
+import { anilistPath, ensureLocal } from '@/lib/watch'
 import FilterPanel, { FilterChips } from '@/components/FilterPanel'
 import { browseYearVars } from '@/lib/library'
 
@@ -207,7 +207,7 @@ export default function BrowseAll() {
                 dub={dubOf(m.idMal, m.status)}
                 subtitle={inLists.has(m) ? <span className="text-accent">In your lists</span>
                   : [m.status === 'RELEASING' ? 'Airing' : m.status === 'NOT_YET_RELEASED' ? 'Upcoming' : null, m.genres.slice(0, 2).join(' · ')].filter(Boolean).join(' · ')}
-                onClick={() => navigate(`/anime/${m.id}`)}
+                onClick={() => navigate(anilistPath(m.id))}
                 onBookmark={inLists.has(m) ? undefined : () => addToWatchlist(m)}
                 bookmarked={inLists.has(m)}
               />

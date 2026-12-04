@@ -9,7 +9,7 @@ import EpisodeCard from '@/components/EpisodeCard'
 import { getRecommendations, getSeasonAnime, getTrendingAnime } from '@/lib/anilist'
 import { getBecauseShelves, getPersonalRecommendations, pickRandom, pickSources, type BecauseShelf, type Recommendation } from '@/lib/recommend'
 import { getEpisodeMeta, type EpisodeMeta } from '@/lib/episodes'
-import { ensureLocal, watchPath } from '@/lib/watch'
+import { anilistPath, ensureLocal, watchPath } from '@/lib/watch'
 import { computeUpNext, nextAiringByAnime, timeUntil, type ScheduleRow } from '@/lib/upnext'
 import { useDubs } from '@/hooks/useDubs'
 import { progressAfterWatching } from '@/lib/progress'
@@ -51,9 +51,10 @@ export default function Home() {
   useEffect(() => {
     if (loading || !pickSources(entries).liked.length) return
     let cancelled = false
-    getPersonalRecommendations(entries, getRecommendations).then(r => { if (!cancelled) setRecs(r.slice(0, 24)) }).catch(() => {})
-      // Afterwards, so the per-show recommendations it just cached are reused.
-      .then(() => getBecauseShelves(entries, getRecommendations))
+    getPersonalRecommendations(entries, getRecommendations)
+      .then(r => { const shown = r.slice(0, 24); if (!cancelled) setRecs(shown); return shown.map(x => x.anilistId) }, () => [] as number[])
+      // Afterwards, so the per-show recommendations it just cached are reused; skip what the shelf above already shows.
+      .then(shown => cancelled ? [] : getBecauseShelves(entries, getRecommendations, shown))
       .then(s => { if (!cancelled) setBecause(s) }).catch(() => {})
     return () => { cancelled = true }
   }, [loading, entries])
@@ -94,8 +95,8 @@ export default function Home() {
     .slice(0, 20), [entries])
   // "Surprise me": the pick is looked up in `entries` so it disappears once it leaves the watchlist.
   const surprise = watchlist.find(e => e.id === surpriseId)
-  const rollSurprise = () => {
-    const opts = { maxEpisodes: surpriseMax || undefined }
+  const rollSurprise = (max = surpriseMax) => {
+    const opts = { maxEpisodes: max || undefined }
     const pick = pickRandom(entries, { ...opts, excludeId: surprise?.id }) ?? pickRandom(entries, opts) // only one candidate → keep showing it
     setSurpriseId(pick?.id ?? null)
     setSurpriseEmpty(!pick)
@@ -135,7 +136,7 @@ export default function Home() {
       const id = await ensureLocal(media)
       const anime = await window.api.db.getAnime(id)
       if (anime) navigate(watchPath(anime, 1))
-    } catch { navigate(`/anime/${media.id}`) }
+    } catch { navigate(anilistPath(media.id)) }
   }
 
   /** Up Next card actions: change the whole show's status. */
@@ -192,7 +193,7 @@ export default function Home() {
         meta: [titleCase(m.format), m.seasonYear ? String(m.seasonYear) : '', m.genres.slice(0, 3).join(', '), m.meanScore ? `★ ${m.meanScore}%` : ''],
         primaryLabel: local ? `Continue · E${(local.entry?.progress ?? 0) + 1}` : 'Start watching E1',
         onPrimary: () => playMedia(m),
-        onDetails: () => navigate(`/anime/${m.id}`),
+        onDetails: () => navigate(anilistPath(m.id)),
         onBookmark: () => addToWatchlist(m),
         bookmarked: !!local,
         tag: <span className="rounded bg-white/10 px-2 py-1 text-xs font-bold uppercase tracking-wide text-text-1">Trending</span>,
@@ -212,7 +213,7 @@ export default function Home() {
         meta={[titleCase(m.format), m.episodes ? `${m.episodes} eps` : '', m.meanScore ? `★ ${m.meanScore}%` : '']}
         subtitle={local ? <span className="text-accent">In your lists</span> : m.genres.slice(0, 2).join(' · ')}
         dub={dubOf(m.idMal, m.status)}
-        onClick={() => navigate(`/anime/${m.id}`)}
+        onClick={() => navigate(anilistPath(m.id))}
         onPlay={() => playMedia(m)}
         onBookmark={() => addToWatchlist(m)}
         bookmarked={!!local}
@@ -333,7 +334,7 @@ export default function Home() {
                 meta={[r.format ?? '', r.episodes ? `${r.episodes} eps` : '', r.meanScore ? `★ ${r.meanScore}%` : '']}
                 dub={dubOf(r.malId, r.status)}
                 subtitle={<span className="line-clamp-1">Because you liked {r.because[0]}</span>}
-                onClick={() => navigate(`/anime/${r.anilistId}`)}
+                onClick={() => navigate(anilistPath(r.anilistId))}
               />
             ))}
           </Shelf>
@@ -347,7 +348,7 @@ export default function Home() {
                 meta={[titleCase(m.format), m.episodes ? `${m.episodes} eps` : '', m.meanScore ? `★ ${m.meanScore}%` : '']}
                 dub={dubOf(m.idMal, m.status)}
                 subtitle={m.genres.slice(0, 2).join(' · ')}
-                onClick={() => navigate(`/anime/${m.id}`)}
+                onClick={() => navigate(anilistPath(m.id))}
               />
             ))}
           </Shelf>
@@ -368,7 +369,11 @@ export default function Home() {
                   : surpriseEmpty ? 'Nothing on your watchlist is that short.' : `A random pick from the ${watchlist.length} shows on your watchlist.`}
               </p>
             </div>
-            <select value={surpriseMax} onChange={e => { setSurpriseMax(Number(e.target.value)); setSurpriseEmpty(false) }} title="Longest show to pick"
+            <select value={surpriseMax} onChange={e => {
+              const max = Number(e.target.value)
+              setSurpriseMax(max)
+              if (surprise) rollSurprise(max); else setSurpriseEmpty(false) // a pick on screen may be too long for the new cap → pick again
+            }} title="Longest show to pick"
               className="rounded-card border border-border bg-bg-0 px-3 py-1.5 text-sm text-text-1">
               <option value={0}>Any length</option>
               <option value={13}>Up to 13 episodes</option>
@@ -378,7 +383,7 @@ export default function Home() {
               <button onClick={() => navigate(watchPath(surprise, (surprise.entry?.progress ?? 0) + 1))}
                 className="rounded-[4px] bg-accent px-5 py-2.5 text-sm font-bold uppercase text-white hover:bg-accent-hover">Watch</button>
             )}
-            <button onClick={rollSurprise}
+            <button onClick={() => rollSurprise()}
               className={surprise ? 'rounded-[4px] border border-border px-5 py-2.5 text-sm font-bold uppercase text-text-2 hover:bg-bg-2' : 'rounded-[4px] bg-accent px-5 py-2.5 text-sm font-bold uppercase text-white hover:bg-accent-hover'}>
               {surprise ? 'Pick another' : 'Surprise me'}
             </button>
