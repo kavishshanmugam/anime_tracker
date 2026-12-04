@@ -13,7 +13,7 @@ import { useDubs } from '@/hooks/useDubs'
 import { DUB_LABEL } from '@/lib/dubs'
 import { airedFromMeta, getEpisodeFlags, getEpisodeMeta, withFlags, type EpisodeMeta } from '@/lib/episodes'
 import { episodeTag } from '@/lib/player'
-import { latestAired, type ScheduleRow } from '@/lib/upnext'
+import { latestAired, timeUntil, type ScheduleRow } from '@/lib/upnext'
 import WatchOrder from '@/components/WatchOrder'
 import Credits from '@/components/Credits'
 import { watchPath, stripHtml } from '@/lib/watch'
@@ -117,6 +117,10 @@ export default function AnimeDetail() {
     return () => { live = false }
   }, [anime?.anilist_id])
   const trailer = extras?.trailer
+
+  // Re-render once a minute so the "Ep 9 in 2d 4h" countdown stays current.
+  const [, setTick] = useState(0)
+  useEffect(() => { const t = setInterval(() => setTick(v => v + 1), 60_000); return () => clearInterval(t) }, [])
 
   const [audio, setAudio] = useShowAudio(anime?.id)
   const dubOf = useDubs()
@@ -351,6 +355,11 @@ export default function AnimeDetail() {
                 </span>
               )}
               {entry && <StatusBadge status={entry.my_status} />}
+              {entry?.my_status === 'watching' && nextAiring?.airAt && (
+                <span className="font-semibold text-accent" title={new Date(nextAiring.airAt).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}>
+                  Ep {nextAiring.number} in {timeUntil(nextAiring.airAt)}
+                </span>
+              )}
             </div>
             {genres.length > 0 && (
               <div className="flex flex-wrap gap-1.5">

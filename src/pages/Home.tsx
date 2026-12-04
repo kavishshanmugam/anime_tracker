@@ -10,7 +10,7 @@ import { getRecommendations, getSeasonAnime, getTrendingAnime } from '@/lib/anil
 import { getBecauseShelves, getPersonalRecommendations, pickRandom, pickSources, type BecauseShelf, type Recommendation } from '@/lib/recommend'
 import { getEpisodeMeta, type EpisodeMeta } from '@/lib/episodes'
 import { ensureLocal, watchPath } from '@/lib/watch'
-import { computeUpNext, timeUntil, type ScheduleRow } from '@/lib/upnext'
+import { computeUpNext, nextAiringByAnime, timeUntil, type ScheduleRow } from '@/lib/upnext'
 import { useDubs } from '@/hooks/useDubs'
 import { progressAfterWatching } from '@/lib/progress'
 import { getResume, loadResume } from '@/lib/resume'
@@ -85,6 +85,7 @@ export default function Home() {
   }, [])
 
   const upNext = useMemo(() => computeUpNext(entries, schedule, now), [entries, schedule, now])
+  const nextAiring = useMemo(() => nextAiringByAnime(schedule, now), [schedule, now])
   const continueWatching = useMemo(() => upNext.ready.map(i => i.anime), [upNext])
   const watchlist = useMemo(() => entries.filter(e => e.entry?.my_status === 'plan_to_watch'), [entries])
   const recentlyFinished = useMemo(() => entries
@@ -255,6 +256,7 @@ export default function Home() {
               const next = item.nextEp
               const meta = e.anilist_id ? epMeta[e.anilist_id]?.get(next) : undefined
               const final = e.episodes_total != null && next === e.episodes_total
+              const upcoming = nextAiring.get(e.id) // airing show you're behind on: when the one after the aired ones lands
               const badge = item.isNew
                 ? <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">New episode</span>
                 : final
@@ -273,6 +275,11 @@ export default function Home() {
                     badge={getResume(e.id, next) ? <span className="rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-bold text-text-1">Resume</span> : badge}
                     onClick={() => navigate(watchPath(e, next))}
                   />
+                  {upcoming && (
+                    <p className="mt-1 text-xs font-semibold text-accent" title={new Date(upcoming.airing_at).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}>
+                      E{upcoming.episode} airs in {timeUntil(Date.parse(upcoming.airing_at), now)}
+                    </p>
+                  )}
                   <div className={`absolute right-2 top-2 flex gap-1 transition-opacity ${cardMenu === e.id ? 'opacity-100' : 'opacity-0 group-hover/cw:opacity-100'}`}>
                     <button onClick={() => markNext(e)} title={`Mark E${next} watched`}
                       className="rounded bg-black/70 px-2 py-1 text-[11px] font-semibold text-text-1 hover:bg-accent">✓ E{next}</button>

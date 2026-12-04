@@ -73,6 +73,18 @@ export function computeUpNext(entries: AnimeWithEntry[], schedule: ScheduleRow[]
   return { ready, waiting }
 }
 
+/** The next episode still to air for each show (local anime id → schedule row). */
+export function nextAiringByAnime(schedule: ScheduleRow[], now = Date.now()): Map<number, ScheduleRow> {
+  const out = new Map<number, ScheduleRow>()
+  for (const r of schedule) {
+    const at = Date.parse(r.airing_at)
+    if (!(at > now)) continue
+    const best = out.get(r.anime_id)
+    if (!best || at < Date.parse(best.airing_at)) out.set(r.anime_id, r)
+  }
+  return out
+}
+
 export function timeUntil(ms: number, now = Date.now()): string {
   const s = Math.max(0, Math.round((ms - now) / 1000))
   const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60)

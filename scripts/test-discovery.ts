@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { buildBecauseShelves, pickRandom, pickSeeds, type RecNode } from '../src/lib/recommend'
 import { trailerLink, worksItems, type CardMedia } from '../src/lib/discovery'
+import { nextAiringByAnime, timeUntil } from '../src/lib/upnext'
 import type { AnimeWithEntry } from '../src/types'
 
 let passed = 0, failed = 0
@@ -140,6 +141,37 @@ test('adult titles, manga and empty nodes are dropped', () => {
 test('one card per show; different roles are joined, repeats are not', () => {
   const out = worksItems([{ media: card(1), role: 'as Eren' }, { media: card(2), role: null }, { media: card(1), role: 'Theme Song' }, { media: card(1), role: 'as Eren' }, { media: card(2), role: 'Director' }])
   assert.deepEqual(out.map(i => [i.media.id, i.role]), [[1, 'as Eren · Theme Song'], [2, 'Director']])
+})
+
+console.log('\n[Countdown]')
+const NOW = Date.parse('2026-12-04T12:00:00Z')
+const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR
+test('timeUntil: days + hours, hours + minutes, minutes', () => {
+  assert.equal(timeUntil(NOW + 2 * DAY + 4 * HOUR + 59 * MIN, NOW), '2d 4h')
+  assert.equal(timeUntil(NOW + DAY, NOW), '1d 0h')
+  assert.equal(timeUntil(NOW + DAY - 1000, NOW), '23h 59m')
+  assert.equal(timeUntil(NOW + 5 * HOUR + 7 * MIN, NOW), '5h 7m')
+  assert.equal(timeUntil(NOW + HOUR, NOW), '1h 0m')
+  assert.equal(timeUntil(NOW + 59 * MIN, NOW), '59m')
+})
+test('timeUntil: never shows less than a minute, and the past clamps to 1m', () => {
+  assert.equal(timeUntil(NOW + 20_000, NOW), '1m')
+  assert.equal(timeUntil(NOW, NOW), '1m')
+  assert.equal(timeUntil(NOW - DAY, NOW), '1m')
+})
+test('nextAiringByAnime: earliest episode still to air per show; aired and undated rows are ignored', () => {
+  const at = (ms: number) => new Date(ms).toISOString()
+  const rows = [
+    { anime_id: 1, episode: 8, airing_at: at(NOW - DAY) },
+    { anime_id: 1, episode: 10, airing_at: at(NOW + 8 * DAY) },
+    { anime_id: 1, episode: 9, airing_at: at(NOW + DAY) },
+    { anime_id: 2, episode: 3, airing_at: at(NOW - HOUR) },
+    { anime_id: 3, episode: 1, airing_at: 'not a date' },
+    { anime_id: 4, episode: 5, airing_at: at(NOW) }, // airing this instant counts as aired (same rule as latestAired)
+  ]
+  const m = nextAiringByAnime(rows, NOW)
+  assert.deepEqual([...m.keys()], [1])
+  assert.equal(m.get(1)!.episode, 9)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)
