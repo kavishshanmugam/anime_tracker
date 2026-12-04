@@ -4,6 +4,7 @@ import fs from 'fs'
 import initSqlJs, { type Database } from 'sql.js'
 import zlib from 'node:zlib'
 import { autoStatus } from './auto-status'
+import { idsToFill, type IdFill } from './sync-merge'
 
 let db: Database
 
@@ -195,6 +196,105 @@ export function setAppState(key: string, value: string): void {
 /** Today as the user's local 'YYYY-MM-DD' (start / finish dates; same as dayKey() in src/lib/stats.ts, which main cannot import). */
 const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
+/**
+ * The one way a library entry is written (moved out of registerAllHandlers unchanged so sync can use it).
+ * fromSync = the values came from AniList / MyAnimeList: write them exactly as given — status does not follow progress,
+ * no start / finish date is invented, and the change is not pushed back to the sites.
+ */
+function upsertEntry(data: any, fromSync = false): number {
+  // Existing entry: update ONLY the fields provided (partial updates must never reset
+  // status/progress/rewatch count to defaults). New entry: insert with defaults.
+  const ENTRY_COLS = ['my_status', 'my_score', 'progress', 'rewatch_count', 'started_at', 'finished_at',
+    'last_watched_at', 'notes', 'custom_tags', 'source'] as const
+  const existing = query('SELECT id, my_status, progress, started_at, finished_at FROM library_entry WHERE anime_id = ?', [data.anime_id])
+  // Status follows progress (start → Watching, last episode → Completed) unless the caller picked a status.
+  const show = query('SELECT episodes_total, airing_status FROM anime WHERE id = ?', [data.anime_id])[0]
+  if (!fromSync) data = { ...data, ...autoStatus({ data, current: existing[0] ?? null, episodesTotal: show?.episodes_total, airingStatus: show?.airing_status, today: localDay() }) }
+  if (existing.length) {
+    const cols = ENTRY_COLS.filter(c => data[c] !== undefined)
+    if (cols.length) {
+      run(`UPDATE library_entry SET ${cols.map(c => `${c} = ?`).join(', ')}, updated_at = datetime('now') WHERE anime_id = ?`,
+        [...cols.map(c => data[c]), data.anime_id])
+    }
+    if (!fromSync) notifyEntryChanged(data.anime_id)
+    return existing[0].id
+  }
+  const { lastId } = run(`
+    INSERT INTO library_entry (anime_id, my_status, my_score, progress, rewatch_count, started_at, finished_at, last_watched_at, notes, custom_tags, source, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+  `, [
+    data.anime_id,
+    data.my_status ?? 'plan_to_watch',
+    data.my_score ?? null,
+    data.progress ?? 0,
+    data.rewatch_count ?? 0,
+    data.started_at ?? null,
+    data.finished_at ?? null,
+    data.last_watched_at ?? null,
+    data.notes ?? null,
+    data.custom_tags ?? null,
+    data.source ?? 'manual',
+  ])
+  if (!fromSync) notifyEntryChanged(data.anime_id)
+  return lastId
+}
+
+/** Library rows with the ids sync matches on (see sync-merge.ts LocalEntry). */
+export function getSyncEntries(): any[] {
+  return query(`SELECT le.anime_id, a.title, a.anilist_id, a.mal_id, le.my_status, le.progress, le.my_score,
+    le.started_at, le.finished_at, le.rewatch_count, le.updated_at FROM library_entry le JOIN anime a ON a.id = le.anime_id`)
+}
+
+/**
+ * Write what a sync pull decided: patches for shows already in the list, plus shows that were only on the site
+ * (a bare anime row — ids + title — unless the show is already known; the usual enrichment fills in the rest).
+ * Values are written as given (upsertEntry fromSync); the database file is written once at the end.
+ */
+export function applySync(
+  updates: { anime_id: number; patch: Record<string, string | number | null> }[],
+  additions: { anilist_id: number | null; mal_id: number | null; title: string; entry: Record<string, string | number | null> }[],
+  links: ({ anime_id: number } & IdFill)[] = [],
+): { updated: number; added: number; linked: number; failed: number } {
+  let updated = 0, added = 0, linked = 0, failed = 0
+  // Record a service id on a show: only into an empty column, and only when no other show has that id (idsToFill).
+  const fillIds = (animeId: number, ids: { anilist_id?: number | null; mal_id?: number | null }): boolean => {
+    const row = getAnimeRow(animeId)
+    const fill = row ? idsToFill(row, ids, (col, id) => query(`SELECT id FROM anime WHERE ${col} = ?`, [id])[0]?.id) : {}
+    for (const [col, id] of Object.entries(fill)) run(`UPDATE anime SET ${col} = ? WHERE id = ? AND ${col} IS NULL`, [id, animeId])
+    return Object.keys(fill).length > 0
+  }
+  deferSave = true
+  try {
+    for (const l of links) {
+      try { if (fillIds(l.anime_id, l)) linked++ } catch { failed++ }
+    }
+    for (const u of updates) {
+      try {
+        if (!getEntryRow(u.anime_id)) throw new Error('not in the list') // removed since the preview: never re-created by a patch
+        upsertEntry({ ...u.patch, anime_id: u.anime_id }, true)
+        updated++
+      } catch { failed++ }
+    }
+    for (const a of additions) {
+      try {
+        // Same order as db:upsertAnime: MAL id first, then AniList id.
+        const known = (a.mal_id && query('SELECT id FROM anime WHERE mal_id = ?', [a.mal_id])[0])
+          || (a.anilist_id && query('SELECT id FROM anime WHERE anilist_id = ?', [a.anilist_id])[0])
+        const animeId: number = known ? known.id
+          : run('INSERT INTO anime (mal_id, anilist_id, title) VALUES (?, ?, ?)', [a.mal_id, a.anilist_id, a.title]).lastId
+        if (getEntryRow(animeId)) throw new Error('already in the list') // never overwrite an entry through the "new show" path
+        if (known) fillIds(animeId, a) // a show already known by one id learns the other
+        upsertEntry({ ...a.entry, anime_id: animeId }, true)
+        added++
+      } catch { failed++ }
+    }
+  } finally {
+    deferSave = false
+    save()
+  }
+  return { updated, added, linked, failed }
+}
+
 export function registerAllHandlers(ipcMain: IpcMain): void {
   // ---- DB handlers ----
 
@@ -288,43 +388,6 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
     return rows[0] ?? null
   })
 
-  const upsertEntry = (data: any): number => {
-    // Existing entry: update ONLY the fields provided (partial updates must never reset
-    // status/progress/rewatch count to defaults). New entry: insert with defaults.
-    const ENTRY_COLS = ['my_status', 'my_score', 'progress', 'rewatch_count', 'started_at', 'finished_at',
-      'last_watched_at', 'notes', 'custom_tags', 'source'] as const
-    const existing = query('SELECT id, my_status, progress, started_at, finished_at FROM library_entry WHERE anime_id = ?', [data.anime_id])
-    // Status follows progress (start → Watching, last episode → Completed) unless the caller picked a status.
-    const show = query('SELECT episodes_total, airing_status FROM anime WHERE id = ?', [data.anime_id])[0]
-    data = { ...data, ...autoStatus({ data, current: existing[0] ?? null, episodesTotal: show?.episodes_total, airingStatus: show?.airing_status, today: localDay() }) }
-    if (existing.length) {
-      const cols = ENTRY_COLS.filter(c => data[c] !== undefined)
-      if (cols.length) {
-        run(`UPDATE library_entry SET ${cols.map(c => `${c} = ?`).join(', ')}, updated_at = datetime('now') WHERE anime_id = ?`,
-          [...cols.map(c => data[c]), data.anime_id])
-      }
-      notifyEntryChanged(data.anime_id)
-      return existing[0].id
-    }
-    const { lastId } = run(`
-      INSERT INTO library_entry (anime_id, my_status, my_score, progress, rewatch_count, started_at, finished_at, last_watched_at, notes, custom_tags, source, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-    `, [
-      data.anime_id,
-      data.my_status ?? 'plan_to_watch',
-      data.my_score ?? null,
-      data.progress ?? 0,
-      data.rewatch_count ?? 0,
-      data.started_at ?? null,
-      data.finished_at ?? null,
-      data.last_watched_at ?? null,
-      data.notes ?? null,
-      data.custom_tags ?? null,
-      data.source ?? 'manual',
-    ])
-    notifyEntryChanged(data.anime_id)
-    return lastId
-  }
   ipcMain.handle('db:upsertLibraryEntry', (_e, data: any) => upsertEntry(data))
 
   ipcMain.handle('db:deleteLibraryEntry', (_e, animeId: number) => {

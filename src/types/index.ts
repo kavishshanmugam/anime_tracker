@@ -34,6 +34,18 @@ export interface ResolveResult {
 
 export interface AccountView { clientId: string; connected: boolean; user: string | null; lastSync: number | null; lastError: string | null; expiresAt: number | null }
 export interface AccountsStatus { anilist: AccountView | null; mal: AccountView | null; anilistRedirect: string; malRedirect: string }
+/** Mirrors PlanSummary in electron/sync-merge.ts. where: 'here' = written in Senpai, 'site' = sent to the site, 'new' = show added here. */
+export interface PullPreview {
+  ok: true; updates: number; additions: number; pushes: number; unchanged: number
+  /** Shows matched by MyAnimeList id that get their AniList id recorded. */
+  links: number
+  changes: { title: string; where: 'here' | 'site' | 'new'; field: string; from: string; to: string }[]
+  /** Changes beyond the listed ones. */
+  more: number
+  notes: string[]
+}
+export interface PullApplied extends PullPreview { applied: { updated: number; added: number; linked: number; failed: number }; pushed: number; status: AccountsStatus }
+export interface PullError { ok: false; message: string }
 
 /** Mirrors UpdateState in electron/updater.ts. */
 export interface UpdateState {
@@ -346,7 +358,12 @@ export interface ElectronAPI {
     setClientId: (service: 'anilist' | 'mal', clientId: string) => Promise<AccountsStatus>
     login: (service: 'anilist' | 'mal') => Promise<{ ok: boolean; message: string }>
     logout: (service: 'anilist' | 'mal') => Promise<AccountsStatus>
-    syncAll: () => Promise<AccountsStatus & { pushed: number }>
+    /** `message` is set when nothing was sent because another sync is running. */
+    syncAll: () => Promise<AccountsStatus & { pushed: number; message?: string }>
+    /** Compare the site's list with the library; changes nothing. */
+    pullPreview: (service: 'anilist' | 'mal') => Promise<PullPreview | PullError>
+    /** Fetch and compare again, back up the database, then write the result. */
+    pullApply: (service: 'anilist' | 'mal') => Promise<PullApplied | PullError>
   }
   update: {
     state: () => Promise<UpdateState>

@@ -71,9 +71,28 @@ Senpai installs to `%LOCALAPPDATA%\Programs\Senpai\` (per-user, no admin).
      `http://localhost:52713/senpai-mal-callback`. Copy the **Client ID** into Senpai and click **Connect**.
    - Sign-in happens on the official site in a pop-up. After that every status/progress/score/date change syncs
      automatically; **Sync whole library now** pushes everything once.
-   - **Sync is one-way: Senpai → site.** Changes you make on AniList/MyAnimeList are not pulled back, and Senpai's
-     status, progress and dates replace what the site has (a show with no score in Senpai keeps its score on the
-     site). Import your list into Senpai first and check it looks right before connecting.
+   - **Senpai → site is automatic.** Senpai's status, progress and dates replace what the site has (a show with no
+     score or rewatch count in Senpai keeps the site's). Import your list into Senpai first and check it looks right
+     before connecting.
+   - **Site → Senpai happens only when you ask.** **Check for changes from AniList / MyAnimeList** reads your list on
+     the site and shows what would change — nothing is written yet. **Apply** reads the list again, backs up the
+     database (`backups` folder in the app's data folder; the 5 newest are kept) and then makes the changes. The rules:
+     - Per show, the side that was changed most recently wins. Senpai's "last changed" time moves on *any* edit of
+       the entry (notes and tags included), so an old show you re-tagged here counts as newer than the site.
+     - An empty value never erases a filled one: a missing score, date or rewatch count is filled in from the other
+       side, whichever is newer.
+     - Progress only goes down when the site's change is clearly newer (more than 5 minutes); closer than that, the
+       higher progress is kept and the preview says so.
+     - Nothing is ever removed from your list because it is missing on the site. Shows that are only on the site
+       are added (cover and details are fetched afterwards, as for an import); shows that are only in Senpai stay
+       as they are.
+     - Shows where Senpai is newer are sent to the site as part of **Apply** (about a second per show).
+     - Scores are whole numbers 1–10 in Senpai. An AniList account on a 100-point or decimal scale has its scores
+       rounded on the way in, and gets the rounded value back when Senpai next sends that show.
+     - AniList entries tell Senpai the show's MyAnimeList id, so a pull also fills in a missing AniList / MAL id on
+       shows you already have (never replacing one that is set).
+   - **Sync has not been tested against real AniList / MyAnimeList accounts yet** — neither sending nor checking for
+     changes. Export a backup (**Settings → Library & Data**) before the first **Apply**, and read the preview.
 5. **Watch something** — open a show and press **Start watching** / **Continue**. On the player, the **⚙** button
    (bottom-right of the video, appears when you move the mouse) has speed, quality, subtitles, Sub/Dub, autoplay and
    auto-skip; the **⛶** button next to it fullscreens the video. **Open in browser** opens the page that's playing in

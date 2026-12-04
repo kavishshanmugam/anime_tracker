@@ -1,10 +1,11 @@
-// AniList + MyAnimeList two-way-ish sync: log in once, then every library change is pushed
-// (status, progress, score, start/finish dates). Tokens are encrypted with safeStorage.
+// AniList + MyAnimeList sync: log in once, then every library change is pushed (status, progress, score,
+// start/finish dates, rewatches). Changes made on the sites are pulled on request, with a preview (pull() below;
+// the merge rules are in sync-merge.ts). Tokens are encrypted with safeStorage.
 import { BrowserWindow, ipcMain, net, safeStorage, shell } from 'electron'
 import crypto from 'node:crypto'
-import { getAllEntryAnimeIds, getAnimeRow, getAppState, getEntryRow, onEntryChanged, setAppState } from './database'
+import { applySync, getAllEntryAnimeIds, getAnimeRow, getAppState, getEntryRow, getSyncEntries, onEntryChanged, setAppState } from './database'
+import { MAL_STATUS, fuzzy, isRewatching, mergePlan, normalise, summarise, toAniListStatus, type Service } from './sync-merge'
 
-type Service = 'anilist' | 'mal'
 interface Account { clientId: string; token?: string; refresh?: string; expiresAt?: number; user?: string; lastSync?: number; lastError?: string }
 interface AccountsState { anilist?: Account; mal?: Account }
 
@@ -46,12 +47,16 @@ function authWindow(url: string, isRedirect: (u: string) => boolean): Promise<st
   })
 }
 
+const signInAgain = (site: string) => `${site} sign-in has expired — disconnect and connect again`
+
 async function gqlAniList(token: string, query: string, variables: Record<string, unknown> = {}) {
   const r = await net.fetch('https://graphql.anilist.co', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ query, variables }),
   })
   const j = await r.json().catch(() => ({}))
+  if (r.status === 401 || j.errors?.[0]?.status === 401) throw new Error(signInAgain('AniList'))
+  if (r.status === 429) throw new Error('AniList is rate-limiting requests — wait a minute and try again')
   if (!r.ok || j.errors?.length) throw new Error(j.errors?.[0]?.message ?? `AniList HTTP ${r.status}`)
   return j.data
 }
@@ -114,11 +119,7 @@ async function malAccessToken(s: AccountsState): Promise<string | null> {
   return a.token
 }
 
-const AL_STATUS: Record<string, string> = { watching: 'CURRENT', completed: 'COMPLETED', plan_to_watch: 'PLANNING', on_hold: 'PAUSED', dropped: 'DROPPED' }
-const MAL_STATUS: Record<string, string> = { watching: 'watching', completed: 'completed', plan_to_watch: 'plan_to_watch', on_hold: 'on_hold', dropped: 'dropped' }
-const fuzzy = (d?: string | null) => { if (!d) return null; const [y, m, dd] = d.split('-').map(Number); return { year: y || null, month: m || null, day: dd || null } }
-
-/** Push one library entry to every connected service. */
+/** Push one library entry to every connected service. A value that is unset here (score, rewatches) is left alone on the site. */
 async function push(animeId: number): Promise<void> {
   const s = load()
   const anime = getAnimeRow(animeId), entry = getEntryRow(animeId)
@@ -126,10 +127,11 @@ async function push(animeId: number): Promise<void> {
   const errors: string[] = []
   if (s.anilist?.token && anime.anilist_id) {
     try {
-      await gqlAniList(s.anilist.token, `mutation ($id: Int, $status: MediaListStatus, $progress: Int, $score: Float, $s: FuzzyDateInput, $c: FuzzyDateInput, $r: Int) {
-        SaveMediaListEntry(mediaId: $id, status: $status, progress: $progress, score: $score, startedAt: $s, completedAt: $c, repeat: $r) { id } }`, {
-        id: anime.anilist_id, status: entry.rewatch_count > 0 && entry.my_status === 'watching' ? 'REPEATING' : AL_STATUS[entry.my_status] ?? 'PLANNING',
-        progress: entry.progress ?? 0, score: entry.my_score || undefined /* unscored here: leave the site's score alone */, s: fuzzy(entry.started_at), c: fuzzy(entry.finished_at), r: entry.rewatch_count ?? 0,
+      // scoreRaw is always out of 100; plain `score` is read in the account's own scale (8 would mean 8/100 on a 100-point account).
+      await gqlAniList(s.anilist.token, `mutation ($id: Int, $status: MediaListStatus, $progress: Int, $score: Int, $s: FuzzyDateInput, $c: FuzzyDateInput, $r: Int) {
+        SaveMediaListEntry(mediaId: $id, status: $status, progress: $progress, scoreRaw: $score, startedAt: $s, completedAt: $c, repeat: $r) { id } }`, {
+        id: anime.anilist_id, status: toAniListStatus(entry),
+        progress: entry.progress ?? 0, score: entry.my_score ? entry.my_score * 10 : undefined, s: fuzzy(entry.started_at), c: fuzzy(entry.finished_at), r: entry.rewatch_count || undefined,
       })
       s.anilist.lastSync = Date.now()
     } catch (e: any) { errors.push(`AniList: ${e?.message ?? e}`); s.anilist.lastError = String(e?.message ?? e) }
@@ -138,13 +140,15 @@ async function push(animeId: number): Promise<void> {
     try {
       const token = await malAccessToken(s)
       if (token) {
-        const body = new URLSearchParams({ status: MAL_STATUS[entry.my_status] ?? 'plan_to_watch', num_watched_episodes: String(entry.progress ?? 0), is_rewatching: String(entry.rewatch_count > 0 && entry.my_status === 'watching') })
-        if (entry.my_score) body.set('score', String(entry.my_score)) // unscored here: leave the site's score alone
+        const body = new URLSearchParams({ status: MAL_STATUS[entry.my_status] ?? 'plan_to_watch', num_watched_episodes: String(entry.progress ?? 0), is_rewatching: String(isRewatching(entry)) })
+        if (entry.my_score) body.set('score', String(entry.my_score))
+        if (entry.rewatch_count) body.set('num_times_rewatched', String(entry.rewatch_count))
         if (entry.started_at) body.set('start_date', entry.started_at)
         if (entry.finished_at) body.set('finish_date', entry.finished_at)
         const r = await net.fetch(`https://api.myanimelist.net/v2/anime/${anime.mal_id}/my_list_status`, {
           method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString(),
         })
+        if (r.status === 401) throw new Error(signInAgain('MyAnimeList'))
         if (!r.ok) throw new Error(`HTTP ${r.status}`)
         s.mal!.lastSync = Date.now()
       }
@@ -163,7 +167,48 @@ function schedule(animeId: number) {
   pending.set(animeId, setTimeout(() => { pending.delete(animeId); push(animeId).catch(() => {}) }, 4000))
 }
 
-export function registerAccountHandlers() {
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+/** The signed-in user's whole anime list, raw (every entry is validated by normalise() before use). */
+async function fetchRemote(service: Service, s: AccountsState): Promise<{ raws: unknown[]; notes: string[] }> {
+  if (service === 'anilist') {
+    const a = s.anilist
+    if (!a?.token) throw new Error('AniList is not connected')
+    if (a.expiresAt && Date.now() > a.expiresAt) throw new Error(signInAgain('AniList'))
+    const id = (await gqlAniList(a.token, 'query { Viewer { id } }'))?.Viewer?.id
+    if (!Number.isInteger(id)) throw new Error('AniList did not say whose list this is')
+    // One request for the whole list (AniList only splits it up when asked to with chunk / perChunk).
+    const c = (await gqlAniList(a.token, `query ($id: Int) { MediaListCollection(userId: $id, type: ANIME) { hasNextChunk lists { entries {
+      mediaId status progress score(format: POINT_10) repeat startedAt { year month day } completedAt { year month day } updatedAt
+      media { idMal title { romaji english } } } } } }`, { id }))?.MediaListCollection
+    if (!Array.isArray(c?.lists)) throw new Error('AniList sent an answer Senpai does not understand')
+    // A show in a custom list is in its status list too; mergePlan() keeps one copy.
+    return { raws: c.lists.flatMap((l: any) => Array.isArray(l?.entries) ? l.entries : []), notes: c.hasNextChunk ? ['AniList sent only part of the list — the rest was not compared'] : [] }
+  }
+  if (!s.mal?.token) throw new Error('MyAnimeList is not connected')
+  let token: string | null
+  try { token = await malAccessToken(s) } catch (e: any) { throw new Error(`MyAnimeList sign-in could not be renewed (${e?.message ?? e}) — if this keeps happening, disconnect and connect again`) }
+  if (!token) throw new Error(signInAgain('MyAnimeList'))
+  const API = 'https://api.myanimelist.net/v2/users/'
+  let url: string | null = `${API}@me/animelist?${new URLSearchParams({ fields: 'list_status{status,score,num_episodes_watched,is_rewatching,num_times_rewatched,start_date,finish_date,updated_at}', limit: '1000', nsfw: 'true' })}`
+  const raws: unknown[] = []
+  // ponytail: 20 pages × 1000 shows, one request at a time; a longer list is cut off with a note.
+  for (let page = 0; url && page < 20; page++) {
+    if (page) await sleep(500)
+    const r = await net.fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+    if (r.status === 401) throw new Error(signInAgain('MyAnimeList'))
+    if (!r.ok) throw new Error(`MyAnimeList HTTP ${r.status}`)
+    const j: any = await r.json().catch(() => null)
+    if (!Array.isArray(j?.data)) throw new Error('MyAnimeList sent an answer Senpai does not understand')
+    raws.push(...j.data)
+    const next: unknown = j.paging?.next
+    if (next != null && (typeof next !== 'string' || !next.startsWith(API))) throw new Error('MyAnimeList sent an unexpected next-page link')
+    url = next ?? null // the token is only ever sent to api.myanimelist.net
+  }
+  return { raws, notes: url ? ['MyAnimeList list is longer than 20 000 shows — the rest was not compared'] : [] }
+}
+
+export function registerAccountHandlers(backupDb: () => void) {
   onEntryChanged(schedule)
   const status = () => {
     const s = load()
@@ -188,10 +233,49 @@ export function registerAccountHandlers() {
   // One whole-library sync at a time: a second request (palette + Settings, or a double click) joins the one already running
   // instead of doubling the request rate.
   let syncing: Promise<{ pushed: number } & ReturnType<typeof status>> | null = null
-  ipcMain.handle('accounts:syncAll', () => syncing ??= (async () => {
+  let pulling = false
+  const BUSY = 'Another sync is still running — try again when it has finished'
+  ipcMain.handle('accounts:syncAll', () => pulling ? { pushed: 0, message: BUSY, ...status() } : syncing ??= (async () => {
     const ids = getAllEntryAnimeIds()
     let done = 0
-    for (const id of ids) { await push(id).catch(() => {}); done++; await new Promise(r => setTimeout(r, 800)) } // ~75/min, under AniList's limit
+    for (const id of ids) { await push(id).catch(() => {}); done++; await sleep(800) } // ~75/min, under AniList's limit
     return { pushed: done, ...status() }
   })().finally(() => { syncing = null }))
+
+  // Pull: compare the site's list with the library. Preview changes nothing; apply fetches and compares again, so it
+  // acts on the site's list as it is at that moment (it can differ from the preview if something changed in between).
+  // ponytail: manual pull with preview; add scheduled pull once proven on a real account.
+  const pull = async (service: unknown, apply: boolean) => {
+    if (service !== 'anilist' && service !== 'mal') return { ok: false as const, message: 'Unknown service' }
+    if (pulling || syncing) return { ok: false as const, message: BUSY }
+    pulling = true
+    try {
+      const site = service === 'anilist' ? 'AniList' : 'MyAnimeList'
+      const { raws, notes } = await fetchRemote(service, load())
+      const { entries, rejected } = normalise(service, raws)
+      const plan = mergePlan(service, getSyncEntries(), entries)
+      if (rejected) plan.notes.unshift(`${rejected} ${rejected === 1 ? 'entry' : 'entries'} from ${site} had values Senpai does not understand and ${rejected === 1 ? 'was' : 'were'} ignored`)
+      plan.notes.unshift(...notes)
+      const summary = summarise(plan)
+      if (!apply) return { ok: true as const, ...summary }
+
+      let applied = { updated: 0, added: 0, linked: 0, failed: 0 }
+      if (plan.toApplyLocally.length || plan.newLocal.length || plan.toLink.length) {
+        try { backupDb() } catch (e: any) { throw new Error(`Could not back up the library first, so nothing was changed (${e?.message ?? e})`) }
+        applied = applySync(plan.toApplyLocally, plan.newLocal.map(r => ({
+          anilist_id: r.anilistId, mal_id: r.malId, title: r.title,
+          entry: { my_status: r.status, progress: r.progress, my_score: r.score || null, started_at: r.started_at, finished_at: r.finished_at, rewatch_count: r.rewatch, source: service },
+        })), plan.toLink)
+      }
+      const s = load()
+      if (s[service]) { s[service]!.lastSync = Date.now(); s[service]!.lastError = undefined; save(s) }
+      let pushed = 0
+      for (const p of plan.toPush) { await push(p.anime_id).catch(() => {}); pushed++; await sleep(800) }
+      return { ok: true as const, ...summary, applied, pushed, status: status() }
+    } catch (e: any) {
+      return { ok: false as const, message: String(e?.message ?? e) }
+    } finally { pulling = false }
+  }
+  ipcMain.handle('accounts:pullPreview', (_e, service: unknown) => pull(service, false))
+  ipcMain.handle('accounts:pullApply', (_e, service: unknown) => pull(service, true))
 }

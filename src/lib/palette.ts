@@ -55,7 +55,8 @@ export const ACTIONS: PaletteAction[] = [
       const st = await window.api.accounts.status()
       if (!st.anilist?.connected && !st.mal?.connected) { toast('No account connected yet'); navigate('/settings?tab=accounts'); return }
       toast('Syncing whole library… (about a second per show)')
-      toast(`Synced ${(await window.api.accounts.syncAll()).pushed} shows`)
+      const r = await window.api.accounts.syncAll()
+      toast(r.message ?? `Synced ${r.pushed} shows`)
     },
   },
   { id: 'export', label: 'Export backup', hint: 'Save your library as a JSON file', run: ({ toast }) => exportBackup(toast) },

@@ -82,6 +82,8 @@ contextBridge.exposeInMainWorld('api', {
     login: (service: 'anilist' | 'mal') => ipcRenderer.invoke('accounts:login', service),
     logout: (service: 'anilist' | 'mal') => ipcRenderer.invoke('accounts:logout', service),
     syncAll: () => ipcRenderer.invoke('accounts:syncAll'),
+    pullPreview: (service: 'anilist' | 'mal') => ipcRenderer.invoke('accounts:pullPreview', service),
+    pullApply: (service: 'anilist' | 'mal') => ipcRenderer.invoke('accounts:pullApply', service),
   },
   update: {
     state: () => ipcRenderer.invoke('update:state'),

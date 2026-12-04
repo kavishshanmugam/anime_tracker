@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useToast } from '@/hooks/useToast'
-import type { AccountsStatus, AccountView } from '@/types'
+import { useLibrary } from '@/hooks/useLibrary'
+import { enrichBareEntries } from '@/lib/sync'
+import type { AccountsStatus, AccountView, PullPreview } from '@/types'
 
 const INFO = {
   anilist: {
@@ -40,6 +42,32 @@ function AccountCard({ service, view, redirect, onChange }: {
   const [busy, setBusy] = useState(false)
   const [help, setHelp] = useState(!view?.clientId)
   useEffect(() => { setClientId(view?.clientId ?? '') }, [view?.clientId])
+  // ponytail: manual pull with preview; add scheduled pull once proven on a real account.
+  const { refresh } = useLibrary()
+  const [preview, setPreview] = useState<PullPreview | null>(null)
+  const [pull, setPull] = useState<'checking' | 'applying' | null>(null)
+  const check = async () => {
+    setPull('checking')
+    try {
+      const r = await window.api.accounts.pullPreview(service)
+      if (!r.ok) toast(r.message)
+      else if (!r.updates && !r.additions && !r.pushes && !r.links && !r.notes.length) toast(`Nothing to change — ${r.unchanged} shows already match ${info.name}`)
+      else setPreview(r)
+    } catch (e: any) { toast(`Check failed: ${e?.message ?? e}`) } finally { setPull(null) }
+  }
+  const apply = async () => {
+    setPull('applying')
+    try {
+      const r = await window.api.accounts.pullApply(service)
+      if (!r.ok) { toast(r.message); return }
+      setPreview(null)
+      onChange(r.status)
+      toast(`${info.name}: ${r.applied.updated} updated, ${r.applied.added} added, ${r.pushed} sent${r.applied.failed ? `, ${r.applied.failed} could not be written` : ''}`)
+      await refresh()
+      // Shows that were only on the site arrive as title + ids; fetch covers and details like an import does.
+      if (r.applied.added) enrichBareEntries().then(n => { if (n) refresh() }).catch(() => {})
+    } catch (e: any) { toast(`Apply failed: ${e?.message ?? e}`) } finally { setPull(null) }
+  }
 
   const connect = async () => {
     setBusy(true)
@@ -66,10 +94,54 @@ function AccountCard({ service, view, redirect, onChange }: {
       </div>
 
       {view?.connected ? (
-        <p className="text-xs text-text-3">
-          Changes you make in Senpai (status, progress, score, dates) are sent to {info.name} automatically. Last sync: {ago(view.lastSync)}
-          {view.lastError && <span className="text-status-dropped"> · last error: {view.lastError}</span>}
-        </p>
+        <>
+          <p className="text-xs text-text-3">
+            Changes you make in Senpai (status, progress, score, dates) are sent to {info.name} automatically. Changes you make
+            on {info.name} come in only when you check for them below. Last sync: {ago(view.lastSync)}
+            {view.lastError && <span className="text-status-dropped"> · last error: {view.lastError}</span>}
+          </p>
+          {!preview ? (
+            <button disabled={!!pull} onClick={check}
+              className="rounded-[4px] border border-border px-4 py-1.5 text-sm font-semibold text-text-2 hover:bg-bg-2 disabled:opacity-50">
+              {pull === 'checking' ? `Reading your ${info.name} list…` : `Check for changes from ${info.name}`}
+            </button>
+          ) : (
+            <div className="space-y-2 rounded-card border border-border bg-bg-0 p-3">
+              <p className="text-sm text-text-1">
+                <b>{preview.updates}</b> would update here · <b>{preview.additions}</b> new {preview.additions === 1 ? 'show' : 'shows'} ·{' '}
+                <b>{preview.pushes}</b> would be sent to {info.name}
+                <span className="text-text-3"> · {preview.unchanged} already match{preview.links ? ` · ${preview.links} get a missing AniList / MyAnimeList id saved` : ''}</span>
+              </p>
+              {preview.notes.length > 0 && (
+                <ul className="list-disc space-y-0.5 pl-5 text-xs text-status-onhold">{preview.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
+              )}
+              {preview.changes.length > 0 && (
+                <ul className="max-h-64 space-y-0.5 overflow-y-auto text-xs text-text-2">
+                  {preview.changes.map((c, i) => (
+                    <li key={i} className="flex gap-2">
+                      <span className="w-16 shrink-0 font-bold text-text-3">{c.where === 'here' ? 'Here' : c.where === 'new' ? 'Add' : 'Send'}</span>
+                      <span className="min-w-0 flex-1 truncate text-text-1">{c.title}</span>
+                      <span className="shrink-0">{c.where === 'new' ? c.to : `${c.field}: ${c.from} → ${c.to}`}</span>
+                    </li>
+                  ))}
+                  {preview.more > 0 && <li className="text-text-3">…and {preview.more} more</li>}
+                </ul>
+              )}
+              <p className="text-xs text-text-3">
+                Applying reads your {info.name} list again, backs up Senpai's database, then makes these changes
+                {preview.pushes > 0 && ` (sending takes about a second per show)`}. Nothing is ever removed from your list.
+              </p>
+              <div className="flex gap-2">
+                <button disabled={!!pull} onClick={apply}
+                  className="rounded-[4px] bg-accent px-4 py-1.5 text-sm font-bold text-white hover:bg-accent-hover disabled:opacity-50">
+                  {pull === 'applying' ? 'Applying…' : 'Apply'}
+                </button>
+                <button disabled={!!pull} onClick={() => setPreview(null)}
+                  className="rounded-[4px] border border-border px-4 py-1.5 text-sm text-text-2 hover:bg-bg-2 disabled:opacity-50">Cancel</button>
+              </div>
+            </div>
+          )}
+        </>
       ) : (
         <>
           <button onClick={() => setHelp(h => !h)} className="text-xs text-accent hover:underline">
@@ -107,7 +179,7 @@ export default function AccountsSettings() {
     <div className="space-y-4">
       <p className="text-sm text-text-3">
         Connect your accounts and Senpai keeps them up to date: every episode you watch, status change, rating and finish date is
-        synced. Sign-in happens on the official AniList / MyAnimeList page; your login token is stored encrypted on this PC.
+        sent as you go. Changes made on the sites are brought in when you ask, after showing you what would change. Sign-in happens on the official AniList / MyAnimeList page; your login token is stored encrypted on this PC.
       </p>
       <AccountCard service="anilist" view={st.anilist} redirect={st.anilistRedirect} onChange={setSt} />
       <AccountCard service="mal" view={st.mal} redirect={st.malRedirect} onChange={setSt} />
@@ -115,7 +187,7 @@ export default function AccountsSettings() {
         <div className="flex items-center gap-3">
           <button disabled={syncing} onClick={async () => {
             setSyncing(true)
-            try { const r = await window.api.accounts.syncAll(); setSt(r); toast(`Synced ${r.pushed} shows`) } finally { setSyncing(false) }
+            try { const r = await window.api.accounts.syncAll(); setSt(r); toast(r.message ?? `Synced ${r.pushed} shows`) } finally { setSyncing(false) }
           }} className="rounded-[4px] border border-border px-4 py-2 text-sm font-semibold text-text-2 hover:bg-bg-1 disabled:opacity-50">
             {syncing ? 'Syncing whole library…' : 'Sync whole library now'}
           </button>

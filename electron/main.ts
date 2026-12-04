@@ -179,7 +179,7 @@ app.whenReady().then(async () => {
   }
   registerAllHandlers(ipcMain)
   registerStreamHandlers(getAppState, setAppState)
-  registerAccountHandlers()
+  registerAccountHandlers(backupDb)
   ipcMain.handle('app:setFullscreen', (_e, on: boolean) => { mainWindow?.setFullScreen(!!on) })
   // Keyboard media keys → the Watch page. They are global shortcuts, so they're held only while a Watch page
   // is open AND the Senpai window has focus (in the background your music player keeps them), and released
