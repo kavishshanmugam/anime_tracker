@@ -2,6 +2,7 @@
 // Run: npm run test:discovery
 import assert from 'node:assert/strict'
 import { buildBecauseShelves, pickRandom, pickSeeds, type RecNode } from '../src/lib/recommend'
+import { trailerLink } from '../src/lib/discovery'
 import type { AnimeWithEntry } from '../src/types'
 
 let passed = 0, failed = 0
@@ -95,6 +96,39 @@ test('excludeId avoids the current pick; null when it was the only one', () => {
   const lib = [ptw(1), ptw(2)]
   for (const r of [0, 0.99]) assert.equal(pickRandom(lib, { excludeId: 1, random: () => r })?.id, 2)
   assert.equal(pickRandom([ptw(1)], { excludeId: 1 }), null)
+})
+
+console.log('\n[Trailer links]')
+test('YouTube id (with AniList\'s stray whitespace) → watch URL + thumbnail on fixed hosts', () => {
+  assert.deepEqual(trailerLink({ id: 'LHtdKWJdif4\t', site: 'youtube' }), {
+    site: 'YouTube', url: 'https://www.youtube.com/watch?v=LHtdKWJdif4', thumbnail: 'https://i.ytimg.com/vi/LHtdKWJdif4/hqdefault.jpg',
+  })
+  assert.equal(trailerLink({ id: ' a-b_c1234XY ', site: 'YouTube' })?.url, 'https://www.youtube.com/watch?v=a-b_c1234XY')
+})
+test('Dailymotion id → video URL', () => {
+  assert.equal(trailerLink({ id: 'x8abc12', site: 'dailymotion' })?.url, 'https://www.dailymotion.com/video/x8abc12')
+})
+test('other sites, missing data and non-strings are refused', () => {
+  for (const t of [null, undefined, {}, { id: 'LHtdKWJdif4' }, { id: 'LHtdKWJdif4', site: 'vimeo' }, { id: 'LHtdKWJdif4', site: '' },
+    { id: 12345678901, site: 'youtube' }, { id: ['LHtdKWJdif4'], site: 'youtube' }, { id: 'LHtdKWJdif4', site: { toString: () => 'youtube' } }])
+    assert.equal(trailerLink(t as any), null)
+})
+test('hostile ids never reach a URL', () => {
+  for (const id of ['short', 'LHtdKWJdif4extra']) assert.equal(trailerLink({ id, site: 'youtube' }), null) // wrong length
+  assert.equal(trailerLink({ id: 'x'.repeat(21), site: 'dailymotion' }), null)
+  const hostile = ['', ' ', 'LHtdKWJd/f4', '../../../etc', 'LHtdKWJdi&x', 'LHtdKWJdi#x', 'LHtdKWJdi?x', 'LHtdKW%2Fif4',
+    'javascript:alert(1)', 'https://evil.example/', '//evil.example', 'LHtdK\nJdif4', 'LHtdK Jdif4', '@evil.examp', 'LHtdKWJdif4@evil.example', 'ＬHtdKWJdif4', '"><script>']
+  for (const id of hostile) for (const site of ['youtube', 'dailymotion'])
+    assert.equal(trailerLink({ id, site }), null, `${site}: ${JSON.stringify(id)}`)
+})
+test('whatever is accepted parses to https on the expected host', () => {
+  for (const [t, host, thumbHost] of [[{ id: '-_-_-_-_-_-', site: 'youtube' }, 'www.youtube.com', 'i.ytimg.com'], [{ id: 'x1', site: 'dailymotion' }, 'www.dailymotion.com', 'www.dailymotion.com']] as const) {
+    const link = trailerLink(t)!
+    for (const [u, h] of [[link.url, host], [link.thumbnail, thumbHost]]) {
+      const parsed = new URL(u)
+      assert.equal(parsed.protocol, 'https:'); assert.equal(parsed.host, h); assert.equal(parsed.username, '')
+    }
+  }
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

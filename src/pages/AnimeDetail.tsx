@@ -18,6 +18,7 @@ import WatchOrder from '@/components/WatchOrder'
 import { watchPath, stripHtml } from '@/lib/watch'
 import { displayTitle } from '@/lib/title'
 import { announceCompleted } from '@/components/FinishedModal'
+import { getShowExtras, type ShowExtras } from '@/lib/discovery'
 
 const STREAMING_SITES = ['Crunchyroll', 'Funimation', 'Netflix', 'Hulu', 'Amazon', 'Disney Plus', 'HIDIVE', 'VRV', 'Bilibili', 'iQIYI', 'Wakanim', 'AnimeLab']
 const STATUSES: { value: MyStatus; label: string }[] = [
@@ -104,6 +105,17 @@ export default function AnimeDetail() {
     }).catch(() => {})
     return () => { live = false }
   }, [anime?.anilist_id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Trailer + studio id (not stored locally).
+  const [extras, setExtras] = useState<ShowExtras | null>(null)
+  useEffect(() => {
+    setExtras(null)
+    if (!anime?.anilist_id) return
+    let live = true
+    getShowExtras(anime.anilist_id).then(x => { if (live) setExtras(x) }).catch(() => {})
+    return () => { live = false }
+  }, [anime?.anilist_id])
+  const trailer = extras?.trailer
 
   const [audio, setAudio] = useShowAudio(anime?.id)
   const dubOf = useDubs()
@@ -390,6 +402,13 @@ export default function AnimeDetail() {
                 <option value="">+ Add to list</option>
                 {STATUSES.map(st => <option key={st.value} value={st.value}>{st.label}</option>)}
               </select>
+              {trailer && (
+                <a href={trailer.url} target="_blank" rel="noopener noreferrer" title={`Opens ${trailer.site} in your browser`}
+                  className="flex h-12 items-center gap-2 rounded-[4px] border-2 border-border px-4 text-sm font-bold uppercase tracking-wide text-text-2 hover:text-text-1">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>
+                  Trailer
+                </a>
+              )}
               {entry?.my_status !== 'completed' && anime.airing_status !== 'RELEASING' && anime.airing_status !== 'NOT_YET_RELEASED' && (
                 <button onClick={handleMarkCompleted} title="Watched it elsewhere? Marks every episode watched and the show Completed"
                   className="flex h-12 items-center gap-2 rounded-[4px] border-2 border-status-completed/60 px-4 text-sm font-bold uppercase tracking-wide text-status-completed hover:bg-status-completed/10">
@@ -618,6 +637,21 @@ export default function AnimeDetail() {
 
         {tab === 'more' && (
           <>
+            {trailer && (
+              <section>
+                <h2 className="mb-3 font-display text-lg font-bold text-text-1">Trailer</h2>
+                <a href={trailer.url} target="_blank" rel="noopener noreferrer" title={`Opens ${trailer.site} in your browser`}
+                  className="group relative block aspect-video w-full max-w-md overflow-hidden rounded-card border border-border bg-bg-2">
+                  <img src={trailer.thumbnail} alt="" loading="lazy" onError={e => { e.currentTarget.style.display = 'none' }} className="h-full w-full object-cover" />
+                  <span className="absolute inset-0 flex items-center justify-center bg-black/30 group-hover:bg-black/50">
+                    <span className="flex h-14 w-14 items-center justify-center rounded-full bg-accent/90 text-white">
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>
+                    </span>
+                  </span>
+                  <span className="absolute bottom-2 right-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">Opens on {trailer.site}</span>
+                </a>
+              </section>
+            )}
             {streamingLinks.length > 0 && (
               <section>
                 <h2 className="mb-3 font-display text-lg font-bold text-text-1">Official streams</h2>
