@@ -5,11 +5,21 @@ import { syncAiringSchedules } from '@/lib/sync'
 import type { Anime, AiringScheduleItem } from '@/types'
 import { displayTitle } from '@/lib/title'
 import { getPopularAiring, type PopularAiring } from '@/lib/anilist'
+import { useDubs } from '@/hooks/useDubs'
+import type { DubStatus } from '@/lib/dubs'
 
 type AiringEntry = AiringScheduleItem & { anime: Anime }
 type View = 'week' | 'month'
 /** One episode in a day cell — from your lists, or a popular show that's airing. */
-interface DayItem { key: string; title: string; cover: string | null; episode: number; at: string; mine: boolean; to: string }
+interface DayItem { key: string; title: string; cover: string | null; episode: number; at: string; mine: boolean; to: string; malId?: number | null; airing?: string | null }
+
+// Per-show dub status only: the dub list has no per-episode data, so there are no dub dates to show.
+const DUB_CHIP: Record<DubStatus, [string, string] | null> = {
+  ongoing: ['Dub in progress', 'bg-status-onhold/20 text-status-onhold'],
+  complete: ['Dubbed', 'bg-status-completed/20 text-status-completed'],
+  none: ['Sub only', 'bg-bg-2 text-text-3'],
+  unknown: null,
+}
 
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
@@ -42,6 +52,9 @@ export default function Calendar() {
   const [popular, setPopular] = useState<PopularAiring[]>([])
   const [showPopular, setShowPopularState] = useState(() => { try { return localStorage.getItem('calendar_popular') !== 'off' } catch { return true } })
   const setShowPopular = (on: boolean) => { setShowPopularState(on); try { localStorage.setItem('calendar_popular', on ? 'on' : 'off') } catch { /* */ } }
+  const [showDub, setShowDubState] = useState(() => { try { return localStorage.getItem('calendar_dub') === 'on' } catch { return false } })
+  const setShowDub = (on: boolean) => { setShowDubState(on); try { localStorage.setItem('calendar_dub', on ? 'on' : 'off') } catch { /* */ } }
+  const dubOf = useDubs()
   const today = new Date()
 
   useEffect(() => { try { localStorage.setItem('calendar_view', view) } catch { /* */ } }, [view])
@@ -84,7 +97,7 @@ export default function Calendar() {
     const mine = new Set<string>()
     for (const it of items) {
       if (it.anime.anilist_id) mine.add(`${it.anime.anilist_id}:${it.episode}`)
-      add({ key: `m${it.anime_id}-${it.episode}`, title: displayTitle(it.anime), cover: it.anime.cover_url, episode: it.episode, at: it.airing_at, mine: true, to: `/anime/${it.anime_id}` })
+      add({ key: `m${it.anime_id}-${it.episode}`, title: displayTitle(it.anime), cover: it.anime.cover_url, episode: it.episode, at: it.airing_at, mine: true, to: `/anime/${it.anime_id}`, malId: it.anime.mal_id, airing: it.anime.airing_status })
     }
     if (showPopular) for (const p of popular) {
       if (mine.has(`${p.anilistId}:${p.episode}`)) continue
@@ -102,6 +115,14 @@ export default function Calendar() {
   const btn = 'rounded-card border border-border px-3 py-1 text-sm text-text-2 hover:bg-bg-1'
   const todayItems = byDay.get(today.toDateString()) ?? []
 
+  const dubChip = (it: DayItem) => {
+    const chip = showDub && it.mine ? DUB_CHIP[dubOf(it.malId, it.airing)] : null
+    return chip && (
+      <span title="English dub status for the whole show — dates for individual dubbed episodes aren't available"
+        className={`mt-0.5 inline-block rounded px-1 text-[9px] font-bold uppercase ${chip[1]}`}>{chip[0]}</span>
+    )
+  }
+
   const entryButton = (it: DayItem, compact: boolean) => (
     <button key={it.key} onClick={() => navigate(it.to)}
       className={`flex w-full items-center gap-1.5 rounded border-l-2 p-1 text-left transition-colors hover:bg-bg-0 ${it.mine ? 'border-accent bg-accent/10' : 'border-transparent bg-bg-2'}`}
@@ -110,6 +131,7 @@ export default function Calendar() {
       <div className="min-w-0 flex-1">
         <p className={`${compact ? 'text-[10px]' : 'text-[11px]'} truncate font-medium ${it.mine ? 'text-text-1' : 'text-text-2'}`}>{it.title}</p>
         <p className="text-[10px] text-text-3">E{it.episode} · {time(it.at)}</p>
+        {dubChip(it)}
       </div>
     </button>
   )
@@ -139,6 +161,11 @@ export default function Calendar() {
         <label className="flex cursor-pointer items-center gap-1.5 hover:text-text-1">
           <input type="checkbox" checked={showPopular} onChange={e => setShowPopular(e.target.checked)} className="accent-[var(--accent,#7c6cf0)]" />
           Also show the 20 most popular shows airing now
+        </label>
+        <label className="flex cursor-pointer items-center gap-1.5 hover:text-text-1"
+          title="Shows each of your shows' English dub status. Dates for dubbed episodes aren't available, so episodes stay on their original air date.">
+          <input type="checkbox" checked={showDub} onChange={e => setShowDub(e.target.checked)} className="accent-[var(--accent,#7c6cf0)]" />
+          Dub
         </label>
         {!loading && items.length === 0 && <span>· Nothing from your lists is airing this {view}.</span>}
       </div>
@@ -189,6 +216,7 @@ export default function Calendar() {
                 <div className="text-left">
                   <p className="text-sm font-medium text-text-1">{it.title}</p>
                   <p className="text-xs text-text-3">Episode {it.episode} · {time(it.at)}{it.mine ? ' · in your lists' : ''}</p>
+                  {dubChip(it)}
                 </div>
               </button>
             ))}

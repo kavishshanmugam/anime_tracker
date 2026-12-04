@@ -360,7 +360,7 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
   ipcMain.handle('db:getAiringSchedule', (_e, from: string, to: string) => {
     const rows = query(`
       SELECT s.id as schedule_id, s.anime_id, s.episode, s.airing_at, s.state,
-        a.id as a_id, a.title, a.title_en, a.cover_url, a.cover_accent, a.episodes_total, a.anilist_id
+        a.id as a_id, a.title, a.title_en, a.cover_url, a.cover_accent, a.episodes_total, a.anilist_id, a.mal_id, a.airing_status
       FROM airing_schedule s
       JOIN anime a ON a.id = s.anime_id
       WHERE s.airing_at BETWEEN ? AND ?
@@ -369,7 +369,7 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
     return rows.map(r => ({
       id: r.schedule_id, anime_id: r.anime_id, episode: r.episode,
       airing_at: r.airing_at, state: r.state,
-      anime: { id: r.a_id, title: r.title, title_en: r.title_en, cover_url: r.cover_url, cover_accent: r.cover_accent, episodes_total: r.episodes_total, anilist_id: r.anilist_id },
+      anime: { id: r.a_id, title: r.title, title_en: r.title_en, cover_url: r.cover_url, cover_accent: r.cover_accent, episodes_total: r.episodes_total, anilist_id: r.anilist_id, mal_id: r.mal_id, airing_status: r.airing_status },
     }))
   })
 
