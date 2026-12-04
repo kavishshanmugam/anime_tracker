@@ -1,31 +1,30 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { useLibrary } from '@/hooks/useLibrary'
 import { useToast } from '@/hooks/useToast'
 import { addTag, cleanTag, hasTag, parseTags, removeTag, renameTag, tagCounts } from '@/lib/library'
 
 /**
- * Your tags / lists for one show in your list: chips you can remove, plus a box to add one (suggests the tags you
- * already use; typing a new name creates it). Renders nothing for a show that isn't in your list.
+ * Your tags / lists for one show: chips you can remove, plus a box to add one (suggests the tags you already use;
+ * typing a new name creates it). By default it reads and saves through the shared library, for a show in your list.
+ * A page that keeps its own copy of the entry passes `value` + `onSave` instead and does the (single) write itself.
  */
-export default function TagEditor({ animeId, autoFocus, onChange }: {
+export default function TagEditor({ animeId, autoFocus, value, onSave }: {
   animeId: number
   autoFocus?: boolean
-  /** Called with the stored value after each change, for pages that keep their own copy of the entry. */
-  onChange?: (customTags: string | null) => void
+  /** Stored tags, when the caller owns the entry (use together with `onSave`). */
+  value?: string | null
+  /** Replaces the built-in save: called with the new stored value. */
+  onSave?: (customTags: string | null) => void
 }) {
-  const { entries, updateEntry, refresh } = useLibrary()
+  const { entries, updateEntry } = useLibrary()
   const listId = useId()
   const [draft, setDraft] = useState('')
   const item = entries.find(e => e.id === animeId)
   const known = useMemo(() => tagCounts(entries), [entries])
-  const missing = !item
 
-  // Just added to your list from another page — the shared library hasn't heard yet.
-  useEffect(() => { if (missing) refresh().catch(() => {}) }, [animeId]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  if (!item) return null
-  const raw = item.entry.custom_tags
-  const save = (next: string | null) => { if (next !== raw) { updateEntry(animeId, { custom_tags: next }); onChange?.(next) } }
+  if (!onSave && !item) return null
+  const raw = (onSave ? value : item?.entry.custom_tags) ?? null
+  const save = (next: string | null) => { if (next !== raw) (onSave ?? (t => updateEntry(animeId, { custom_tags: t })))(next) }
   const add = () => { if (cleanTag(draft)) save(addTag(raw, draft)); setDraft('') }
 
   return (

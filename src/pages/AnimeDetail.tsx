@@ -553,10 +553,9 @@ export default function AnimeDetail() {
           {/* Tags */}
           <div>
             <label className="block text-xs text-text-3 mb-1">Tags</label>
-            {/* ponytail: this page keeps its own copy of the entry, so the tag change is saved through it as well
-                (the same value written twice; Undo restores from that copy). Drop when this page reads the shared library. */}
-            {entry ? <TagEditor animeId={anime.id} onChange={custom_tags => updateEntry({ custom_tags })} />
-              : <p className="text-xs text-text-3">Add this show to your list to tag it.</p>}
+            {/* This page owns its copy of the entry, so tags save through handleUpdate like every other field here
+                (one write, "Updated" toast + Undo; tagging a show that isn't in your list adds it as Plan to Watch). */}
+            <TagEditor animeId={anime.id} value={entry?.custom_tags} onSave={custom_tags => handleUpdate({ custom_tags })} />
           </div>
 
           {/* Notes */}
