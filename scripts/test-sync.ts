@@ -4,10 +4,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  fromAniList, fromMal, normalise, mergePlan, summarise, parseLocalTime, parseIsoTime, toAniListStatus, isRewatching, fuzzy, idsToFill, placeAddition,
+  fromAniList, fromMal, normalise, mergePlan, summarise, parseLocalTime, parseIsoTime, toAniListStatus, isRewatching, fuzzy, idsToFill, placeAddition, toLocalTime,
   AL_STATUS, MAL_STATUS, SKEW_MS, type LocalEntry, type RemoteEntry,
 } from '../electron/sync-merge'
-import { applySync, findAnimeIds, initDatabase, onEntryChanged, registerAllHandlers } from '../electron/database'
+import { applySync, findAnimeIds, getSyncEntries, initDatabase, onEntryChanged, registerAllHandlers } from '../electron/database'
 
 let passed = 0, failed = 0
 function test(name: string, fn: () => void) {
@@ -183,6 +183,46 @@ test('progress goes down only when the remote is clearly newer — and says so',
   assert.deepEqual(p.toApplyLocally[0].patch, { progress: 4 })
   assert.match(p.notes[0], /progress goes down here \(10 → 4\)/)
 })
+for (const service of ['anilist', 'mal'] as const) {
+  const site = service === 'anilist' ? 'AniList' : 'MyAnimeList'
+  test(`${site} is never sent lower progress: its higher progress is taken here even when the copy here is newer`, () => {
+    const p = mergePlan(service, [local({ progress: 8 })], [remote({ progress: 12, updatedAt: T - 30 * 24 * HOUR })])
+    assert.equal(p.toPush.length, 0); assert.deepEqual(p.toApplyLocally[0].patch, { progress: 12 })
+    assert.equal(p.siteAhead, 1); assert.equal(summarise(p).siteAhead, 1)
+    assert.match(p.notes[0], new RegExp(`^1 show: ${site} was ahead`))
+  })
+  test(`${site} is never moved away from Completed by an older-looking list here`, () => {
+    const p = mergePlan(service, [local({ progress: 8 })], [remote({ status: 'completed', progress: 12, finished_at: '2026-10-10', updatedAt: T - 30 * 24 * HOUR })])
+    assert.equal(p.toPush.length, 0); assert.equal(p.siteAhead, 1)
+    assert.deepEqual(p.toApplyLocally[0].patch, { my_status: 'completed', progress: 12, finished_at: '2026-10-10' })
+    // same progress, only the status differs
+    const q = mergePlan(service, [local({ my_status: 'on_hold', progress: 12 })], [remote({ status: 'completed', progress: 12, updatedAt: T - HOUR })])
+    assert.deepEqual(q.toApplyLocally[0].patch, { my_status: 'completed' }); assert.equal(q.toPush.length, 0)
+  })
+  test(`${site}: the rest of a newer local row is still sent (score), just not the lower progress`, () => {
+    const p = mergePlan(service, [local({ progress: 8, my_score: 9 })], [remote({ progress: 12, score: 6, updatedAt: T - HOUR })])
+    assert.deepEqual(p.toApplyLocally[0].patch, { progress: 12 })
+    assert.deepEqual(p.toPush[0].changes, [{ field: 'score', from: '6', to: '9' }])
+    assert.equal(p.toApplyLocally[0].stamp, null)
+  })
+  test(`${site}: higher progress here and a newer copy here is an ordinary push, not "site ahead"`, () => {
+    const p = mergePlan(service, [local({ progress: 9 })], [remote({ updatedAt: T - HOUR })])
+    assert.equal(p.siteAhead, 0); assert.equal(p.toPush.length, 1)
+  })
+}
+test('MAL rewatching is read the same whether MAL reports it as watching or as completed + is_rewatching', () => {
+  for (const status of ['watching', 'completed']) {
+    const e = fromMal(mal({ status, is_rewatching: true, num_episodes_watched: 3, num_times_rewatched: 0 }))!
+    assert.deepEqual([e.status, e.rewatch, e.progress], ['watching', 1, 3], status)
+    // …so a show being rewatched here (Watching, 1 rewatch, ep 3) matches it and nothing is planned
+    const p = mergePlan('mal', [local({ progress: 3, rewatch_count: 1 })], [{ ...e, score: 8, started_at: '2026-11-01' }])
+    assert.equal(p.unchanged, 1, status)
+  }
+  assert.equal(fromMal(mal({ status: 'completed', is_rewatching: false, num_times_rewatched: 2 }))!.status, 'completed')
+})
+test('toLocalTime writes what parseLocalTime reads', () => {
+  assert.equal(toLocalTime(T), '2026-12-01 12:00:00'); assert.equal(parseLocalTime(toLocalTime(T + 999)), T)
+})
 test('no usable timestamp on either side: left alone, noted', () => {
   for (const [l, r] of [[local({ updated_at: 'garbage' }), remote({ progress: 9 })], [local(), remote({ progress: 9, updatedAt: null })]] as const) {
     const p = mergePlan('anilist', [l], [r])
@@ -260,6 +300,14 @@ test('idsToFill: only empty columns, only ids no other row owns, only sane ids',
   assert.deepEqual(idsToFill({ id: 1, anilist_id: null, mal_id: null }, { anilist_id: 100 }, () => 1), { anilist_id: 100 })
   assert.deepEqual(idsToFill({ id: 1, anilist_id: null, mal_id: null }, { anilist_id: -1, mal_id: 1.5 as any }, none), {})
 })
+test('two site-only AniList entries sharing one MAL id: the first is added, the second is a note (not a failure on every pull)', () => {
+  const p = mergePlan('anilist', [], [remote({ title: 'First' }), remote({ anilistId: 101, title: 'Second' }), remote({ anilistId: 102, malId: null, title: 'No MAL id' })])
+  assert.deepEqual(p.newLocal.map(r => r.title), ['First', 'No MAL id'])
+  assert.match(p.notes[0], /^Second: AniList gives it the same MyAnimeList id \(#200\) as "First"/)
+  // once "First" is in the library, "Second" is the already-linked conflict note — still not an addition
+  const later = mergePlan('anilist', [local()], [remote(), remote({ anilistId: 101, title: 'Second' })])
+  assert.equal(later.newLocal.length, 0); assert.match(later.notes[0], /already linked to AniList #100/)
+})
 test('placeAddition: none → create, one → reuse, same row twice → reuse, two different rows → reject', () => {
   assert.deepEqual(placeAddition(null, null), { action: 'create' })
   assert.deepEqual(placeAddition(undefined, undefined), { action: 'create' })
@@ -313,7 +361,7 @@ async function dbTests() {
   )
   const entry = (id: number) => call('db:getLibraryEntry', id), anime = (id: number) => call('db:getAnime', id)
   test('counts: 1 updated (the unknown show is not created), 2 added (the listed one and the split one are refused), 1 linked', () =>
-    assert.deepEqual(res, { updated: 1, added: 2, linked: 1, failed: 3 }))
+    assert.deepEqual(res, { updated: 1, added: 2, linked: 1, failed: 3, failedUpdates: [9999] }))
   test('a site-only show whose ids belong to two different shows is attached to neither, and neither row is touched', () => {
     assert.deepEqual(findAnimeIds(400, 500), { byMal: m400, byAniList: a500 })
     assert.equal(entry(m400), null); assert.equal(entry(a500), null)
@@ -346,6 +394,61 @@ async function dbTests() {
     assert.equal(entry(a).my_status, 'completed'); assert.deepEqual(pushed, [a])
   })
   test('the database file was written', () => assert.ok(fs.statSync(path.join(dir, 'senpai.db')).size > 0))
+
+  console.log('\n[A pulled value keeps the site\'s own "last changed" time]')
+  // One show on both sites. Here: score 8, last changed 08:00. AniList: score 6 at 09:00. MAL: score 7 at 10:00 (the latest word).
+  const b = call('db:upsertAnime', { anilist_id: 600, mal_id: 700, title: 'Two sites' })
+  call('db:upsertLibraryEntry', { anime_id: b, my_status: 'watching', progress: 5, my_score: 8 })
+  applySync([{ anime_id: b, patch: { progress: 5 }, stamp: '2026-01-01 08:00:00' }], [])
+  const mine = () => getSyncEntries().filter((e: any) => e.anime_id === b)
+  const base = { anilistId: 600, malId: 700, title: 'Two sites', status: 'watching' as const, progress: 5, started_at: null, finished_at: null, rewatch: 0 }
+  const onAniList = { ...base, score: 6, updatedAt: Date.UTC(2026, 0, 1, 9) }, onMal = { ...base, anilistId: null, score: 7, updatedAt: Date.UTC(2026, 0, 1, 10) }
+  const first = mergePlan('anilist', mine(), [onAniList])
+  applySync(first.toApplyLocally, [])
+  test('the AniList value is written with AniList\'s time, not "now"', () => {
+    assert.equal(first.toApplyLocally[0].stamp, '2026-01-01 09:00:00')
+    assert.deepEqual([entry(b).my_score, entry(b).updated_at], [6, '2026-01-01 09:00:00'])
+  })
+  test('apply, then plan again → nothing to do', () => {
+    const again = mergePlan('anilist', mine(), [onAniList])
+    assert.deepEqual([again.unchanged, again.toApplyLocally.length, again.toPush.length], [1, 0, 0])
+  })
+  test('the later MAL edit then wins over the pulled AniList value (it is not sent the older one)', () => {
+    const second = mergePlan('mal', mine(), [onMal])
+    assert.equal(second.toPush.length, 0); assert.deepEqual(second.toApplyLocally[0].patch, { my_score: 7 })
+    applySync(second.toApplyLocally, [])
+    assert.deepEqual([entry(b).my_score, entry(b).updated_at], [7, '2026-01-01 10:00:00'])
+  })
+  test('a row that will also be sent keeps "now" (it differs from the site until the push lands)', () => {
+    const p = mergePlan('mal', mine(), [{ ...onMal, score: 0, progress: 6, updatedAt: Date.UTC(2026, 0, 1, 11) }])
+    assert.equal(p.toApplyLocally[0].stamp, null); assert.equal(p.toPush.length, 1)
+    applySync(p.toApplyLocally, [])
+    assert.ok(parseLocalTime(entry(b).updated_at)! > Date.UTC(2026, 0, 2))
+  })
+  test('a site-only show is added with the site\'s time; a nonsense stamp falls back to "now"', () => {
+    applySync([], [
+      { anilist_id: 610, mal_id: null, title: 'Stamped', stamp: toLocalTime(Date.UTC(2025, 5, 6, 7, 8, 9)), entry: { my_status: 'completed', progress: 1 } },
+      { anilist_id: 611, mal_id: null, title: 'Bad stamp', stamp: "x'); DROP TABLE anime; --", entry: { my_status: 'completed', progress: 1 } },
+    ])
+    assert.equal(entry(call('db:getAnimeByAnilistId', 610).id).updated_at, '2025-06-06 07:08:09')
+    assert.ok(parseLocalTime(entry(call('db:getAnimeByAnilistId', 611).id).updated_at)! > Date.UTC(2026, 0, 2))
+  })
+
+  console.log('\n[db:upsertAnime never gives a show an id another show has]')
+  test('enriching a MAL-only row with an AniList id that another row owns writes the rest, not the id', () => {
+    const malOnly = call('db:upsertAnime', { mal_id: 800, title: 'Bare' })
+    const alOnly = call('db:upsertAnime', { anilist_id: 810, title: 'Has AniList 810' })
+    assert.equal(call('db:upsertAnime', { mal_id: 800, anilist_id: 810, title: 'Enriched', cover_url: 'c.jpg' }), malOnly)
+    assert.deepEqual([anime(malOnly).anilist_id, anime(malOnly).title, anime(malOnly).cover_url], [null, 'Enriched', 'c.jpg'])
+    assert.equal(anime(alOnly).anilist_id, 810)
+    assert.equal(call('db:getAllAnime').filter((r: any) => r.anilist_id === 810).length, 1)
+  })
+  test('an id nobody has is still written, and re-sending a row its own ids changes nothing', () => {
+    const row = call('db:upsertAnime', { mal_id: 820, title: 'Free' })
+    call('db:upsertAnime', { mal_id: 820, anilist_id: 830, title: 'Free' })
+    call('db:upsertAnime', { mal_id: 820, anilist_id: 830, title: 'Free again' })
+    assert.deepEqual([anime(row).anilist_id, anime(row).mal_id, anime(row).title], [830, 820, 'Free again'])
+  })
   fs.rmSync(dir, { recursive: true, force: true })
 }
 

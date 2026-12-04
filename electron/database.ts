@@ -4,7 +4,7 @@ import fs from 'fs'
 import initSqlJs, { type Database } from 'sql.js'
 import zlib from 'node:zlib'
 import { autoStatus } from './auto-status'
-import { idsToFill, placeAddition, type IdFill } from './sync-merge'
+import { idsToFill, parseLocalTime, placeAddition, type IdFill } from './sync-merge'
 
 let db: Database
 
@@ -199,9 +199,11 @@ const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() +
 /**
  * The one way a library entry is written (moved out of registerAllHandlers unchanged so sync can use it).
  * fromSync = the values came from AniList / MyAnimeList: write them exactly as given — status does not follow progress,
- * no start / finish date is invented, and the change is not pushed back to the sites.
+ * no start / finish date is invented, and the change is not pushed back to the sites. stamp = the `updated_at` to record
+ * instead of "now" (the site's own change time, 'YYYY-MM-DD HH:MM:SS' UTC), so a pulled value does not look freshly edited.
  */
-function upsertEntry(data: any, fromSync = false): number {
+function upsertEntry(data: any, fromSync = false, stamp: string | null = null): number {
+  const at = stamp ? '?' : "datetime('now')", atVal = stamp ? [stamp] : []
   // Existing entry: update ONLY the fields provided (partial updates must never reset
   // status/progress/rewatch count to defaults). New entry: insert with defaults.
   const ENTRY_COLS = ['my_status', 'my_score', 'progress', 'rewatch_count', 'started_at', 'finished_at',
@@ -213,15 +215,15 @@ function upsertEntry(data: any, fromSync = false): number {
   if (existing.length) {
     const cols = ENTRY_COLS.filter(c => data[c] !== undefined)
     if (cols.length) {
-      run(`UPDATE library_entry SET ${cols.map(c => `${c} = ?`).join(', ')}, updated_at = datetime('now') WHERE anime_id = ?`,
-        [...cols.map(c => data[c]), data.anime_id])
+      run(`UPDATE library_entry SET ${cols.map(c => `${c} = ?`).join(', ')}, updated_at = ${at} WHERE anime_id = ?`,
+        [...cols.map(c => data[c]), ...atVal, data.anime_id])
     }
     if (!fromSync) notifyEntryChanged(data.anime_id)
     return existing[0].id
   }
   const { lastId } = run(`
     INSERT INTO library_entry (anime_id, my_status, my_score, progress, rewatch_count, started_at, finished_at, last_watched_at, notes, custom_tags, source, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${at})
   `, [
     data.anime_id,
     data.my_status ?? 'plan_to_watch',
@@ -234,6 +236,7 @@ function upsertEntry(data: any, fromSync = false): number {
     data.notes ?? null,
     data.custom_tags ?? null,
     data.source ?? 'manual',
+    ...atVal,
   ])
   if (!fromSync) notifyEntryChanged(data.anime_id)
   return lastId
@@ -257,13 +260,17 @@ export function findAnimeIds(malId: number | null, anilistId: number | null): { 
  * Write what a sync pull decided: patches for shows already in the list, plus shows that were only on the site
  * (a bare anime row — ids + title — unless the show is already known; the usual enrichment fills in the rest).
  * Values are written as given (upsertEntry fromSync); the database file is written once at the end.
+ * failedUpdates = shows whose patch was not written. saveError = everything is applied in memory but the file could not be
+ * written (the next successful write of anything saves it too).
  */
 export function applySync(
-  updates: { anime_id: number; patch: Record<string, string | number | null> }[],
-  additions: { anilist_id: number | null; mal_id: number | null; title: string; entry: Record<string, string | number | null> }[],
+  updates: { anime_id: number; patch: Record<string, string | number | null>; stamp?: string | null }[],
+  additions: { anilist_id: number | null; mal_id: number | null; title: string; entry: Record<string, string | number | null>; stamp?: string | null }[],
   links: ({ anime_id: number } & IdFill)[] = [],
-): { updated: number; added: number; linked: number; failed: number } {
-  let updated = 0, added = 0, linked = 0, failed = 0
+): { updated: number; added: number; linked: number; failed: number; failedUpdates: number[]; saveError?: string } {
+  let updated = 0, added = 0, linked = 0, failed = 0, saveError: string | undefined
+  const failedUpdates: number[] = []
+  const stampOf = (s?: string | null) => s && parseLocalTime(s) !== null ? s : null // anything else → "now"
   // Record a service id on a show: only into an empty column, and only when no other show has that id (idsToFill).
   const fillIds = (animeId: number, ids: { anilist_id?: number | null; mal_id?: number | null }): boolean => {
     const row = getAnimeRow(animeId)
@@ -279,9 +286,9 @@ export function applySync(
     for (const u of updates) {
       try {
         if (!getEntryRow(u.anime_id)) throw new Error('not in the list') // removed since the preview: never re-created by a patch
-        upsertEntry({ ...u.patch, anime_id: u.anime_id }, true)
+        upsertEntry({ ...u.patch, anime_id: u.anime_id }, true, stampOf(u.stamp))
         updated++
-      } catch { failed++ }
+      } catch { failed++; failedUpdates.push(u.anime_id) }
     }
     for (const a of additions) {
       try {
@@ -292,15 +299,15 @@ export function applySync(
           : run('INSERT INTO anime (mal_id, anilist_id, title) VALUES (?, ?, ?)', [a.mal_id, a.anilist_id, a.title]).lastId
         if (getEntryRow(animeId)) throw new Error('already in the list') // never overwrite an entry through the "new show" path
         if (place.action === 'reuse') fillIds(animeId, a) // a show already known by one id learns the other
-        upsertEntry({ ...a.entry, anime_id: animeId }, true)
+        upsertEntry({ ...a.entry, anime_id: animeId }, true, stampOf(a.stamp))
         added++
       } catch { failed++ }
     }
   } finally {
     deferSave = false
-    save()
+    try { save() } catch (e: any) { saveError = String(e?.message ?? e) }
   }
-  return { updated, added, linked, failed }
+  return { updated, added, linked, failed, failedUpdates, ...(saveError ? { saveError } : {}) }
 }
 
 export function registerAllHandlers(ipcMain: IpcMain): void {
@@ -339,13 +346,13 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
 
     if (existingId) {
       // UPDATE
-      const sets = ANIME_COLS
-        .filter(c => data[c] !== undefined)
-        .map(c => `${c} = ?`)
+      // A service id that another show already has is left out (the rest is still written): one AniList / MAL entry, one row.
+      const owned = (c: string) => (c === 'mal_id' || c === 'anilist_id') && data[c] != null
+        && query(`SELECT id FROM anime WHERE ${c} = ? AND id != ?`, [data[c], existingId]).length > 0
+      const cols = ANIME_COLS.filter(c => data[c] !== undefined && !owned(c))
+      const sets = cols.map(c => `${c} = ?`)
       sets.push("updated_at = datetime('now')")
-      const vals = ANIME_COLS
-        .filter(c => data[c] !== undefined)
-        .map(c => data[c])
+      const vals = cols.map(c => data[c])
       vals.push(existingId)
       db.run(`UPDATE anime SET ${sets.join(', ')} WHERE id = ?`, vals)
       save()

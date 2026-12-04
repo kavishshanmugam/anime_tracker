@@ -179,7 +179,6 @@ export async function enrichBareEntries(
   const library = await window.api.db.getLibrary()
   // Bare entries: have mal_id but no cover_url (imported from MAL, never enriched)
   const bare = library.filter(e => e.mal_id && !e.cover_url)
-  if (!bare.length) return 0
 
   let enriched = 0
   for (let i = 0; i < bare.length; i += 50) {
@@ -194,6 +193,14 @@ export async function enrichBareEntries(
       // offline / rate-limited: the rest stays bare and can be retried from Settings
     }
     onProgress?.(Math.min(i + 50, bare.length), bare.length)
+  }
+  // Shows AniList has no MAL id for (added by an AniList pull): by AniList id.
+  // ponytail: one request per show — these are rare; batch with id_in if a list ever has many.
+  for (const a of library.filter(e => !e.mal_id && e.anilist_id && !e.cover_url)) {
+    try {
+      await window.api.db.upsertAnime(mapAniListToAnime(await getAnimeById(a.anilist_id!)))
+      enriched++
+    } catch { /* offline / rate-limited: stays bare, retried next time */ }
   }
   return enriched
 }

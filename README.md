@@ -83,10 +83,18 @@ Senpai installs to `%LOCALAPPDATA%\Programs\Senpai\` (per-user, no admin).
        side, whichever is newer.
      - Progress only goes down when the site's change is clearly newer (more than 5 minutes); closer than that, the
        higher progress is kept and the preview says so.
+     - The site is never sent *lower* progress and is never moved away from Completed by a pull, even when Senpai's
+       copy is newer (a freshly imported old list is "newer" than everything): the site's higher progress /
+       Completed is taken into Senpai instead, and the preview counts those shows separately. To roll progress back
+       or un-complete a show on purpose, change it on the site.
+     - A value pulled from one site keeps that site's own "last changed" time, so a later edit made on the other
+       site still wins when you check that one.
      - Nothing is ever removed from your list because it is missing on the site. Shows that are only on the site
        are added (cover and details are fetched afterwards, as for an import); shows that are only in Senpai stay
        as they are.
-     - Shows where Senpai is newer are sent to the site as part of **Apply** (about a second per show).
+     - Shows where Senpai is newer are sent to the site after **Apply** has updated your list — in the background,
+       about a second per show; a message says how many were sent and how many failed (keep the Accounts tab open
+       to see it). No other sync can start until that has finished.
      - Scores are whole numbers 1–10 in Senpai. An AniList account on a 100-point or decimal scale has its scores
        rounded on the way in, and gets the rounded value back when Senpai next sends that show.
      - AniList entries tell Senpai the show's MyAnimeList id, so a pull also fills in a missing AniList / MAL id on

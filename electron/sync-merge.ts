@@ -36,8 +36,11 @@ export interface LocalEntry {
 }
 export interface FieldChange { field: keyof SyncFields; from: string; to: string }
 export interface MergePlan {
-  /** patch = library_entry columns to write. */
-  toApplyLocally: { anime_id: number; title: string; patch: Record<string, string | number | null>; changes: FieldChange[] }[]
+  /**
+   * patch = library_entry columns to write. stamp = the row's new `updated_at`: the site's own "last changed" time when the
+   * row then equals the site (so a pull does not make old values look freshly edited to the other service), null = now.
+   */
+  toApplyLocally: { anime_id: number; title: string; patch: Record<string, string | number | null>; changes: FieldChange[]; stamp: string | null }[]
   toPush: { anime_id: number; title: string; changes: FieldChange[] }[]
   /** On the site, not in the library. */
   newLocal: RemoteEntry[]
@@ -46,6 +49,8 @@ export interface MergePlan {
    * record it, so pushes reach that service and its own pull matches the show instead of offering a duplicate.
    */
   toLink: ({ anime_id: number; title: string } & IdFill)[]
+  /** Shows where the site had more progress / Completed although the copy here was changed later (the site's values are kept). */
+  siteAhead: number
   unchanged: number
   notes: string[]
 }
@@ -88,6 +93,8 @@ export function parseLocalTime(s: unknown): number | null {
   if (m) { const t = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]); return day(+m[1], +m[2], +m[3]) && +m[4] < 24 && +m[5] < 60 && +m[6] < 60 ? t : null }
   return parseIsoTime(s)
 }
+/** ms → 'YYYY-MM-DD HH:MM:SS' in UTC, the format SQLite's datetime('now') writes (inverse of parseLocalTime). */
+export const toLocalTime = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ')
 /** ISO 8601 with an explicit zone (MAL: '2018-04-25T15:59:52+00:00') → ms; anything else → null. */
 export function parseIsoTime(s: unknown): number | null {
   if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(s)) return null
@@ -131,10 +138,12 @@ export function fromMal(raw: any): RemoteEntry | null {
   if (started_at === undefined || finished_at === undefined) return null
   const updatedAt = ls.updated_at == null ? null : parseIsoTime(ls.updated_at)
   if (ls.updated_at != null && updatedAt === null) return null
+  // Rewatching: the reference says MAL "treats the anime as 'watching'" then, but not which status the API returns (its
+  // website keeps such entries under Completed). Either shape is read as Senpai's rewatching: Watching + a rewatch count.
   return {
     anilistId: null, malId: raw.node.id, title: title(raw.node.title) || `MAL #${raw.node.id}`,
-    status, progress, score, started_at, finished_at,
-    rewatch: rewatching && status === 'watching' ? Math.max(times, 1) : times, updatedAt,
+    status: rewatching ? 'watching' : status, progress, score, started_at, finished_at,
+    rewatch: rewatching ? Math.max(times, 1) : times, updatedAt,
   }
 }
 
@@ -204,7 +213,7 @@ function localFields(l: LocalEntry): SyncFields {
  * - a show whose "last changed" time is unusable on either side is left alone (noted).
  */
 export function mergePlan(service: Service, locals: LocalEntry[], remotes: RemoteEntry[]): MergePlan {
-  const plan: MergePlan = { toApplyLocally: [], toPush: [], newLocal: [], toLink: [], unchanged: 0, notes: [] }
+  const plan: MergePlan = { toApplyLocally: [], toPush: [], newLocal: [], toLink: [], siteAhead: 0, unchanged: 0, notes: [] }
   const site = service === 'anilist' ? 'AniList' : 'MyAnimeList'
   const [lkey, rkey] = service === 'anilist' ? ['anilist_id', 'anilistId'] as const : ['mal_id', 'malId'] as const
 
@@ -225,6 +234,7 @@ export function mergePlan(service: Service, locals: LocalEntry[], remotes: Remot
   }
 
   const matched = new Set<number>()
+  const newByMal = new Map<number, RemoteEntry>()
   let undecided = 0
   for (const [id, r] of byId) {
     let l = localById.get(id)
@@ -236,7 +246,14 @@ export function mergePlan(service: Service, locals: LocalEntry[], remotes: Remot
       continue
     }
     l ??= viaMal
-    if (!l) { plan.newLocal.push(r); continue }
+    if (!l) {
+      // Two AniList entries with one MAL id cannot both become shows here (the MAL id belongs to one row): add the first, say so for the rest.
+      const twin = service === 'anilist' && r.malId ? newByMal.get(r.malId) : undefined
+      if (twin) { plan.notes.push(`${r.title}: AniList gives it the same MyAnimeList id (#${r.malId}) as "${twin.title}" — only "${twin.title}" is added`); continue }
+      if (service === 'anilist' && r.malId) newByMal.set(r.malId, r)
+      plan.newLocal.push(r)
+      continue
+    }
     if (matched.has(l.anime_id)) continue // two site entries for one show here: the first one counts
     matched.add(l.anime_id)
     if (l === viaMal) plan.toLink.push({ anime_id: l.anime_id, title: l.title, anilist_id: id })
@@ -261,12 +278,26 @@ export function mergePlan(service: Service, locals: LocalEntry[], remotes: Remot
       status: W.status, progress: W.progress, score: W.score || O.score,
       started_at: W.started_at ?? O.started_at, finished_at: W.finished_at ?? O.finished_at, rewatch: W.rewatch || O.rewatch,
     }
+    // The site is never sent lower progress, and never moved away from Completed, just because the copy here was touched
+    // later (a freshly imported old list is "newer" than everything): the site's higher progress / Completed is taken here.
+    // ponytail: no exceptions — rolling progress back (or un-completing) on purpose in Senpai will not reach the site through
+    // a pull; change it on the site. Upgrade path: a per-field "changed by the user at" time instead of one row timestamp.
+    if (!remoteWins && (R.progress > L.progress || (R.status === 'completed' && L.status !== 'completed'))) {
+      M.progress = Math.max(L.progress, R.progress)
+      if (R.status === 'completed') M.status = 'completed'
+      plan.siteAhead++
+    }
     if (M.progress < L.progress) plan.notes.push(`${l.title}: progress goes down here (${L.progress} → ${M.progress}) because the ${site} change is newer`)
 
     const here = diff(L, M), there = diff(R, M)
-    if (here.length) plan.toApplyLocally.push({ anime_id: l.anime_id, title: l.title, changes: here, patch: Object.fromEntries(here.map(c => [COLUMN[c.field], M[c.field]])) })
+    if (here.length) plan.toApplyLocally.push({
+      anime_id: l.anime_id, title: l.title, changes: here, patch: Object.fromEntries(here.map(c => [COLUMN[c.field], M[c.field]])),
+      stamp: there.length ? null : toLocalTime(tr),
+    })
     if (there.length) plan.toPush.push({ anime_id: l.anime_id, title: l.title, changes: there })
   }
+
+  if (plan.siteAhead) plan.notes.push(`${plan.siteAhead} show${plan.siteAhead === 1 ? '' : 's'}: ${site} was ahead (more episodes, or Completed) although the copy in Senpai was changed later — ${site}'s progress / Completed is kept. To go back on purpose, change it on ${site}.`)
 
   if (undecided) plan.notes.push(`${undecided} show${undecided === 1 ? ' differs' : 's differ'} but ${undecided === 1 ? 'has' : 'have'} no usable "last changed" time — left alone on both sides`)
   const onlyHere = locals.length - matched.size
@@ -275,7 +306,7 @@ export function mergePlan(service: Service, locals: LocalEntry[], remotes: Remot
 }
 
 export interface PlanChange { title: string; where: 'here' | 'site' | 'new'; field: string; from: string; to: string }
-export interface PlanSummary { updates: number; additions: number; pushes: number; links: number; unchanged: number; changes: PlanChange[]; more: number; notes: string[] }
+export interface PlanSummary { updates: number; additions: number; pushes: number; links: number; siteAhead: number; unchanged: number; changes: PlanChange[]; more: number; notes: string[] }
 const FIELD_LABEL: Record<keyof SyncFields, string> = { status: 'Status', progress: 'Progress', score: 'Score', started_at: 'Started', finished_at: 'Finished', rewatch: 'Rewatches' }
 
 /** Counts plus a capped, readable list of changes for the preview. */
@@ -286,7 +317,7 @@ export function summarise(plan: MergePlan, cap = 200): PlanSummary {
     ...plan.toPush.flatMap(u => u.changes.map(c => ({ title: u.title, where: 'site' as const, field: FIELD_LABEL[c.field], from: c.from, to: c.to }))),
   ]
   return {
-    updates: plan.toApplyLocally.length, additions: plan.newLocal.length, pushes: plan.toPush.length, links: plan.toLink.length, unchanged: plan.unchanged,
+    updates: plan.toApplyLocally.length, additions: plan.newLocal.length, pushes: plan.toPush.length, links: plan.toLink.length, siteAhead: plan.siteAhead, unchanged: plan.unchanged,
     changes: all.slice(0, cap), more: Math.max(0, all.length - cap), notes: plan.notes.slice(0, 50),
   }
 }

@@ -46,6 +46,8 @@ function AccountCard({ service, view, redirect, onChange }: {
   const { refresh } = useLibrary()
   const [preview, setPreview] = useState<PullPreview | null>(null)
   const [pull, setPull] = useState<'checking' | 'applying' | null>(null)
+  // A preview belongs to the account it was made for: gone on disconnect / another sign-in.
+  useEffect(() => { setPreview(null) }, [view?.connected, view?.user])
   const check = async () => {
     setPull('checking')
     try {
@@ -62,8 +64,10 @@ function AccountCard({ service, view, redirect, onChange }: {
       if (!r.ok) { toast(r.message); return }
       setPreview(null)
       onChange(r.status)
-      toast(`${info.name}: ${r.applied.updated} updated, ${r.applied.added} added, ${r.pushed} sent${r.applied.failed ? `, ${r.applied.failed} could not be written` : ''}`)
-      await refresh()
+      toast(`${info.name}: ${r.applied.updated} updated, ${r.applied.added} added${r.applied.failed ? `, ${r.applied.failed} could not be written` : ''}`
+        + (r.sending ? ` — now sending ${r.sending} to ${info.name} in the background` : ''))
+      if (r.applied.saveError) toast(`Applied, but the database file could not be written yet (${r.applied.saveError})`)
+      await refresh() // straight away: the pages must not keep showing (and editing on top of) the old values
       // Shows that were only on the site arrive as title + ids; fetch covers and details like an import does.
       if (r.applied.added) enrichBareEntries().then(n => { if (n) refresh() }).catch(() => {})
     } catch (e: any) { toast(`Apply failed: ${e?.message ?? e}`) } finally { setPull(null) }
@@ -111,6 +115,7 @@ function AccountCard({ service, view, redirect, onChange }: {
                 <b>{preview.updates}</b> would update here · <b>{preview.additions}</b> new {preview.additions === 1 ? 'show' : 'shows'} ·{' '}
                 <b>{preview.pushes}</b> would be sent to {info.name}
                 <span className="text-text-3"> · {preview.unchanged} already match{preview.links ? ` · ${preview.links} get a missing AniList / MyAnimeList id saved` : ''}</span>
+                {preview.siteAhead > 0 && <span className="text-status-onhold"> · {preview.siteAhead} of the updates: {info.name} was ahead although Senpai's copy is newer</span>}
               </p>
               {preview.notes.length > 0 && (
                 <ul className="list-disc space-y-0.5 pl-5 text-xs text-status-onhold">{preview.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
@@ -129,7 +134,7 @@ function AccountCard({ service, view, redirect, onChange }: {
               )}
               <p className="text-xs text-text-3">
                 Applying reads your {info.name} list again, backs up Senpai's database, then makes these changes
-                {preview.pushes > 0 && ` (sending takes about a second per show)`}. Nothing is ever removed from your list.
+                {preview.pushes > 0 && ` (sending continues in the background, about a second per show)`}. Nothing is ever removed from your list.
               </p>
               <div className="flex gap-2">
                 <button disabled={!!pull} onClick={apply}
@@ -173,6 +178,13 @@ export default function AccountsSettings() {
   const [st, setSt] = useState<AccountsStatus | null>(null)
   const [syncing, setSyncing] = useState(false)
   useEffect(() => { window.api?.accounts.status().then(setSt).catch(() => {}) }, [])
+  // The shows a pull had to send have all been tried.
+  // ponytail: heard only while this tab is open; elsewhere the result shows up here as "last error" next time. Move the
+  // listener to the app shell if people leave Settings mid-send.
+  useEffect(() => window.api?.accounts.onPushDone(r => {
+    toast(`${INFO[r.service].name}: sent ${r.sent}${r.failed ? `, ${r.failed} failed (see "last error")` : ''}`)
+    window.api.accounts.status().then(setSt).catch(() => {})
+  }), [toast])
   if (!st) return null
   const any = st.anilist?.connected || st.mal?.connected
   return (

@@ -84,6 +84,11 @@ contextBridge.exposeInMainWorld('api', {
     syncAll: () => ipcRenderer.invoke('accounts:syncAll'),
     pullPreview: (service: 'anilist' | 'mal') => ipcRenderer.invoke('accounts:pullPreview', service),
     pullApply: (service: 'anilist' | 'mal') => ipcRenderer.invoke('accounts:pullApply', service),
+    onPushDone: (callback: (result: unknown) => void) => {
+      const fn = (_e: unknown, result: unknown) => callback(result)
+      ipcRenderer.on('accounts:pushDone', fn)
+      return () => { ipcRenderer.removeListener('accounts:pushDone', fn) }
+    },
   },
   update: {
     state: () => ipcRenderer.invoke('update:state'),

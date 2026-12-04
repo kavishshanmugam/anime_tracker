@@ -37,14 +37,22 @@ export interface AccountsStatus { anilist: AccountView | null; mal: AccountView 
 /** Mirrors PlanSummary in electron/sync-merge.ts. where: 'here' = written in Senpai, 'site' = sent to the site, 'new' = show added here. */
 export interface PullPreview {
   ok: true; updates: number; additions: number; pushes: number; unchanged: number
-  /** Shows matched by MyAnimeList id that get their AniList id recorded. */
+  /** Shows that get a missing AniList / MyAnimeList id recorded. */
   links: number
+  /** Shows (counted in `updates`) where the site had more progress / Completed although Senpai's copy was changed later. */
+  siteAhead: number
   changes: { title: string; where: 'here' | 'site' | 'new'; field: string; from: string; to: string }[]
   /** Changes beyond the listed ones. */
   more: number
   notes: string[]
 }
-export interface PullApplied extends PullPreview { applied: { updated: number; added: number; linked: number; failed: number }; pushed: number; status: AccountsStatus }
+export interface PullApplied extends PullPreview {
+  /** saveError: the changes are in place but the database file could not be written yet. */
+  applied: { updated: number; added: number; linked: number; failed: number; saveError?: string }
+  /** Shows now being sent to the site in the background. */
+  sending: number
+  status: AccountsStatus
+}
 export interface PullError { ok: false; message: string }
 
 /** Mirrors UpdateState in electron/updater.ts. */
@@ -362,8 +370,10 @@ export interface ElectronAPI {
     syncAll: () => Promise<AccountsStatus & { pushed: number; message?: string }>
     /** Compare the site's list with the library; changes nothing. */
     pullPreview: (service: 'anilist' | 'mal') => Promise<PullPreview | PullError>
-    /** Fetch and compare again, back up the database, then write the result. */
+    /** Fetch and compare again, back up the database, then write the result. Returns before anything is sent to the site: see onPushDone. */
     pullApply: (service: 'anilist' | 'mal') => Promise<PullApplied | PullError>
+    /** The shows a pullApply had to send (`sending`) have all been tried. */
+    onPushDone: (callback: (result: { service: 'anilist' | 'mal'; sent: number; failed: number }) => void) => () => void
   }
   update: {
     state: () => Promise<UpdateState>
