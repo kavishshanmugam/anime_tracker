@@ -21,7 +21,13 @@ A local-first desktop app that tracks your anime watching, syncs airing schedule
 - **In-app streaming** — Locked-down player with skip intro/outro (AniSkip), true video fullscreen (⛶ on the video), an on-video ⚙ menu for 0.5–3x speed and "Best available" quality that steps down only when it buffers, auto progress tracking and next-episode prompt
 - **Self-healing sources** — Streaming sites are data-driven, health-checked, auto-failover between mirrors, and new domains are discovered automatically when one dies
 - **Security gate** — Every streaming domain is vetted (malware DNS filters, domain age, redirects, parked/fake-site detection) before the player will load it
-- **Command palette** — Ctrl+K to search and jump to any show
+- **Player extras** — "Video only" mode (V) that shows just the video, picture-in-picture (I), screenshots (C, saved to `Pictures\Senpai`), a sleep timer, a "still watching?" prompt after 3 autoplayed episodes, playback speed and source remembered per show, keyboard media keys (play/pause, next, previous) while Senpai is focused, and Filler / Recap markers on episodes of long shows (episode data from Jikan, the unofficial MyAnimeList API)
+- **Tags, filters and bulk edit** — your own tags on any show (a custom list is a tag), My List filters for genre, format, year, score, studio, Sub/Dub, airing and tag, and select-many to set status, score or a tag or remove shows in one go
+- **Discovery** — "Because you watched …" rows and "Surprise me" (a random pick from your watchlist, optionally short shows only) on Home, trailers, a Characters & Staff tab with voice actors, studio and staff pages, a countdown to the next episode, and a Dub filter on the calendar
+- **Year in review and streaks** — Stats shows your current and longest watch streak and top studios; "Year in review" sums up a year (episodes, hours, top genres and studios, busiest day, most-binged show). Episode figures only count what you watched or marked in Senpai — imported lists have no per-episode history
+- **Light theme** — Settings → Profile → Theme: Dark, Light or System. The player, banners and artwork stay dark
+- **Update check** — Senpai checks GitHub for a newer release shortly after start-up and from Settings → About; it downloads the installer only when you ask and always asks again before running it
+- **Command palette** — Ctrl+K to search and jump to any show, or run an action: go to a page, continue watching, Surprise me, sync accounts, export a backup
 - **Data export/import** — Full JSON backup and restore
 
 ## Install
@@ -52,6 +58,12 @@ Senpai installs to `%LOCALAPPDATA%\Programs\Senpai\` (per-user, no admin).
 1. **Export a backup first** (Settings → Library & Data → Export JSON) — just in case.
 2. Close Senpai.
 3. Run the new `Senpai Setup X.X.X.exe`. It installs over the old version and **keeps your library, settings and sources**.
+
+Senpai can also fetch the new installer itself (Settings → About → Check now). For that to work, the GitHub repository
+must be public and each version published as a normal release (not a draft or pre-release) tagged with the version from
+`package.json` (e.g. `v0.2.0`), with exactly one installer `.exe` attached. The installer is not code-signed: Senpai only
+accepts it over HTTPS from GitHub and checks its size and published checksum, which does not protect against a
+compromised GitHub account.
 
 ## First-time setup
 
@@ -122,6 +134,7 @@ Senpai installs to `%LOCALAPPDATA%\Programs\Senpai\` (per-user, no admin).
 
 Uninstall from **Windows Settings > Apps > Senpai** like any other program.
 This removes the app **and all its data** (database, backups, settings) — export a backup first if you want to keep your list.
+Screenshots in `Pictures\Senpai` are not removed.
 
 ## Data
 
@@ -150,6 +163,9 @@ Export anytime from **Settings → Library & Data** as JSON (or MAL XML).
 | [ / ] | Slower / faster playback (player) |
 | F | Fullscreen the video (player) |
 | T | Theater mode — wide player, episodes underneath (player) |
+| V | Video only — hide everything but the video (player) |
+| I | Picture-in-picture (player) |
+| C | Save a screenshot to `Pictures\Senpai` (player) |
 
 ## Streaming Sources
 
