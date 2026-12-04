@@ -1,6 +1,10 @@
 // Tests for the player's pure logic and injected scripts. Run: npm run test:player
 import assert from 'node:assert/strict'
 import { PLAYER_HOOK_SOURCE } from '../electron/player-hook'
+import { pngFromDataUrl, rectInTop, savePng, screenshotFileName } from '../electron/screenshot'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { VO_CLEAR, VO_PINNED, VO_PIN_VIDEO, voListen } from '../electron/stream-resolver'
 
 let passed = 0, failed = 0
@@ -13,6 +17,80 @@ const parses = (script: string) => { new Function(`return ${script}`) }
 console.log('injected scripts')
 test('player hook source parses', () => { new Function(PLAYER_HOOK_SOURCE) })
 test('video-only scripts parse', () => { for (const s of [VO_CLEAR, VO_PINNED, VO_PIN_VIDEO, voListen('tok"en')]) parses(s) })
+
+console.log('video box for the capture fallback')
+const view = { w: 900, h: 500 }
+test('video in the top document: its own box, clamped to the viewport', () => {
+  assert.deepEqual(rectInTop({ x: 10, y: 20, w: 640, h: 360 }, [], view), { x: 10, y: 20, width: 640, height: 360 })
+  assert.deepEqual(rectInTop({ x: -50, y: 400, w: 1000, h: 300 }, [], view), { x: 0, y: 400, width: 900, height: 100 })
+})
+test('offsets add up through nested iframes (innermost first)', () => {
+  // video fills a 500x280 player frame, which sits at (0,18) in a 640x360 frame, which sits at (23,83) in the page
+  assert.deepEqual(rectInTop({ x: 0, y: 0, w: 500, h: 280 }, [{ x: 0, y: 18, w: 500, h: 280 }, { x: 23, y: 83, w: 640, h: 360 }], view),
+    { x: 23, y: 101, width: 500, height: 280 })
+})
+test('clipped by each frame it sits in', () => {
+  // video overflows its 300x200 frame; that frame is half scrolled out of the top of the page
+  assert.deepEqual(rectInTop({ x: -20, y: -10, w: 800, h: 450 }, [{ x: 100, y: -100, w: 300, h: 200 }], view),
+    { x: 100, y: 0, width: 300, height: 100 })
+})
+test('video-only (frames pinned to the viewport) gives the whole viewport', () => {
+  assert.deepEqual(rectInTop({ x: 0, y: 0, w: 900, h: 500 }, [{ x: 0, y: 0, w: 900, h: 500 }, { x: 0, y: 0, w: 900, h: 500 }], view),
+    { x: 0, y: 0, width: 900, height: 500 })
+})
+test('unusable input or an off-screen video → null (caller captures the whole page)', () => {
+  assert.equal(rectInTop(undefined, [], view), null)
+  assert.equal(rectInTop({ x: 0, y: 0, w: NaN, h: 10 }, [], view), null)
+  assert.equal(rectInTop({ x: 0, y: 0, w: 100, h: 100 }, [null as any], view), null)
+  assert.equal(rectInTop({ x: 0, y: 0, w: 100, h: 100 }, [{ x: 'a' } as any], view), null)
+  assert.equal(rectInTop({ x: 0, y: 2000, w: 640, h: 360 }, [], view), null) // scrolled out of view
+  assert.equal(rectInTop({ x: 0, y: 0, w: 640, h: 360 }, [{ x: 0, y: 600, w: 640, h: 360 }], view), null)
+  assert.equal(rectInTop({ x: 0, y: 0, w: 4, h: 4 }, [], view), null)
+})
+
+console.log('screenshots')
+// 1x1 transparent PNG
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+test('file name: "<show> - E<ep> - <mm.ss>.png"', () => {
+  assert.equal(screenshotFileName('Frieren', 5, 754.9), 'Frieren - E5 - 12.34.png')
+  assert.equal(screenshotFileName('Long Movie', 1, 5025), 'Long Movie - E1 - 83.45.png')
+  assert.equal(screenshotFileName('X', 2, 9), 'X - E2 - 00.09.png')
+})
+test('file name: illegal characters, path tricks and junk input are neutralised', () => {
+  assert.equal(screenshotFileName('Re:Zero / "Starting" <Life>?*|\\', 3, 61), 'Re Zero Starting Life - E3 - 01.01.png')
+  assert.equal(screenshotFileName('..\\..\\Windows\\evil', 1, 0), 'Windows evil - E1 - 00.00.png')
+  assert.equal(screenshotFileName('../../etc/passwd\u0000', 1, 0), 'etc passwd - E1 - 00.00.png')
+  assert.equal(screenshotFileName('...', 'abc', NaN), 'Senpai - E0 - 00.00.png')
+  assert.equal(screenshotFileName(null, -4, -10), 'Senpai - E0 - 00.00.png')
+  assert.equal(screenshotFileName('trailing dots. . ', 1, 0), 'trailing dots - E1 - 00.00.png')
+  const long = screenshotFileName('a'.repeat(500), 1, 0)
+  assert.ok(long.length < 110, String(long.length))
+  for (const n of ['a/b', 'a\\b', 'C:\\x', '\u0001x']) assert.ok(!/[<>:"/\\|?*\u0000-\u001f]/.test(screenshotFileName(n, 1, 1)), n)
+})
+test('payload must be a real PNG data URL', () => {
+  assert.ok(pngFromDataUrl(PNG))
+  assert.equal(pngFromDataUrl(PNG.replace('image/png', 'image/jpeg')), null)
+  assert.equal(pngFromDataUrl('data:image/png;base64,' + Buffer.from('<script>alert(1)</script>').toString('base64')), null) // wrong magic bytes
+  assert.equal(pngFromDataUrl('data:image/png;base64,@@@@'), null)
+  assert.equal(pngFromDataUrl('C:\\Windows\\win.ini'), null)
+  assert.equal(pngFromDataUrl(undefined), null)
+  assert.equal(pngFromDataUrl({ dataUrl: PNG }), null)
+})
+test('payload over the size cap is refused', () => {
+  assert.equal(pngFromDataUrl(PNG + 'A'.repeat(60 * 1024 * 1024)), null)
+})
+test('saving never overwrites and stays inside the folder', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'senpai-shot-'))
+  const png = pngFromDataUrl(PNG)!
+  const a = savePng(path.join(dir, 'Senpai'), 'Show - E1 - 00.01.png', png)
+  const b = savePng(path.join(dir, 'Senpai'), 'Show - E1 - 00.01.png', png)
+  const c = savePng(path.join(dir, 'Senpai'), '..\\..\\escape.png', png)
+  assert.equal(path.basename(a), 'Show - E1 - 00.01.png')
+  assert.equal(path.basename(b), 'Show - E1 - 00.01 (2).png')
+  assert.equal(path.dirname(c), path.join(dir, 'Senpai'))
+  assert.ok(fs.readFileSync(a).equals(png))
+  fs.rmSync(dir, { recursive: true, force: true })
+})
 
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

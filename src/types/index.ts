@@ -289,6 +289,8 @@ export interface ElectronAPI {
       /** 'on' | 'off' | 'error: …'; null = no video. */
       (webContentsId: number, cmd: { type: 'pip' }): Promise<string | null>
     }
+    /** Saves the current frame to Pictures\\Senpai. The video itself can be protected: then `via: 'capture'` = its on-screen box was captured, `'page'` = the whole player page. */
+    screenshot: (webContentsId: number, meta: { show: string; ep: number; view?: { x: number; y: number; w: number; h: number } }) => Promise<{ ok: boolean; path?: string; via?: 'frame' | 'capture' | 'page'; message?: string }>
     onBlocked: (callback: (info: { kind: string; detail: string }) => void) => () => void
   }
   sources: {

@@ -1,9 +1,10 @@
-import { BrowserWindow, ipcMain, net, session, webContents } from 'electron'
+import { app, BrowserWindow, ipcMain, net, session, webContents } from 'electron'
 import path from 'path'
 import { PLAYER_HOOK_SOURCE } from './player-hook'
 import { SourceEngine } from './sources/engine'
 import { setFetchImpl, getJson } from './sources/http'
 import { hostOf } from './sources/domain'
+import { pngFromDataUrl, rectInTop, savePng, screenshotFileName, type Box } from './screenshot'
 
 // IPC glue between the renderer and the SourceEngine, plus hardening of the
 // 'persist:streaming' session used by the player <webview>.
@@ -91,7 +92,7 @@ const timed = <R>(p: Promise<R>) => Promise.race([p, new Promise<null>(r => setT
 
 /** Run `script` in the first frame of the player webview that has a <video>
  *  (players usually live in cross-origin iframes the renderer can't reach). */
-async function inVideoFrame<T>(wcId: number, script: string, userGesture = false): Promise<T | null> {
+async function inVideoFrame<T>(wcId: number, script: string, userGesture = false, onFrame?: (f: Electron.WebFrameMain) => void): Promise<T | null> {
   const wc = streamWebview(wcId)
   if (!wc) return null
   for (const f of liveFrames(wc)) {
@@ -101,7 +102,7 @@ async function inVideoFrame<T>(wcId: number, script: string, userGesture = false
         `(() => { if (!document.querySelector('video')) return false; if (!window.__senpai) { ${PLAYER_HOOK_SOURCE} } return !!window.__senpai })()`))
       if (!has) continue
       const r = await timed(f.executeJavaScript(script, userGesture))
-      if (r !== null && r !== undefined) return r as T
+      if (r !== null && r !== undefined) { onFrame?.(f); return r as T }
     } catch { /* frame gone or detached */ }
   }
   return null
@@ -225,6 +226,71 @@ function playerScript(cmd: PlayerCommand): string | null {
   return null
 }
 
+/** Content boxes of the <iframe>s around `frame`, innermost first, each in its parent's coordinates (null if one
+ *  can't be found). Same hello-from-the-child trick as "video only": a parent can't look into a cross-origin child. */
+async function iframeChain(frame: Electron.WebFrameMain): Promise<Box[] | null> {
+  const both = <A>(a: Promise<A>, b: Promise<unknown>) => Promise.all([a, b]).then(([v]) => v)
+  const token = JSON.stringify(`senpai-box-${Math.random().toString(36).slice(2)}`)
+  const boxes: Box[] = []
+  for (let c = frame; c.parent; c = c.parent) {
+    const box = await both(timed(c.parent.executeJavaScript(`new Promise(done => {
+      const stop = v => { removeEventListener('message', on); clearTimeout(t); done(v) }
+      const on = e => {
+        if (e.data !== ${token}) return
+        const f = [...document.querySelectorAll('iframe')].find(f => f.contentWindow === e.source)
+        if (!f) return
+        const r = f.getBoundingClientRect()
+        stop({ x: r.left + f.clientLeft, y: r.top + f.clientTop, w: f.clientWidth, h: f.clientHeight })
+      }
+      const t = setTimeout(() => stop(null), 1500)
+      addEventListener('message', on)
+    })`) as Promise<Box | null>).catch(() => null), (async () => {
+      // the listener above is installed by the time this round-trip to the child frame lands; sent twice to be safe
+      for (let i = 0; i < 2; i++) { await c.executeJavaScript(`(() => { parent.postMessage(${token}, '*'); return true })()`).catch(() => null); await new Promise(r => setTimeout(r, 300)) }
+    })())
+    if (!box) return null
+    boxes.push(box)
+  }
+  return boxes
+}
+
+/** Save the current video frame as "<show> - E<ep> - <mm.ss>.png" in `dir` (which only the main process chooses).
+ *  The frame is drawn to a canvas inside the video's own frame; when that canvas is tainted (cross-origin video
+ *  without CORS) the video's on-screen box is captured from the app window instead (`via: 'capture'`), or — if
+ *  that box can't be worked out — the whole player area (`via: 'page'`). `meta.view` is where the webview sits in
+ *  the app window; it only ever selects a region of our own window. */
+export async function takeScreenshot(wcId: number, meta: { show?: unknown; ep?: unknown; view?: Box }, dir: string): Promise<{ ok: boolean; path?: string; via?: 'frame' | 'capture' | 'page'; message?: string }> {
+  const wc = streamWebview(wcId)
+  let frame: Electron.WebFrameMain | null = null
+  const shot = wc ? await inVideoFrame<{ time?: number; rect?: Box; dataUrl?: string; error?: string }>(wcId, 'window.__senpai.screenshot()', false, f => { frame = f }) : null
+  if (!wc || !shot) return { ok: false, message: 'No video is playing yet' }
+  try {
+    let png = pngFromDataUrl(shot.dataUrl)
+    let via: 'frame' | 'capture' | 'page' = 'frame'
+    if (!png) {
+      // Captured from the app window (the webview is one more box around the video), at window resolution,
+      // with whatever is drawn over the video at that moment.
+      const host = wc.hostWebContents
+      const win = host && BrowserWindow.fromWebContents(host)
+      if (!host || !win || !meta?.view) return { ok: false, message: shot.error || 'This video blocks frame grabs' }
+      const [w, h] = win.getContentSize()
+      const chain = frame ? await iframeChain(frame) : null
+      const rect = (chain && rectInTop(shot.rect, [...chain, meta.view], { w, h })) || null
+      const whole = rect ? null : rectInTop({ x: 0, y: 0, w: meta.view.w, h: meta.view.h }, [meta.view], { w, h })
+      if (!rect && !whole) return { ok: false, message: shot.error || 'This video blocks frame grabs' }
+      via = rect ? 'capture' : 'page'
+      // ponytail: one retry — capturePage sometimes fails on its first call ("UnknownVizError") on slow machines.
+      const grab = () => host.capturePage((rect ?? whole)!)
+      const img = await grab().catch(() => new Promise(r => setTimeout(r, 500)).then(grab))
+      if (img.isEmpty()) return { ok: false, message: shot.error || 'Could not capture the video' }
+      png = img.toPNG()
+    }
+    return { ok: true, via, path: savePng(dir, screenshotFileName(meta?.show, meta?.ep, shot.time), png) }
+  } catch (e: any) {
+    return { ok: false, message: String(e?.message ?? e) }
+  }
+}
+
 /** Commands that need user activation in the page (fullscreen, PiP) or may start playback (seek) — never the state poll. */
 const GESTURE: PlayerCommand['type'][] = ['fullscreen', 'seek', 'pip']
 export function playerCommand(wcId: number, cmd: PlayerCommand) {
@@ -266,6 +332,9 @@ export function registerStreamHandlers(getAppState: (key: string) => string | nu
   ipcMain.handle('stream:getSkipTimes', (_ev, malId: number, ep: number, duration?: number) => fetchSkipTimes(malId, ep, duration))
 
   ipcMain.handle('stream:player', (_ev, wcId: number, cmd: PlayerCommand) => playerCommand(Number(wcId), cmd))
+  // Only the show name, episode number and the webview's box in our window come from the renderer — never a path.
+  ipcMain.handle('stream:screenshot', (_ev, wcId: number, meta: { show?: unknown; ep?: unknown; view?: Box }) =>
+    takeScreenshot(Number(wcId), meta ?? {}, path.join(app.getPath('pictures'), 'Senpai')))
 
   // Settings
   ipcMain.handle('sources:snapshot', () => e.snapshot())

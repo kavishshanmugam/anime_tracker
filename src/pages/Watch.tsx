@@ -405,6 +405,17 @@ export default function Watch() {
       : r ? `Picture-in-picture isn't available for this video (${r.replace(/^error: /, '')})` : 'Picture-in-picture: no video is playing yet')
   }, [])
 
+  const takeScreenshot = useCallback(async () => {
+    const wid = wcId()
+    if (wid == null) { setNotice('Screenshot: no video is playing yet'); return }
+    const show = anime ? displayTitle(anime) : (titleEn ?? title)
+    const b = webviewRef.current?.getBoundingClientRect?.() // where the player sits in the window, for the capture fallback
+    const r = await window.api.stream.screenshot(wid, { show, ep: epNum, view: b && { x: b.left, y: b.top, w: b.width, h: b.height } }).catch(() => null)
+    setNotice(r?.ok ? (r.via === 'page' ? `This video blocks frame grabs — saved a capture of the whole player page: ${r.path}`
+        : `Screenshot saved: ${r.path}${r.via === 'capture' ? ' (captured from the screen — this video blocks frame grabs)' : ''}`)
+      : `Screenshot failed: ${r?.message ?? 'unknown error'}`)
+  }, [anime, title, titleEn, epNum])
+
   // Opens the page that's playing right now in your normal browser (falls back to a web search if nothing is loaded).
   const openInBrowser = () => {
     let url = ''
@@ -469,6 +480,7 @@ export default function Watch() {
       switch (e.key) {
         case 'v': toggleVideoOnly(); break
         case 'i': togglePip(); break
+        case 'c': takeScreenshot(); break
         case 's': if (activeSkip) handleSkip(); break
         case 'f': toggleFullscreen(); break
         case 't': toggleTheater(); break
@@ -485,7 +497,7 @@ export default function Watch() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [activeSkip, isFullscreen, videoFs, id, toggleTheater, toggleVideoOnly, togglePip, handleSkip, toggleFullscreen, navigate, navigateEp, epNum, hasNext, stepSpeed])
+  }, [activeSkip, isFullscreen, videoFs, id, toggleTheater, toggleVideoOnly, togglePip, takeScreenshot, handleSkip, toggleFullscreen, navigate, navigateEp, epNum, hasNext, stepSpeed])
 
   const skipLabel = activeSkip?.type === 'op' ? 'Skip Intro'
     : activeSkip?.type === 'ed' ? 'Skip Outro'
@@ -745,6 +757,7 @@ export default function Watch() {
                 {moreMenu && (
                   <div className="absolute left-0 z-40 mt-1 w-64 rounded-card border border-border bg-bg-1 p-1 shadow-2xl">
                     <button onClick={() => { setMoreMenu(false); togglePip() }} className={menuRow}>Picture-in-picture <span className="text-xs text-text-3">I</span></button>
+                    <button onClick={() => { setMoreMenu(false); takeScreenshot() }} className={menuRow}>Screenshot this frame <span className="text-xs text-text-3">C</span></button>
                   </div>
                 )}
               </div>
@@ -779,7 +792,7 @@ export default function Watch() {
             <details className="text-xs text-text-3">
               <summary className="cursor-pointer select-none hover:text-text-1">Keyboard shortcuts</summary>
               <div className="mt-2 grid max-w-xl grid-cols-2 gap-x-6 gap-y-1 sm:grid-cols-3">
-                {[['F', 'Fullscreen'], ['T', 'Theater mode'], ['V', 'Video only'], ['I', 'Picture-in-picture'], ['S', 'Skip intro / outro'], ['N', 'Next episode'], ['P', 'Previous episode'], ['[  ]', 'Slower / faster'], ['Esc', 'Back'], ['⚙', 'Speed & quality (on the video)']].map(([k, label]) => (
+                {[['F', 'Fullscreen'], ['T', 'Theater mode'], ['V', 'Video only'], ['I', 'Picture-in-picture'], ['C', 'Screenshot'], ['S', 'Skip intro / outro'], ['N', 'Next episode'], ['P', 'Previous episode'], ['[  ]', 'Slower / faster'], ['Esc', 'Back'], ['⚙', 'Speed & quality (on the video)']].map(([k, label]) => (
                   <span key={k} className="flex items-center gap-2"><kbd className="min-w-[28px] rounded border border-border bg-bg-1 px-1.5 py-0.5 text-center font-mono text-[11px] text-text-2">{k}</kbd>{label}</span>
                 ))}
               </div>

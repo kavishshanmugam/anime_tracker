@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('api', {
     prefetch: (title: string, titleEn?: string) => ipcRenderer.invoke('stream:prefetch', title, titleEn),
     cancelPrefetch: (title: string) => ipcRenderer.invoke('stream:cancelPrefetch', title),
     player: (webContentsId: number, cmd: unknown) => ipcRenderer.invoke('stream:player', webContentsId, cmd),
+    screenshot: (webContentsId: number, meta: { show: string; ep: number; view?: { x: number; y: number; w: number; h: number } }) => ipcRenderer.invoke('stream:screenshot', webContentsId, meta),
     onBlocked: (callback: (info: { kind: string; detail: string }) => void) => {
       const fn = (_e: unknown, info: { kind: string; detail: string }) => callback(info)
       ipcRenderer.on('stream:blocked', fn)

@@ -389,6 +389,22 @@ export function playerHook() {
       return v.requestPictureInPicture().then(() => 'on', fail)
     } catch (e) { return fail(e) }
   }
+  /** Current frame as a PNG data URL. A cross-origin video without CORS taints the canvas → `error`, and the app captures the webview instead. */
+  S.screenshot = () => {
+    const v = (S.video as HTMLVideoElement | null) || findVideo()
+    if (!v) return null
+    const b = v.getBoundingClientRect()
+    const out: any = { time: v.currentTime || 0, rect: { x: b.left, y: b.top, w: b.width, h: b.height } }
+    try {
+      if (!v.videoWidth) throw new Error('no frame decoded yet')
+      const c = document.createElement('canvas')
+      c.width = v.videoWidth
+      c.height = v.videoHeight
+      c.getContext('2d')!.drawImage(v, 0, 0)
+      out.dataUrl = c.toDataURL('image/png')
+    } catch (e: any) { out.error = String((e && e.message) || e) }
+    return out
+  }
   S.setSubs = (i: number) => {
     const v = S.video as HTMLVideoElement | null
     const c = v && captions(v)
