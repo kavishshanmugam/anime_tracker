@@ -936,7 +936,7 @@ export default function Watch() {
                       <EpisodeCard layout="row" episode={n} episodeTitle={meta?.title}
                         thumbnail={meta?.thumbnail} fallback={anime?.banner_url ?? anime?.cover_url}
                         current={n === epNum} watched={n <= progress || watchedSet.has(n)}
-                        badge={tag && <span className="rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">{tag}</span>}
+                        tag={tag}
                         onClick={() => n !== epNum && navigateEp(n)} />
                     </div>
                   )
