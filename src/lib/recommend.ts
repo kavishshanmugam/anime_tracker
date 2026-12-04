@@ -229,6 +229,58 @@ export async function getPersonalRecommendations(
   return list
 }
 
+// ---------------- "Because you watched X" shelves ----------------
+
+export interface BecauseShelf { seed: AnimeWithEntry; items: RecNode['media'][] }
+
+/** Shows to seed a "Because you watched…" shelf: completed or scored 8+, most recently finished / watched first. */
+export function pickSeeds(library: AnimeWithEntry[], max = 6): AnimeWithEntry[] {
+  const recent = (e: AnimeWithEntry) => e.entry?.finished_at ?? e.entry?.last_watched_at ?? ''
+  return library
+    .filter(e => e.anilist_id && tasteWeight(e) >= 1 && (e.entry?.my_status === 'completed' || (e.entry?.my_score ?? 0) >= 8))
+    .sort((a, b) => recent(b).localeCompare(recent(a)) || tasteWeight(b) - tasteWeight(a))
+    .slice(0, max)
+}
+
+/** One shelf per seed, skipping shows in your lists / dismissed / already on an earlier shelf. Thin shelves are dropped. */
+export function buildBecauseShelves(
+  seeds: AnimeWithEntry[],
+  recsBySource: Map<number, RecNode[]>,
+  library: AnimeWithEntry[],
+  opts: { exclude?: Set<number>; maxShelves?: number; perShelf?: number; minItems?: number } = {},
+): BecauseShelf[] {
+  const { exclude = new Set<number>(), maxShelves = 3, perShelf = 20, minItems = 4 } = opts
+  const isNew = notInLibrary(library)
+  const used = new Set<number>()
+  const out: BecauseShelf[] = []
+  for (const seed of seeds) {
+    if (out.length >= maxShelves) break
+    const items: RecNode['media'][] = []
+    for (const r of recsBySource.get(seed.anilist_id!) ?? []) {
+      const m = r.media
+      if (!m || !isNew(m.id, m.idMal) || exclude.has(m.id) || used.has(m.id) || items.some(x => x.id === m.id)) continue
+      items.push(m)
+      if (items.length >= perShelf) break
+    }
+    if (items.length < minItems) continue
+    for (const m of items) used.add(m.id)
+    out.push({ seed, items })
+  }
+  return out
+}
+
+/** Up to three "Because you watched X" shelves (per-show recommendations come from the same 7-day cache as above). */
+export async function getBecauseShelves(library: AnimeWithEntry[], fetchRecs: (id: number) => Promise<RecNode[]>): Promise<BecauseShelf[]> {
+  let exclude = new Set<number>()
+  try { exclude = new Set(await window.api.db.getNotInterested()) } catch { /* */ }
+  const seeds = pickSeeds(library)
+  const bySource = new Map<number, RecNode[]>()
+  for (const s of seeds) {
+    try { bySource.set(s.anilist_id!, await cachedRecsFor(s.anilist_id!, fetchRecs, false)) } catch { /* skip this seed */ }
+  }
+  return buildBecauseShelves(seeds, bySource, library, { exclude })
+}
+
 /** Forget a dismissed / added show in the cached list straight away. */
 export function dropFromCache(anilistId: number) {
   if (memo) memo = { ...memo, list: memo.list.filter(r => r.anilistId !== anilistId) }

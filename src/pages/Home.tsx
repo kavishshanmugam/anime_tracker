@@ -7,7 +7,7 @@ import Shelf from '@/components/Shelf'
 import PosterCard from '@/components/PosterCard'
 import EpisodeCard from '@/components/EpisodeCard'
 import { getRecommendations, getSeasonAnime, getTrendingAnime } from '@/lib/anilist'
-import { getPersonalRecommendations, pickSources, type Recommendation } from '@/lib/recommend'
+import { getBecauseShelves, getPersonalRecommendations, pickSources, type BecauseShelf, type Recommendation } from '@/lib/recommend'
 import { getEpisodeMeta, type EpisodeMeta } from '@/lib/episodes'
 import { ensureLocal, watchPath } from '@/lib/watch'
 import { computeUpNext, timeUntil, type ScheduleRow } from '@/lib/upnext'
@@ -42,12 +42,16 @@ export default function Home() {
   const [now, setNow] = useState(Date.now())
   const dubOf = useDubs()
   const [recs, setRecs] = useState<Recommendation[]>([])
+  const [because, setBecause] = useState<BecauseShelf[]>([])
 
   // Personal picks (cached for a day, so this is instant after the first run).
   useEffect(() => {
     if (loading || !pickSources(entries).liked.length) return
     let cancelled = false
     getPersonalRecommendations(entries, getRecommendations).then(r => { if (!cancelled) setRecs(r.slice(0, 24)) }).catch(() => {})
+      // Afterwards, so the per-show recommendations it just cached are reused.
+      .then(() => getBecauseShelves(entries, getRecommendations))
+      .then(s => { if (!cancelled) setBecause(s) }).catch(() => {})
     return () => { cancelled = true }
   }, [loading, entries])
 
@@ -316,6 +320,20 @@ export default function Home() {
             ))}
           </Shelf>
         )}
+
+        {because.map(b => (
+          <Shelf key={b.seed.id} title={`Because you watched ${displayTitle(b.seed)}`}>
+            {b.items.map(m => (
+              <PosterCard key={m.id} width="w-[170px] lg:w-[190px]"
+                title={m.title.english ?? m.title.romaji} cover={m.coverImage.extraLarge ?? m.coverImage.large} synopsis={m.description}
+                meta={[titleCase(m.format), m.episodes ? `${m.episodes} eps` : '', m.meanScore ? `★ ${m.meanScore}%` : '']}
+                dub={dubOf(m.idMal, m.status)}
+                subtitle={m.genres.slice(0, 2).join(' · ')}
+                onClick={() => navigate(`/anime/${m.id}`)}
+              />
+            ))}
+          </Shelf>
+        ))}
 
         {watchlist.length > 0 && (
           <Shelf title="Your Watchlist" viewAll="/library?status=plan_to_watch">{watchlist.map(libraryPoster)}</Shelf>

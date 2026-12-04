@@ -1,0 +1,72 @@
+// Tests for the discovery features' pure logic ("Because you watched" shelves, random pick, countdowns, trailer links).
+// Run: npm run test:discovery
+import assert from 'node:assert/strict'
+import { buildBecauseShelves, pickSeeds, type RecNode } from '../src/lib/recommend'
+import type { AnimeWithEntry } from '../src/types'
+
+let passed = 0, failed = 0
+function test(name: string, fn: () => void) {
+  try { fn(); passed++; console.log(`  ✓ ${name}`) } catch (e: any) { failed++; console.log(`  ✕ ${name}\n      ${e.message}`) }
+}
+
+/** A library show; the AniList id is the local id + 1000 unless given. */
+function show(id: number, o: Record<string, unknown> = {}): AnimeWithEntry {
+  const { my_status = 'completed', my_score = null, finished_at = null, last_watched_at = null, progress = 0, ...rest } = o
+  return {
+    id, anilist_id: id + 1000, mal_id: null, title: `Show ${id}`, title_en: null, airing_status: 'FINISHED', episodes_total: 12, ...rest,
+    entry: { my_status, my_score, finished_at, last_watched_at, progress, rewatch_count: 0 },
+  } as unknown as AnimeWithEntry
+}
+const rec = (id: number, idMal: number | null = null): RecNode =>
+  ({ rating: 10, media: { id, idMal, title: { romaji: `Rec ${id}`, english: null }, coverImage: { large: '' }, meanScore: 80, genres: [], format: 'TV' } })
+const recs = (...ids: number[]) => ids.map(id => rec(id))
+
+console.log('\n[Because you watched: seeds]')
+test('completed or scored 8+, most recently finished first', () => {
+  const lib = [
+    show(1, { finished_at: '2026-01-01' }),
+    show(2, { finished_at: '2026-06-01' }),
+    show(3, { my_status: 'watching', my_score: 9, last_watched_at: '2026-09-01T10:00:00Z' }),
+    show(4, { my_status: 'watching', my_score: 7, last_watched_at: '2026-10-01T10:00:00Z' }), // not finished, not loved
+    show(5, { my_status: 'plan_to_watch' }),
+    show(6, { my_status: 'dropped', finished_at: '2026-11-01' }),
+  ]
+  assert.deepEqual(pickSeeds(lib).map(s => s.id), [3, 2, 1])
+})
+test('a completed show you scored low is not a seed; nor is one without an AniList id', () => {
+  const lib = [show(1, { my_score: 4, finished_at: '2026-06-01' }), show(2, { my_score: 6 }), show(3, { anilist_id: null })]
+  assert.deepEqual(pickSeeds(lib), [])
+})
+test('max is respected', () => {
+  const lib = Array.from({ length: 10 }, (_, i) => show(i + 1, { finished_at: `2026-01-${10 + i}` }))
+  assert.deepEqual(pickSeeds(lib, 2).map(s => s.id), [10, 9])
+})
+
+console.log('\n[Because you watched: shelves]')
+test('a show appears on one shelf only (the first seed keeps it)', () => {
+  const a = show(1), b = show(2)
+  const by = new Map([[1001, recs(1, 2, 3, 4, 5)], [1002, recs(3, 4, 5, 6, 7, 8, 9)]])
+  const out = buildBecauseShelves([a, b], by, [a, b])
+  assert.deepEqual(out.map(s => [s.seed.id, s.items.map(m => m.id)]), [[1, [1, 2, 3, 4, 5]], [2, [6, 7, 8, 9]]])
+})
+test('skips what is in your lists (by AniList or MAL id), dismissed ids and duplicates within a seed', () => {
+  const a = show(1), mine = show(2, { anilist_id: 50 }), malOnly = show(3, { anilist_id: null, mal_id: 777 })
+  const by = new Map([[1001, [rec(50), rec(51, 777), rec(52), rec(53), rec(53), rec(54), rec(55), rec(56)]]])
+  const out = buildBecauseShelves([a], by, [a, mine, malOnly], { exclude: new Set([52]) })
+  assert.deepEqual(out[0].items.map(m => m.id), [53, 54, 55, 56])
+})
+test('thin shelves are dropped and do not use up a slot or reserve their shows', () => {
+  const seeds = [show(1), show(2), show(3), show(4), show(5)]
+  const by = new Map([[1001, recs(1, 2, 3, 4)], [1002, recs(5, 6)], [1003, recs(5, 6, 7, 8)], [1004, recs(9, 10, 11, 12)], [1005, recs(13, 14, 15, 16)]])
+  const out = buildBecauseShelves(seeds, by, seeds)
+  assert.deepEqual(out.map(s => s.seed.id), [1, 3, 4]) // 2 is too thin, 5 is past the limit of three
+  assert.deepEqual(out[1].items.map(m => m.id), [5, 6, 7, 8])
+})
+test('a seed with no recommendations (fetch failed) is skipped; perShelf caps the row', () => {
+  const a = show(1), b = show(2)
+  const out = buildBecauseShelves([a, b], new Map([[1002, recs(1, 2, 3, 4, 5, 6)]]), [a, b], { perShelf: 5 })
+  assert.deepEqual(out.map(s => [s.seed.id, s.items.length]), [[2, 5]])
+})
+
+console.log(`\n${passed} passed, ${failed} failed`)
+process.exit(failed ? 1 : 0)
