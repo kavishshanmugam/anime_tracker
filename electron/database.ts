@@ -192,6 +192,9 @@ export function setAppState(key: string, value: string): void {
   run('INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)', [key, value])
 }
 
+/** Today as the user's local 'YYYY-MM-DD' (start / finish dates; same as dayKey() in src/lib/stats.ts, which main cannot import). */
+const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
 export function registerAllHandlers(ipcMain: IpcMain): void {
   // ---- DB handlers ----
 
@@ -293,7 +296,7 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
     const existing = query('SELECT id, my_status, progress, started_at, finished_at FROM library_entry WHERE anime_id = ?', [data.anime_id])
     // Status follows progress (start → Watching, last episode → Completed) unless the caller picked a status.
     const show = query('SELECT episodes_total, airing_status FROM anime WHERE id = ?', [data.anime_id])[0]
-    data = { ...data, ...autoStatus({ data, current: existing[0] ?? null, episodesTotal: show?.episodes_total, airingStatus: show?.airing_status, today: new Date().toISOString().split('T')[0] }) }
+    data = { ...data, ...autoStatus({ data, current: existing[0] ?? null, episodesTotal: show?.episodes_total, airingStatus: show?.airing_status, today: localDay() }) }
     if (existing.length) {
       const cols = ENTRY_COLS.filter(c => data[c] !== undefined)
       if (cols.length) {

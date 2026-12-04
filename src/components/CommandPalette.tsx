@@ -6,7 +6,7 @@ import { anilistPath } from '@/lib/watch'
 import { useLibrary } from '@/hooks/useLibrary'
 import { useToast } from '@/hooks/useToast'
 import type { ScheduleRow } from '@/lib/upnext'
-import { ACTIONS, continueActions, filterActions, type PaletteAction } from '@/lib/palette'
+import { ACTIONS, continueActions, filterActions, moveIndex, type PaletteAction } from '@/lib/palette'
 
 interface CommandPaletteProps {
   open: boolean
@@ -19,7 +19,7 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const listRef = useRef<HTMLUListElement>(null)
   const navigate = useNavigate()
   const { query, setQuery, results, loading } = useSearch()
-  const { entries } = useLibrary()
+  const { entries, refresh } = useLibrary()
   const { toast } = useToast()
   const [schedule, setSchedule] = useState<ScheduleRow[]>([])
 
@@ -41,6 +41,9 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
       const from = new Date(Date.now() - 400 * 86_400_000).toISOString()
       const to = new Date(Date.now() + 120 * 86_400_000).toISOString()
       window.api?.db.getAiringSchedule(from, to).then(rows => setSchedule(rows as ScheduleRow[])).catch(() => {})
+      // The player writes progress straight to the database, so re-read the library: otherwise "Continue watching"
+      // would offer the episode you just finished.
+      refresh().catch(() => {})
     }
   }, [open])
 
@@ -72,13 +75,15 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
       onClose()
     } else if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setSelectedIndex((i) => Math.min(i + 1, count - 1))
+      setSelectedIndex((i) => moveIndex(i, 1, count))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      setSelectedIndex((i) => Math.max(i - 1, 0))
+      setSelectedIndex((i) => moveIndex(i, -1, count))
     } else if (e.key === 'Enter') {
-      if (selectedIndex < actions.length) runAction(actions[selectedIndex])
-      else if (shown[selectedIndex - actions.length]) go(shown[selectedIndex - actions.length])
+      // Nothing listed (or still searching) → Enter does nothing.
+      const action = actions[selectedIndex], anime = shown[selectedIndex - actions.length]
+      if (action) runAction(action)
+      else if (anime) go(anime)
     }
   }
 

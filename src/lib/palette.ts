@@ -73,6 +73,9 @@ export function continueActions(library: AnimeWithEntry[], schedule: ScheduleRow
     }))
 }
 
+/** Arrow-key movement in a list of `count` rows: stays inside 0…count-1, and is 0 for an empty list (never -1). */
+export const moveIndex = (index: number, delta: number, count: number) => Math.max(0, Math.min(index + delta, count - 1))
+
 /** Actions whose label contains the query (case-insensitive). An empty query keeps them all. */
 export function filterActions<T extends { label: string }>(actions: T[], query: string): T[] {
   const q = query.trim().toLowerCase()

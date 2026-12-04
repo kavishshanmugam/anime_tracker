@@ -3,14 +3,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import EmptyState from '@/components/EmptyState'
 import { SkeletonText } from '@/components/Skeleton'
 import { displayTitle } from '@/lib/title'
-import { wrapped, type WrappedRows, type WrappedShow } from '@/lib/stats'
+import { parseDay, wrapped, type WrappedRows, type WrappedShow } from '@/lib/stats'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-// 'YYYY-MM-DD' is a local calendar day; build the Date from its parts so it isn't shifted by the time zone.
-const fmtDay = (day: string) => {
-  const [y, m, d] = day.split('-').map(Number)
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
-}
+const fmtDay = (day: string) => parseDay(day).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
 
 function Card({ label, value, sub }: { label: string; value: React.ReactNode; sub?: React.ReactNode }) {
   return (

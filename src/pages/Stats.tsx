@@ -4,7 +4,7 @@ import EmptyState from '@/components/EmptyState'
 import { SkeletonText } from '@/components/Skeleton'
 import type { MyStatus, Anime } from '@/types'
 import { displayTitle } from '@/lib/title'
-import { dayKey, streaks } from '@/lib/stats'
+import { dayKey, parseDay, streaks } from '@/lib/stats'
 
 interface StatsData {
   totalAnime: number
@@ -67,7 +67,7 @@ function Heatmap({ data }: { data: Record<string, number> }) {
   const weeks: { date: string; count: number }[][] = []
   let week: { date: string; count: number }[] = []
   // Pad first week so day-of-week alignment is correct
-  const firstDay = new Date(cells[0].date).getDay()
+  const firstDay = parseDay(cells[0].date).getDay()
   for (let i = 0; i < firstDay; i++) week.push({ date: '', count: -1 })
   for (const cell of cells) {
     week.push(cell)
@@ -80,11 +80,13 @@ function Heatmap({ data }: { data: Record<string, number> }) {
   return (
     <div className="overflow-x-auto pb-1">
       <div className="flex gap-[3px]" style={{ minWidth: weeks.length * 13 }}>
-        {weeks.map((w, wi) => (
+        {weeks.map((w, wi) => {
+          const first = parseDay(w.find(c => c.date)?.date || '') // keys are local days
+          return (
           <div key={wi} className="flex flex-col gap-[3px]">
-            {wi > 0 && new Date(w.find(c => c.date)?.date || '').getDate() <= 7 && (
+            {wi > 0 && first.getDate() <= 7 && (
               <span className="text-[9px] text-text-3 h-3 leading-3 -mt-4">
-                {months[new Date(w.find(c => c.date)?.date || '').getMonth()]}
+                {months[first.getMonth()]}
               </span>
             )}
             {w.map((cell, ci) => (
@@ -96,7 +98,8 @@ function Heatmap({ data }: { data: Record<string, number> }) {
               />
             ))}
           </div>
-        ))}
+          )
+        })}
       </div>
     </div>
   )

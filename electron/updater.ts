@@ -69,11 +69,45 @@ export function pickInstaller(assets: unknown): Installer | null {
     const name = safeAssetName(a?.name)
     if (!name || !isAllowedDownloadUrl(a.browser_download_url)) continue
     if (!Number.isInteger(a.size) || a.size <= 0 || a.size > MAX_BYTES) continue
-    const digest = typeof a.digest === 'string' ? /^sha256:([0-9a-f]{64})$/i.exec(a.digest) : null
+    // A checksum we cannot read is not the same as no checksum: skip the asset rather than quietly verify by size only.
+    const digest = a.digest == null ? null : parseDigest(a.digest)
+    if (a.digest != null && !digest) continue
     // .href = the URL exactly as the check above parsed it, so what is fetched is what was checked.
-    return { name, url: new URL(a.browser_download_url).href, size: a.size, sha256: digest ? digest[1].toLowerCase() : null }
+    return { name, url: new URL(a.browser_download_url).href, size: a.size, sha256: digest }
   }
   return null
+}
+
+/** GitHub's asset `digest` ('sha256:<64 hex>') → lower-case hex, or null for anything else. */
+export function parseDigest(digest: unknown): string | null {
+  const m = typeof digest === 'string' ? /^sha256:([0-9a-fA-F]{64})$/.exec(digest) : null
+  return m ? m[1].toLowerCase() : null
+}
+
+/** A folder name this module created with mkdtemp ('senpai-update-' + 6 characters) — the only thing clean-up may delete. */
+export const isUpdateTempDir = (name: unknown) => typeof name === 'string' && /^senpai-update-[A-Za-z0-9]{6}$/.test(name)
+
+/** Best-effort removal of left-over download folders directly inside `tempRoot` (real folders only, never links). */
+export function removeOldDownloads(tempRoot: string): void {
+  try {
+    for (const entry of fs.readdirSync(tempRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !isUpdateTempDir(entry.name)) continue
+      try { fs.rmSync(path.join(tempRoot, entry.name), { recursive: true, force: true }) } catch { /* in use: next start */ }
+    }
+  } catch { /* no temp folder */ }
+}
+
+/** The file on disk still has the size (and SHA-256, when one is known) of the installer that was downloaded. */
+export function fileMatches(file: string, t: Pick<Installer, 'size' | 'sha256'>): boolean {
+  let fd: number | null = null
+  try {
+    fd = fs.openSync(file, 'r')
+    if (fs.fstatSync(fd).size !== t.size) return false
+    if (!t.sha256) return true
+    const hash = crypto.createHash('sha256'), buf = Buffer.alloc(1 << 20)
+    for (let n: number; (n = fs.readSync(fd, buf, 0, buf.length, null)) > 0;) hash.update(buf.subarray(0, n))
+    return hash.digest('hex') === t.sha256
+  } catch { return false } finally { if (fd !== null) try { fs.closeSync(fd) } catch { /* */ } }
 }
 
 /**
@@ -81,12 +115,22 @@ export function pickInstaller(assets: unknown): Installer | null {
  * Redirects are followed by hand so every hop is checked against isAllowedDownloadUrl; the size must match the
  * release's (which is capped at 300 MB) and so must the SHA-256 when GitHub published one.
  */
-export async function download(t: Installer, tempRoot: string, onProgress: (received: number, total: number) => void = () => {}): Promise<string> {
+export async function download(
+  t: Installer, tempRoot: string, onProgress: (received: number, total: number) => void = () => {}, cancel?: AbortSignal,
+): Promise<string> {
   const ctl = new AbortController()
   let timer = setTimeout(() => ctl.abort(), STALL_MS)
   const alive = () => { clearTimeout(timer); timer = setTimeout(() => ctl.abort(), STALL_MS) } // abort when nothing arrives for 30 s
   let dir: string | null = null, fd: number | null = null
+  // Synchronous, so that cancelling while the app quits still removes the partial file before the process ends.
+  const discard = () => {
+    if (fd !== null) { try { fs.closeSync(fd) } catch { /* */ } fd = null }
+    if (dir) { try { fs.rmSync(dir, { recursive: true, force: true }) } catch { /* */ } dir = null }
+  }
+  const onCancel = () => { ctl.abort(); discard() }
+  cancel?.addEventListener('abort', onCancel)
   try {
+    if (cancel?.aborted) throw new Error('Download cancelled')
     let url = t.url, res: Response
     for (let hop = 0; ; hop++) {
       if (hop > MAX_HOPS) throw new Error('Too many redirects')
@@ -109,6 +153,7 @@ export async function download(t: Installer, tempRoot: string, onProgress: (rece
     const hash = crypto.createHash('sha256')
     let received = 0, lastReport = 0
     for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+      if (fd === null) break // cancelled between chunks
       alive()
       received += chunk.length
       if (received > t.size) throw new Error('Download is larger than the release says')
@@ -116,16 +161,17 @@ export async function download(t: Installer, tempRoot: string, onProgress: (rece
       fs.writeSync(fd, chunk) // ponytail: sync writes of network-sized chunks; switch to a stream if the UI ever stutters
       if (Date.now() - lastReport > 200) { lastReport = Date.now(); onProgress(received, t.size) }
     }
+    if (fd === null) throw new Error('Download cancelled')
     if (received !== t.size) throw new Error('Download is incomplete')
     if (t.sha256 && hash.digest('hex') !== t.sha256) throw new Error('Download does not match the checksum GitHub published')
     fs.closeSync(fd); fd = null
     return file
   } catch (e: any) {
-    if (fd !== null) try { fs.closeSync(fd) } catch { /* */ }
-    if (dir) try { fs.rmSync(dir, { recursive: true, force: true }) } catch { /* */ }
-    throw e?.name === 'AbortError' ? new Error('Download stalled') : e
+    discard()
+    throw cancel?.aborted ? new Error('Download cancelled') : e?.name === 'AbortError' ? new Error('Download stalled') : e
   } finally {
     clearTimeout(timer)
+    cancel?.removeEventListener('abort', onCancel)
   }
 }
 
@@ -148,7 +194,9 @@ export interface UpdateState {
 
 let state: UpdateState = { current: '', latest: null, available: false, canInstall: false, notes: '', status: 'idle' }
 let installer: Installer | null = null
-let downloaded: { version: string; file: string } | null = null
+let downloaded: { version: string; file: string; installer: Installer } | null = null
+/** Set while a download runs; aborting it also deletes the partial file. */
+let cancelDownload: AbortController | null = null
 let getWindow: () => BrowserWindow | null = () => null
 
 function set(patch: Partial<UpdateState>): UpdateState {
@@ -194,8 +242,11 @@ async function install(): Promise<UpdateState> {
   try {
     if (downloaded?.version !== version || !fs.existsSync(downloaded.file)) {
       set({ status: 'downloading', message: undefined, progress: { received: 0, total: target.size } })
-      const file = await download(target, app.getPath('temp'), (received, total) => set({ progress: { received, total } }))
-      downloaded = { version, file }
+      cancelDownload = new AbortController()
+      try {
+        const file = await download(target, app.getPath('temp'), (received, total) => set({ progress: { received, total } }), cancelDownload.signal)
+        downloaded = { version, file, installer: target }
+      } finally { cancelDownload = null }
     }
     set({ status: 'ready', progress: undefined })
     const options = {
@@ -206,6 +257,13 @@ async function install(): Promise<UpdateState> {
     const win = getWindow()
     const { response } = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
     if (response !== 0) return state
+    // The file sat in the temp folder while the dialog was open (or since an earlier "Not now"): check it again
+    // right before running it. ponytail: a swap in the instant between this check and the launch is not covered.
+    if (!fileMatches(downloaded.file, downloaded.installer)) {
+      try { fs.rmSync(path.dirname(downloaded.file), { recursive: true, force: true }) } catch { /* */ }
+      downloaded = null
+      throw new Error('the downloaded installer changed on disk and was deleted. Download it again.')
+    }
     const failure = await shell.openPath(downloaded.file)
     if (failure) throw new Error(failure)
     app.quit()
@@ -221,6 +279,11 @@ export function initUpdater(win: () => BrowserWindow | null): void {
   ipcMain.handle('update:state', () => state)
   ipcMain.handle('update:check', () => check())
   ipcMain.handle('update:install', () => install())
+  // Downloads from earlier runs are never reused (what was downloaded is only remembered in memory): clear them out.
+  // (Not from a second instance on its way out: the folder could be the first instance's download in progress.)
+  if (app.hasSingleInstanceLock()) removeOldDownloads(app.getPath('temp'))
+  // Quitting mid-download: stop it and delete the partial file. (A finished installer that is about to run is not touched.)
+  app.on('before-quit', () => cancelDownload?.abort())
   // One quiet check shortly after start-up; test runs (SENPAI_NO_SOURCE_CHECKS) stay off the network.
   if (!process.env.SENPAI_NO_SOURCE_CHECKS) setTimeout(() => { check() }, 15_000)
 }

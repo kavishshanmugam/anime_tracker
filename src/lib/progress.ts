@@ -2,6 +2,7 @@
 // watching E1–3 in sub and E4+ in dub is one continuous progress, and finishing in
 // either language completes the show.
 import type { LibraryEntry } from '@/types'
+import { dayKey } from '@/lib/stats'
 
 export interface ProgressInput {
   entry: Pick<LibraryEntry, 'my_status' | 'progress' | 'started_at' | 'finished_at'> | null
@@ -13,7 +14,7 @@ export interface ProgressInput {
 /** Library fields to update after watching `episode`, or null if nothing changes. */
 export function progressAfterWatching({ entry, episode, episodesTotal, now = new Date() }: ProgressInput): Partial<LibraryEntry> | null {
   const iso = now.toISOString()
-  const day = iso.split('T')[0]
+  const day = dayKey(now) // local day, like the Stats page and the year in review
   const progress = entry?.progress ?? 0
   const finished = !!episodesTotal && episode >= episodesTotal
   // Rewatching an earlier episode doesn't move progress back.

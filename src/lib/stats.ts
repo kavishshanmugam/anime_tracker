@@ -6,6 +6,9 @@
 export const dayKey = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
+/** 'YYYY-MM-DD' → that local day at midnight. (`new Date('YYYY-MM-DD')` would be UTC midnight: the day before, west of Greenwich.) */
+export const parseDay = (day: string) => { const [y, m, d] = day.split('-').map(Number); return new Date(y, m - 1, d) }
+
 /** Calendar day → day number (days since 1970), or NaN for anything that is not a real 'YYYY-MM-DD'. */
 function dayNumber(day: string): number {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)

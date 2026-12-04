@@ -185,10 +185,13 @@ export function registerAccountHandlers() {
     save(s)
     return status()
   })
-  ipcMain.handle('accounts:syncAll', async () => {
+  // One whole-library sync at a time: a second request (palette + Settings, or a double click) joins the one already running
+  // instead of doubling the request rate.
+  let syncing: Promise<{ pushed: number } & ReturnType<typeof status>> | null = null
+  ipcMain.handle('accounts:syncAll', () => syncing ??= (async () => {
     const ids = getAllEntryAnimeIds()
     let done = 0
     for (const id of ids) { await push(id).catch(() => {}); done++; await new Promise(r => setTimeout(r, 800)) } // ~75/min, under AniList's limit
     return { pushed: done, ...status() }
-  })
+  })().finally(() => { syncing = null }))
 }

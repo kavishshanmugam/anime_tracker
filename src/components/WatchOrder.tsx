@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { dayKey } from '@/lib/stats'
 import { useNavigate } from 'react-router-dom'
 import { useLibrary } from '@/hooks/useLibrary'
 import { useToast } from '@/hooks/useToast'
@@ -40,7 +41,7 @@ export default function WatchOrder({ anilistId }: { anilistId: number }) {
   const run = async (action: 'complete' | 'drop' | 'plan') => {
     setConfirm(null)
     setBusy(action)
-    const today = new Date().toISOString().split('T')[0]
+    const today = dayKey(new Date())
     let done = 0, skipped = 0
     for (const f of selected) {
       try {

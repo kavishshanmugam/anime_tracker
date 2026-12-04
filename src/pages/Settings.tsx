@@ -435,7 +435,7 @@ function UpdatesSettings() {
         )}
       </div>
       {state.available && !state.canInstall && (
-        <p className="text-xs text-text-3">This release has no installer attached; get it from the project's GitHub releases page.</p>
+        <p className="text-xs text-text-3">This release has no installer Senpai can download and verify; get it from the project's GitHub releases page.</p>
       )}
       {state.available && state.canInstall && (
         <p className="text-xs text-text-3">

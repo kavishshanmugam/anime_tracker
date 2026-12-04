@@ -103,8 +103,15 @@ function createWindow(): void {
     return { action: 'deny' }
   })
   mainWindow.webContents.on('will-navigate', (event, url) => {
+    // The window (which has the preload API) only ever shows the app itself: its own page (the built index.html, any
+    // hash route) or, in development, another path on the exact dev-server origin. Compared as parsed URLs — a prefix
+    // test would also let "http://localhost.evil.com" or any other local file through.
     const appUrl = mainWindow?.webContents.getURL() ?? ''
-    if (url.startsWith('file:') || url.startsWith('http://localhost') || url.split('#')[0] === appUrl.split('#')[0]) return
+    if (url.split('#')[0] === appUrl.split('#')[0]) return
+    try {
+      const to = new URL(url), own = new URL(appUrl)
+      if (isDev && own.protocol === 'http:' && to.origin === own.origin) return // file: origins are "null", hence the protocol test
+    } catch { /* unparsable → blocked */ }
     event.preventDefault()
   })
 

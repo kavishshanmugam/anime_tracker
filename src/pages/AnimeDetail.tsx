@@ -1,5 +1,6 @@
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { dayKey } from '@/lib/stats'
 import { useAnimeDetail } from '@/hooks/useAnimeDetail'
 import { useToast } from '@/hooks/useToast'
 import ProgressBar from '@/components/ProgressBar'
@@ -190,10 +191,10 @@ export default function AnimeDetail() {
       const next = (entry?.progress ?? 0) + 1
       const updates: any = { progress: next, last_watched_at: new Date().toISOString() }
       if (!entry?.my_status || entry.my_status === 'plan_to_watch') updates.my_status = 'watching'
-      if (!entry?.started_at) updates.started_at = new Date().toISOString().split('T')[0]
+      if (!entry?.started_at) updates.started_at = dayKey(new Date())
       if (anime.episodes_total && next >= anime.episodes_total && anime.airing_status !== 'RELEASING') {
         updates.my_status = 'completed'
-        updates.finished_at = new Date().toISOString().split('T')[0]
+        updates.finished_at = dayKey(new Date())
       }
       await updateEntry(updates)
       if (window.api) {
@@ -213,7 +214,7 @@ export default function AnimeDetail() {
   const setWatchedUpTo = async (ep: number) => {
     if (!anime) return
     const target = Math.max(0, ep)
-    const day = new Date().toISOString().split('T')[0]
+    const day = dayKey(new Date())
     const finished = !!anime.episodes_total && target >= anime.episodes_total
     const updates: any = { progress: target, last_watched_at: new Date().toISOString() }
     if (!entry?.started_at && target > 0) updates.started_at = day
@@ -232,7 +233,7 @@ export default function AnimeDetail() {
     await updateEntry({
       my_status: 'completed' as MyStatus,
       progress: anime.episodes_total ?? entry?.progress ?? 0,
-      finished_at: new Date().toISOString().split('T')[0],
+      finished_at: dayKey(new Date()),
     })
     toast('Marked completed')
     announceCompleted(anime.id)
@@ -254,7 +255,7 @@ export default function AnimeDetail() {
       my_status: 'watching' as MyStatus,
       progress: 0,
       rewatch_count: newCount,
-      started_at: new Date().toISOString().split('T')[0],
+      started_at: dayKey(new Date()),
       finished_at: null,
     })
     toast(`Rewatch #${newCount} started`)

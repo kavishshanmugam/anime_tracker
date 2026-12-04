@@ -13,6 +13,7 @@ import { anilistPath, ensureLocal, watchPath } from '@/lib/watch'
 import { computeUpNext, nextAiringByAnime, timeUntil, type ScheduleRow } from '@/lib/upnext'
 import { useDubs } from '@/hooks/useDubs'
 import { progressAfterWatching } from '@/lib/progress'
+import { dayKey } from '@/lib/stats'
 import { getResume, loadResume } from '@/lib/resume'
 import type { AniListMedia, AnimeWithEntry } from '@/types'
 import { displayTitle } from '@/lib/title'
@@ -149,7 +150,7 @@ export default function Home() {
         toast(`Removed ${displayTitle(item)}`)
         return
       }
-      const today = new Date().toISOString().split('T')[0]
+      const today = dayKey(new Date())
       await updateEntry(item.id, status === 'completed'
         ? { my_status: 'completed', progress: item.episodes_total ?? item.entry?.progress ?? 0, finished_at: today }
         : { my_status: status })

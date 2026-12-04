@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Anime, LibraryEntry, PlayerState, ResolveResult, SkipTime } from '@/types'
 import TopNav from '@/components/TopNav'
+import { dayKey } from '@/lib/stats'
 import AudioToggle from '@/components/AudioToggle'
 import EpisodeCard from '@/components/EpisodeCard'
 import { airedFromMeta, getEpisodeFlags, getEpisodeMeta, withFlags, type EpisodeMeta } from '@/lib/episodes'
@@ -352,7 +353,7 @@ export default function Watch() {
       const now = new Date().toISOString()
       await window.api?.db.upsertLibraryEntry({
         anime_id: Number(id), my_status: 'watching', last_watched_at: now,
-        ...(entry ? {} : { source: 'in-app', progress: 0 }), ...(entry?.started_at ? {} : { started_at: now.split('T')[0] }),
+        ...(entry ? {} : { source: 'in-app', progress: 0 }), ...(entry?.started_at ? {} : { started_at: dayKey(new Date()) }),
       })
       setNotice('Added to Watching')
     } catch { /* non-fatal */ }

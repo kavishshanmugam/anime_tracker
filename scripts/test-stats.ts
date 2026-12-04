@@ -4,9 +4,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { compareVersions, isNewer, isAllowedDownloadUrl, safeAssetName, pickInstaller, download, type Installer } from '../electron/updater'
-import { dayKey, streaks, wrapped, parseGenres, type WrappedShow, type WrappedRows } from '../src/lib/stats'
-import { ACTIONS, continueActions, filterActions } from '../src/lib/palette'
+import { compareVersions, isNewer, isAllowedDownloadUrl, safeAssetName, pickInstaller, download, parseDigest, isUpdateTempDir, removeOldDownloads, fileMatches, type Installer } from '../electron/updater'
+import { progressAfterWatching } from '../src/lib/progress'
+import { dayKey, parseDay, streaks, wrapped, parseGenres, type WrappedShow, type WrappedRows } from '../src/lib/stats'
+import { ACTIONS, continueActions, filterActions, moveIndex } from '../src/lib/palette'
 import { NAV } from '../src/lib/nav'
 import type { AnimeWithEntry } from '../src/types'
 
@@ -234,8 +235,74 @@ test('pickInstaller: first usable .exe; bad host, size or name is skipped', () =
     { name: 'Senpai.Setup.exe', browser_download_url: url, size: 0 },
     { name: 'Senpai.Setup.exe', browser_download_url: url, size: 1234, digest: `sha256:${sha.toUpperCase()}` },
   ]), { name: 'Senpai.Setup.exe', url, size: 1234, sha256: sha })
-  assert.equal(pickInstaller([{ name: 'a.exe', browser_download_url: url, size: 5, digest: 'md5:abc' }])!.sha256, null)
+  // No digest → size-only verification; a digest we cannot read → the asset is not usable at all.
+  assert.equal(pickInstaller([{ name: 'a.exe', browser_download_url: url, size: 5 }])!.sha256, null)
+  assert.equal(pickInstaller([{ name: 'a.exe', browser_download_url: url, size: 5, digest: null }])!.sha256, null)
+  for (const digest of ['md5:abc', 'sha256:abc', `sha256:${sha}00`, `sha512:${sha}`, sha, '', 0, {}])
+    assert.equal(pickInstaller([{ name: 'a.exe', browser_download_url: url, size: 5, digest }]), null, String(digest))
   for (const none of [[], null, undefined, 'x', [null], [{}], [{ name: 'a.exe' }]]) assert.equal(pickInstaller(none), null)
+})
+test('parseDigest: sha256:<64 hex> only, lower-cased', () => {
+  const hex = '0123456789abcdef'.repeat(4)
+  assert.equal(parseDigest(`sha256:${hex}`), hex)
+  assert.equal(parseDigest(`sha256:${hex.toUpperCase()}`), hex)
+  for (const bad of [hex, `sha256:${hex.slice(1)}`, `sha256:${hex}0`, `sha256:${hex.slice(1)}g`, `SHA256:${hex}`, ` sha256:${hex}`, `sha256:${hex}\n`, `sha1:${hex}`, 'sha256:', '', null, undefined, 5, {}])
+    assert.equal(parseDigest(bad), null, String(bad))
+})
+test('isUpdateTempDir: only the exact mkdtemp shape', () => {
+  for (const ok of ['senpai-update-AbC123', 'senpai-update-000000']) assert.equal(isUpdateTempDir(ok), true, ok)
+  for (const bad of ['senpai-update-', 'senpai-update-abc', 'senpai-update-abc1234', 'senpai-update-abc12!', 'senpai-update-ab/123', 'senpai-update-..\\x1',
+    'xsenpai-update-AbC123', 'senpai-updates-AbC123', 'Senpai-update-AbC123', 'senpai-test-AbC123', 'senpai-update-AbC123.bak', '', null, undefined])
+    assert.equal(isUpdateTempDir(bad), false, String(bad))
+})
+test('removeOldDownloads: deletes matching folders only, directly inside the temp folder', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'senpai-test-'))
+  const old = fs.mkdtempSync(path.join(root, 'senpai-update-'))
+  fs.writeFileSync(path.join(old, 'Setup.exe'), 'x')
+  fs.mkdirSync(path.join(root, 'senpai-update-keepme-not-ours'))
+  fs.mkdirSync(path.join(root, 'other', 'senpai-update-AbC123'), { recursive: true }) // nested: not ours to touch
+  fs.writeFileSync(path.join(root, 'senpai-update-file01'), 'a file, not a folder')
+  removeOldDownloads(root)
+  assert.deepEqual(fs.readdirSync(root).sort(), ['other', 'senpai-update-file01', 'senpai-update-keepme-not-ours'])
+  assert.ok(fs.existsSync(path.join(root, 'other', 'senpai-update-AbC123')))
+  removeOldDownloads(path.join(root, 'does-not-exist')) // no throw
+  fs.rmSync(root, { recursive: true, force: true })
+})
+test('fileMatches: size and SHA-256 of the file as it is on disk now', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'senpai-test-'))
+  const file = path.join(root, 'Setup.exe'), data = Buffer.from('installer bytes')
+  const sha256 = crypto.createHash('sha256').update(data).digest('hex')
+  fs.writeFileSync(file, data)
+  assert.equal(fileMatches(file, { size: data.length, sha256 }), true)
+  assert.equal(fileMatches(file, { size: data.length, sha256: null }), true)
+  assert.equal(fileMatches(file, { size: data.length + 1, sha256 }), false)
+  fs.writeFileSync(file, Buffer.from('installer bytez')) // same size, different content
+  assert.equal(fileMatches(file, { size: data.length, sha256 }), false)
+  assert.equal(fileMatches(path.join(root, 'gone.exe'), { size: data.length, sha256 }), false)
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+console.log('\n[Local days]')
+test('parseDay is local midnight of that day; round-trips with dayKey', () => {
+  const d = parseDay('2026-03-01')
+  assert.deepEqual([d.getFullYear(), d.getMonth(), d.getDate(), d.getHours()], [2026, 2, 1, 0])
+  assert.equal(d.getDay(), 0) // 1 March 2026 is a Sunday, in every time zone
+  for (const day of ['2026-01-01', '2026-12-31', '2028-02-29']) assert.equal(dayKey(parseDay(day)), day)
+})
+test('start / finish dates written by the player are the local day', () => {
+  const lateEvening = new Date(2026, 11, 31, 23, 30), earlyMorning = new Date(2027, 0, 1, 0, 30) // local times
+  const entry = { my_status: 'watching' as const, progress: 11, started_at: null, finished_at: null }
+  const a = progressAfterWatching({ entry, episode: 12, episodesTotal: 12, now: lateEvening })!
+  assert.equal(a.finished_at, '2026-12-31'); assert.equal(a.started_at, '2026-12-31')
+  const b = progressAfterWatching({ entry, episode: 12, episodesTotal: 12, now: earlyMorning })!
+  assert.equal(b.finished_at, '2027-01-01')
+})
+
+console.log('\n[Palette keys]')
+test('moveIndex: clamps to the list, and stays 0 when the list is empty', () => {
+  assert.equal(moveIndex(0, 1, 3), 1); assert.equal(moveIndex(2, 1, 3), 2); assert.equal(moveIndex(0, -1, 3), 0); assert.equal(moveIndex(2, -1, 3), 1)
+  assert.equal(moveIndex(0, 1, 0), 0); assert.equal(moveIndex(0, -1, 0), 0) // was -1 → Enter ran "undefined"
+  assert.equal(moveIndex(5, 1, 2), 1) // list shrank under the selection
 })
 
 async function downloadTests() {
@@ -250,14 +317,14 @@ async function downloadTests() {
   const asset = (o: Partial<Installer> = {}): Installer => ({ name: 'Setup.exe', url: start, size: body.length, sha256, ...o })
   const realFetch = globalThis.fetch
   let asked: string[] = []
-  const serve = (routes: Record<string, () => Response>) => {
+  const serve = (routes: Record<string, (init?: any) => Response>) => {
     asked = []
     globalThis.fetch = (async (url: any, init: any) => {
       asked.push(String(url))
       assert.equal(init?.redirect, 'manual') // redirects must never be followed automatically
       const r = routes[String(url)]
       if (!r) throw new Error(`unexpected request to ${url}`)
-      return r()
+      return r(init)
     }) as typeof fetch
   }
   const redirect = (location: string) => () => new Response(null, { status: 302, headers: { location } })
@@ -311,6 +378,26 @@ async function downloadTests() {
   await atest('download: no published checksum → size check only', async () => {
     serve({ [start]: file() })
     fs.rmSync(path.dirname(await download(asset({ sha256: null }), root)), { recursive: true })
+  })
+  await atest('download: cancelling (app quitting) stops it and deletes the partial file straight away', async () => {
+    const cancel = new AbortController()
+    // Sends 4 bytes, then nothing; like a real response body, it fails when the request is aborted.
+    serve({ [start]: (init: any) => new Response(new ReadableStream<Uint8Array>({
+      start(c) { c.enqueue(body.subarray(0, 4)); init.signal.addEventListener('abort', () => c.error(new DOMException('aborted', 'AbortError'))) },
+    }), { status: 200 }) })
+    const running = download(asset(), root, () => {}, cancel.signal)
+    running.catch(() => {})
+    for (let i = 0; i < 100 && leftovers() === 0; i++) await new Promise(r => setTimeout(r, 10)) // wait for the folder to appear
+    assert.equal(leftovers(), 1)
+    cancel.abort()
+    assert.equal(leftovers(), 0) // synchronously, before the promise settles
+    await assert.rejects(running, /cancelled/)
+  })
+  await atest('download: already cancelled → nothing is requested', async () => {
+    serve({ [start]: file() })
+    const cancel = new AbortController(); cancel.abort()
+    await assert.rejects(download(asset(), root, () => {}, cancel.signal), /cancelled/)
+    assert.deepEqual(asked, [])
   })
   globalThis.fetch = realFetch
   fs.rmSync(root, { recursive: true, force: true })

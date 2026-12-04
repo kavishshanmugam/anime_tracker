@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from 'react'
+import { dayKey } from '@/lib/stats'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useLibrary } from '@/hooks/useLibrary'
 import { useToast } from '@/hooks/useToast'
@@ -145,7 +146,7 @@ export default function Library() {
   const runBulk = async (action: BulkAction | null) => {
     setBulkBusy(true)
     setConfirmRemove(false)
-    const today = new Date().toISOString().split('T')[0]
+    const today = dayKey(new Date())
     const ops = picked.map(item => ({ anime_id: item.id, patch: action ? bulkPatch(item, action, today, tagNames) : null }))
       .filter(o => !action || o.patch)
     const skipped = picked.length - ops.length
@@ -160,7 +161,7 @@ export default function Library() {
   }
 
   const handleMarkCompleted = async (anime: Anime & { entry: any }) => {
-    const now = new Date().toISOString().split('T')[0]
+    const now = dayKey(new Date())
     await updateEntry(anime.id, {
       my_status: 'completed' as MyStatus,
       progress: anime.episodes_total ?? anime.entry.progress,
