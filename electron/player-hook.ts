@@ -317,6 +317,11 @@ export function playerHook() {
   }
   setInterval(tick, 1000)
 
+  // Real input in this frame (for "Still watching?"). Not mousemove: the browser fires those by itself
+  // when the page moves under a resting cursor.
+  for (const ev of ['pointerdown', 'keydown', 'wheel', 'touchstart'])
+    document.addEventListener(ev, (e) => { if (e.isTrusted) S.input = true }, { capture: true, passive: true })
+
   S.state = (prefs: any, drain = true) => {
     const v = findVideo()
     if (!v) return null
@@ -329,7 +334,8 @@ export function playerHook() {
     if (prefs && prefs.flags) S.flags = prefs.flags
     bind(v)
     const exitFs = S.exitFs
-    if (drain) S.exitFs = false
+    const input = !!S.input
+    if (drain) { S.exitFs = false; S.input = false }
     const a = adapter(v)
     const levels = a ? a.levels() : []
     return {
@@ -337,7 +343,7 @@ export function playerHook() {
       height: v.videoHeight || 0, buffering: !!S.stallStart || v.readyState < 3,
       adapter: a ? a.name : null, levels: levels.map(labelOf), mode: S.mode,
       selected: a && !(S.mode === 'auto') ? S.idx : -1, playerAuto: a ? !!a.isAuto() : false,
-      exitFs, downgrades: S.downgrades, events: drain ? S.events.splice(0) : S.events.slice(),
+      exitFs, input, downgrades: S.downgrades, events: drain ? S.events.splice(0) : S.events.slice(),
       subs: (() => {
         const c = captions(v)
         const tracks = c ? c.tracks().map((t: any) => t.label) : []

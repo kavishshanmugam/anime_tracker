@@ -9,6 +9,7 @@ import { stripHtml } from '@/lib/watch'
 import { progressAfterWatching } from '@/lib/progress'
 import { clearResume, fmtTime, getResume, loadResume, setResume } from '@/lib/resume'
 import { displayTitle } from '@/lib/title'
+import { STILL_WATCHING_AFTER, bingeStep, shouldAskStillWatching } from '@/lib/player'
 import { announceCompleted } from '@/components/FinishedModal'
 
 const MAX_AUTO_SWITCHES = 3
@@ -90,6 +91,15 @@ export default function Watch() {
   const lastSaveRef = useRef(0)
   const skippedRef = useRef<Set<string>>(new Set())
   const countdownCancelledRef = useRef(false)
+  // "Still watching?": episodes auto-advanced in a row without any input (this page instance lives across episodes).
+  const bingeRef = useRef(0)
+  const [stillWatching, setStillWatching] = useState(false)
+  useEffect(() => {
+    const onInput = () => { bingeRef.current = bingeStep(bingeRef.current, 'input') }
+    const events = ['keydown', 'pointerdown', 'wheel'] as const
+    events.forEach(ev => window.addEventListener(ev, onInput, { capture: true, passive: true }))
+    return () => events.forEach(ev => window.removeEventListener(ev, onInput, { capture: true }))
+  }, [])
   useEffect(() => { loadResume().catch(() => {}) }, [])
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [onEpisodePage, setOnEpisodePage] = useState(false)
@@ -225,6 +235,7 @@ export default function Watch() {
     setSkips([])
     setNotice(null)
     setCountdown(null)
+    setStillWatching(false)
     setResumedFrom(null)
     resumeTargetRef.current = undefined
     resumeTriesRef.current = 0
@@ -315,6 +326,7 @@ export default function Watch() {
         else if (req.type === 'autoplay') savePrefs({ ...prefsRef.current, autoplay: req.value })
         else if (req.type === 'autoskip') savePrefs({ ...prefsRef.current, autoSkip: req.value })
       }
+      if (info?.input) bingeRef.current = bingeStep(bingeRef.current, 'input')
       if (!info || !info.duration) return
       const animeId = Number(id) // route param: the show's id (NOT the webview id)
 
@@ -345,22 +357,26 @@ export default function Watch() {
         setResume(animeId, epNum, info.time, info.duration)
       }
 
-      // Auto-skip intro / recap (outro is handled by autoplay below).
+      // Auto-skip intro / recap / outro. With autoplay on (and a next episode) the outro starts the countdown instead.
       const seg = skips.find(sk => info.time >= sk.startTime && info.time < sk.endTime)
-      if (seg && prefsRef.current.autoSkip && seg.type !== 'ed' && seg.type !== 'mixed-ed') {
+      const hasNextEp = !totalEps || epNum < totalEps
+      const isOutro = !!seg && (seg.type === 'ed' || seg.type === 'mixed-ed')
+      const outro = isOutro && prefsRef.current.autoSkip && prefsRef.current.autoplay && hasNextEp
+      if (seg && prefsRef.current.autoSkip && !outro) {
         const key = `${seg.type}:${seg.startTime}`
         if (!skippedRef.current.has(key)) {
           skippedRef.current.add(key)
           window.api.stream.player(webContentsId, { type: 'seek', time: seg.endTime }).catch(() => {})
-          setNotice(seg.type === 'recap' ? 'Skipped recap' : 'Skipped intro')
+          setNotice(isOutro ? 'Skipped outro' : seg.type === 'recap' ? 'Skipped recap' : 'Skipped intro')
         }
       }
       // Autoplay: start the next-episode countdown at the end (or when the outro starts, if auto-skip is on).
-      const hasNextEp = !totalEps || epNum < totalEps
-      const outro = seg && (seg.type === 'ed' || seg.type === 'mixed-ed') && prefsRef.current.autoSkip
       const ended = info.duration - info.time < 2
-      if (prefsRef.current.autoplay && hasNextEp && !countdownCancelledRef.current && (ended || outro))
-        setCountdown(c => c ?? COUNTDOWN)
+      if (prefsRef.current.autoplay && hasNextEp && !countdownCancelledRef.current && (ended || outro)) {
+        // Several episodes in a row with nobody touching anything: ask instead of playing on.
+        if (shouldAskStillWatching(bingeRef.current)) { countdownCancelledRef.current = true; setStillWatching(true) }
+        else setCountdown(c => c ?? COUNTDOWN)
+      }
       // Speed/quality picked in the in-player ⚙ menu → remember for next episodes.
       const pr = prefsRef.current
       const mode: QualityPref | null = info.mode === 'max' || info.mode === 'auto' ? info.mode : null
@@ -383,7 +399,7 @@ export default function Watch() {
   // Next-episode countdown.
   useEffect(() => {
     if (countdown == null) return
-    if (countdown <= 0) { setCountdown(null); navigateEp(epNum + 1); return }
+    if (countdown <= 0) { setCountdown(null); bingeRef.current = bingeStep(bingeRef.current, 'auto'); navigateEp(epNum + 1); return }
     const t = setTimeout(() => setCountdown(c => (c == null ? null : c - 1)), 1000)
     return () => clearTimeout(t)
   }, [countdown]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -663,6 +679,18 @@ export default function Watch() {
                   </div>
                 </div>
               )}
+              {stillWatching && hasNext && (
+                <div className="absolute bottom-16 right-6 z-40 w-80 rounded-card border border-border bg-bg-1/95 p-4 shadow-2xl backdrop-blur">
+                  <p className="text-sm font-bold text-text-1">Still watching?</p>
+                  <p className="mt-1 text-xs text-text-3">{STILL_WATCHING_AFTER} episodes played in a row, so autoplay is waiting for you.</p>
+                  <div className="mt-3 flex gap-2">
+                    <button onClick={() => { setStillWatching(false); navigateEp(epNum + 1) }}
+                      className="flex-1 rounded-[4px] bg-accent px-3 py-2 text-sm font-bold uppercase text-white hover:bg-accent-hover">▶ Keep watching</button>
+                    <button onClick={() => setStillWatching(false)}
+                      className="rounded-[4px] border border-border px-3 py-2 text-sm font-semibold text-text-2 hover:bg-bg-2">Stop</button>
+                  </div>
+                </div>
+              )}
               {resumedFrom != null && (
                 <div className="absolute left-4 top-4 z-30 flex items-center gap-2 rounded-[4px] bg-black/75 px-3 py-2 text-sm text-white backdrop-blur">
                   Resumed from {fmtTime(resumedFrom)}
@@ -671,7 +699,7 @@ export default function Watch() {
                   <button onClick={() => setResumedFrom(null)} className="px-1 text-white/60 hover:text-white">✕</button>
                 </div>
               )}
-              {nearEnd && !activeSkip && hasNext && countdown == null && (
+              {nearEnd && !activeSkip && hasNext && countdown == null && !stillWatching && (
                 <button onClick={() => navigateEp(epNum + 1)}
                   className="absolute bottom-16 right-6 z-30 rounded-[4px] bg-accent px-5 py-2.5 text-sm font-bold uppercase tracking-wide text-white shadow-lg hover:bg-accent-hover">
                   Next episode ›
@@ -756,6 +784,13 @@ export default function Watch() {
                 <button onClick={() => setMoreMenu(v => !v)} className={toolBtn}>More ▾</button>
                 {moreMenu && (
                   <div className="absolute left-0 z-40 mt-1 w-64 rounded-card border border-border bg-bg-1 p-1 shadow-2xl">
+                    <button onClick={() => savePrefs({ ...prefsRef.current, autoplay: !prefs.autoplay })} className={menuRow}
+                      title={`Counts down ${COUNTDOWN} seconds at the end, then plays the next episode`}>
+                      Autoplay next episode <span className={`text-xs font-semibold ${prefs.autoplay ? 'text-accent' : 'text-text-3'}`}>{prefs.autoplay ? 'On' : 'Off'}</span></button>
+                    <button onClick={() => savePrefs({ ...prefsRef.current, autoSkip: !prefs.autoSkip })} className={menuRow}
+                      title="Skips openings, recaps and endings when their times are known">
+                      Auto-skip intro &amp; outro <span className={`text-xs font-semibold ${prefs.autoSkip ? 'text-accent' : 'text-text-3'}`}>{prefs.autoSkip ? 'On' : 'Off'}</span></button>
+                    <div className="my-1 border-t border-border" />
                     <button onClick={() => { setMoreMenu(false); togglePip() }} className={menuRow}>Picture-in-picture <span className="text-xs text-text-3">I</span></button>
                     <button onClick={() => { setMoreMenu(false); takeScreenshot() }} className={menuRow}>Screenshot this frame <span className="text-xs text-text-3">C</span></button>
                   </div>

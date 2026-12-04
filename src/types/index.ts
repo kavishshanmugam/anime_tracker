@@ -56,6 +56,8 @@ export interface PlayerState {
   events: string[]
   /** The on-video fullscreen button was pressed while fullscreen; the app leaves video fullscreen. */
   exitFs?: boolean
+  /** You clicked / typed / scrolled inside the video frame since the last poll. */
+  input?: boolean
   /** Separate subtitle tracks in the video (empty = none / burned-in). */
   subs: { tracks: string[]; current: number; on: boolean; lang: string }
   audio: 'sub' | 'dub'

@@ -5,6 +5,7 @@ import { pngFromDataUrl, rectInTop, savePng, screenshotFileName } from '../elect
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { STILL_WATCHING_AFTER, bingeStep, shouldAskStillWatching } from '../src/lib/player'
 import { VO_CLEAR, VO_PINNED, VO_PIN_VIDEO, voListen } from '../electron/stream-resolver'
 
 let passed = 0, failed = 0
@@ -90,6 +91,27 @@ test('saving never overwrites and stays inside the folder', () => {
   assert.equal(path.dirname(c), path.join(dir, 'Senpai'))
   assert.ok(fs.readFileSync(a).equals(png))
   fs.rmSync(dir, { recursive: true, force: true })
+})
+
+console.log('still watching?')
+test('asks after 3 hands-off episodes, not before', () => {
+  assert.equal(STILL_WATCHING_AFTER, 3)
+  let n = 0
+  const asked: boolean[] = []
+  for (let ep = 0; ep < 4; ep++) { asked.push(shouldAskStillWatching(n)); n = bingeStep(n, 'auto') }
+  assert.deepEqual(asked, [false, false, false, true])
+})
+test('any input starts the count over', () => {
+  let n = bingeStep(bingeStep(0, 'auto'), 'auto')
+  n = bingeStep(n, 'input')
+  assert.equal(n, 0)
+  n = bingeStep(bingeStep(n, 'auto'), 'auto')
+  assert.equal(shouldAskStillWatching(n), false)
+  assert.equal(shouldAskStillWatching(bingeStep(n, 'auto')), true)
+})
+test('custom limit', () => {
+  assert.equal(shouldAskStillWatching(1, 1), true)
+  assert.equal(shouldAskStillWatching(0, 1), false)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)
