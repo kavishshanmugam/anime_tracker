@@ -84,16 +84,17 @@ function streamWebview(wcId: number): Electron.WebContents | null {
   return wc
 }
 
+// Only committed, live http(s) frames — scripting a frame that's mid-navigation or detached is unsafe.
+const liveFrames = (wc: Electron.WebContents) => [wc.mainFrame, ...wc.mainFrame.framesInSubtree.filter(f => f !== wc.mainFrame)]
+  .filter(f => !(f as any).detached && /^https?:/.test(f.url))
+const timed = <R>(p: Promise<R>) => Promise.race([p, new Promise<null>(r => setTimeout(() => r(null), 3000))])
+
 /** Run `script` in the first frame of the player webview that has a <video>
  *  (players usually live in cross-origin iframes the renderer can't reach). */
 async function inVideoFrame<T>(wcId: number, script: string, userGesture = false): Promise<T | null> {
   const wc = streamWebview(wcId)
   if (!wc) return null
-  // Only committed, live http(s) frames — scripting a frame that's mid-navigation or detached is unsafe.
-  const frames = [wc.mainFrame, ...wc.mainFrame.framesInSubtree.filter(f => f !== wc.mainFrame)]
-    .filter(f => !(f as any).detached && /^https?:/.test(f.url))
-  const timed = <R>(p: Promise<R>) => Promise.race([p, new Promise<null>(r => setTimeout(() => r(null), 3000))])
-  for (const f of frames) {
+  for (const f of liveFrames(wc)) {
     try {
       // Install the controller lazily if the preload didn't run in this frame.
       const has = await timed(f.executeJavaScript(
@@ -106,12 +107,78 @@ async function inVideoFrame<T>(wcId: number, script: string, userGesture = false
   return null
 }
 
+// ---- "Video only": pin whatever holds the video over the whole webview, hiding the page around it ----
+// ponytail: plain CSS pin (position:fixed + neutralised ancestor transforms). A page that keeps its player in a
+// shadow root or re-parents it constantly won't pin — then nothing is changed. Upgrade path: per-site rules.
+const VO_PIN_FN = `function(el){
+  el.setAttribute('data-senpai-vo','');
+  for (var a = el.parentElement; a && a !== document.documentElement; a = a.parentElement) a.setAttribute('data-senpai-vo-up','');
+  if (!document.getElementById('senpai-vo-style')) {
+    var s = document.createElement('style'); s.id = 'senpai-vo-style';
+    s.textContent = 'html,body{overflow:hidden!important}' +
+      '[data-senpai-vo-up]{transform:none!important;filter:none!important;backdrop-filter:none!important;perspective:none!important;contain:none!important;will-change:auto!important;z-index:2147483647!important}' +
+      '[data-senpai-vo]{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;border:0!important;z-index:2147483647!important;background:#000!important}';
+    document.documentElement.appendChild(s);
+  }
+}`
+export const VO_CLEAR = `(() => {
+  document.querySelectorAll('[data-senpai-vo],[data-senpai-vo-up]').forEach(e => { e.removeAttribute('data-senpai-vo'); e.removeAttribute('data-senpai-vo-up') })
+  const s = document.getElementById('senpai-vo-style'); if (s) s.remove()
+  return true
+})()`
+// The parent can't see into a cross-origin child frame, so the child says hello and the parent pins the <iframe> it came from.
+export const voListen = (token: string) => `(() => {
+  const pin = ${VO_PIN_FN}
+  const on = e => {
+    if (e.data !== ${JSON.stringify(token)}) return
+    const f = [...document.querySelectorAll('iframe')].find(f => f.contentWindow === e.source)
+    if (!f) return
+    removeEventListener('message', on); pin(f)
+  }
+  addEventListener('message', on); setTimeout(() => removeEventListener('message', on), 3000)
+  return true
+})()`
+export const VO_PINNED = `new Promise(r => { let n = 0; const t = setInterval(() => {
+  const ok = !!document.querySelector('[data-senpai-vo]'); if (ok || ++n > 10) { clearInterval(t); r(ok) } }, 100) })`
+export const VO_PIN_VIDEO = `(() => {
+  const v = document.querySelector('video'); if (!v) return false
+  let box = v.closest('.jwplayer, .plyr, .video-js') || v.parentElement
+  if (!box || box === document.body || box === document.documentElement) box = v
+  ;(${VO_PIN_FN})(box); return true
+})()`
+
+/** Turn "video only" on/off for the player webview. Returns whether the video is pinned now.
+ *  Fails safe: if the frame holding the video can't be found or pinned, every change is undone. */
+export async function videoOnly(wcId: number, on: boolean): Promise<boolean> {
+  const wc = streamWebview(wcId)
+  if (!wc) return false
+  const frames = liveFrames(wc)
+  const run = (f: Electron.WebFrameMain, script: string) => timed(f.executeJavaScript(script)).catch(() => null)
+  const clear = () => Promise.all(frames.map(f => run(f, VO_CLEAR)))
+  if (!on) { await clear(); return false }
+  // Cheap path for the periodic re-apply: still pinned (the pinned element is still in the page).
+  if (await run(wc.mainFrame, `!!document.querySelector('[data-senpai-vo]')`)) return true
+  await clear()
+  let frame: Electron.WebFrameMain | null = null
+  for (const f of frames) if (await run(f, `!!document.querySelector('video')`)) { frame = f; break }
+  if (!frame) return false
+  if (frame === wc.mainFrame) return !!(await run(frame, VO_PIN_VIDEO))
+  const token = `senpai-vo-${Math.random().toString(36).slice(2)}`
+  for (let c = frame; c.parent; c = c.parent) {
+    await run(c.parent, voListen(token))
+    await run(c, `(() => { parent.postMessage(${JSON.stringify(token)}, '*'); return true })()`)
+    if (!(await run(c.parent, VO_PINNED))) { await clear(); return false }
+  }
+  return true
+}
+
 type PlayerCommand =
   | { type: 'state'; prefs?: { rate?: number; mode?: 'max' | 'auto'; subs?: { on?: boolean; lang?: string }; audio?: 'sub' | 'dub'; flags?: { autoplay?: boolean; autoSkip?: boolean } } }
   | { type: 'rate'; rate: number }
   | { type: 'quality'; mode: 'max' | 'auto' | 'manual'; index?: number }
   | { type: 'seek'; time: number }
   | { type: 'fullscreen' }
+  | { type: 'videoOnly'; on: boolean }
 
 function playerScript(cmd: PlayerCommand): string | null {
   switch (cmd?.type) {
@@ -180,6 +247,7 @@ export function registerStreamHandlers(getAppState: (key: string) => string | nu
   ipcMain.handle('stream:getSkipTimes', (_ev, malId: number, ep: number, duration?: number) => fetchSkipTimes(malId, ep, duration))
 
   ipcMain.handle('stream:player', (_ev, wcId: number, cmd: PlayerCommand) => {
+    if (cmd?.type === 'videoOnly') return videoOnly(Number(wcId), cmd.on === true)
     const script = playerScript(cmd)
     // Only fullscreen (needs activation) and seek (may start playback) run as a user gesture — never the state poll.
     return script ? inVideoFrame(Number(wcId), script, cmd?.type === 'fullscreen' || cmd?.type === 'seek') : null

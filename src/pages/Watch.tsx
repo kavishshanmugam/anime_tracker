@@ -70,6 +70,20 @@ export default function Watch() {
   // Theater mode: the player takes the full width and the episode list moves underneath. Remembered.
   const [theater, setTheaterState] = useState(() => { try { return localStorage.getItem('watch_theater') === 'on' } catch { return false } })
   const toggleTheater = useCallback(() => setTheaterState(v => { try { localStorage.setItem('watch_theater', v ? 'off' : 'on') } catch { /* */ } return !v }), [])
+  // Video only: hide the site's page around the video (pinned inside the webview by the main process). Remembered.
+  const [videoOnly, setVideoOnly] = useState(() => { try { return localStorage.getItem('watch_video_only') === 'on' } catch { return false } })
+  const videoOnlyRef = useRef(videoOnly)
+  videoOnlyRef.current = videoOnly
+  const toggleVideoOnly = useCallback(async () => {
+    const on = !videoOnlyRef.current
+    setVideoOnly(on)
+    try { localStorage.setItem('watch_video_only', on ? 'on' : 'off') } catch { /* */ }
+    let wid: number | null = null
+    try { wid = webviewRef.current?.getWebContentsId() ?? null } catch { /* no webview yet */ }
+    if (wid == null) return
+    const pinned = await window.api.stream.player(wid, { type: 'videoOnly', on }).catch(() => null)
+    if (on && !pinned) setNotice("Video only: couldn't find the video on this page yet — it applies once the video loads")
+  }, [])
   const startedRef = useRef(false)
   const toggleFullscreenRef = useRef<() => void>(() => {})
   videoFsRef.current = videoFs
@@ -293,6 +307,8 @@ export default function Watch() {
         },
       }).catch(() => null)
       setPlayer(info)
+      // Re-applied every poll (a cheap no-op while pinned) so it survives episode changes and server switches.
+      if (info && videoOnlyRef.current) window.api.stream.player(webContentsId, { type: 'videoOnly', on: true }).catch(() => {})
       for (const req of info?.requests ?? []) {
         if (req.type === 'audio') changeAudio(req.value)
         else if (req.type === 'autoplay') savePrefs({ ...prefsRef.current, autoplay: req.value })
@@ -438,8 +454,9 @@ export default function Watch() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === 'INPUT') return
+      if ((e.target as HTMLElement)?.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return
       switch (e.key) {
+        case 'v': toggleVideoOnly(); break
         case 's': if (activeSkip) handleSkip(); break
         case 'f': toggleFullscreen(); break
         case 't': toggleTheater(); break
@@ -456,7 +473,7 @@ export default function Watch() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [activeSkip, isFullscreen, videoFs, id, toggleTheater, handleSkip, toggleFullscreen, navigate, navigateEp, epNum, hasNext, stepSpeed])
+  }, [activeSkip, isFullscreen, videoFs, id, toggleTheater, toggleVideoOnly, handleSkip, toggleFullscreen, navigate, navigateEp, epNum, hasNext, stepSpeed])
 
   const skipLabel = activeSkip?.type === 'op' ? 'Skip Intro'
     : activeSkip?.type === 'ed' ? 'Skip Outro'
@@ -706,6 +723,7 @@ export default function Watch() {
                 {watchMarked ? '✓ Watched' : 'Mark watched'}
               </button>
               <button onClick={toggleTheater} className={`${toolBtn} hidden lg:block ${theater ? '!border-accent !text-accent' : ''}`} title="Wide player, episodes underneath (T)">{theater ? '▭ Theater on' : '▭ Theater'}</button>
+              <button onClick={toggleVideoOnly} className={`${toolBtn} ${videoOnly ? '!border-accent !text-accent' : ''}`} title="Hide the site's page around the video (V)">{videoOnly ? '▣ Video only on' : '▣ Video only'}</button>
               <button onClick={toggleFullscreen} className={toolBtn} title="Fullscreen the video (also the ⛶ button on the video itself)">{isFullscreen || videoFs ? 'Exit fullscreen' : '⛶ Fullscreen'}</button>
               <button onClick={openInBrowser} className={toolBtn} title="Open this episode's page in your normal browser">Open in browser</button>
             </div>
@@ -739,7 +757,7 @@ export default function Watch() {
             <details className="text-xs text-text-3">
               <summary className="cursor-pointer select-none hover:text-text-1">Keyboard shortcuts</summary>
               <div className="mt-2 grid max-w-xl grid-cols-2 gap-x-6 gap-y-1 sm:grid-cols-3">
-                {[['F', 'Fullscreen'], ['T', 'Theater mode'], ['S', 'Skip intro / outro'], ['N', 'Next episode'], ['P', 'Previous episode'], ['[  ]', 'Slower / faster'], ['Esc', 'Back'], ['⚙', 'Speed & quality (on the video)']].map(([k, label]) => (
+                {[['F', 'Fullscreen'], ['T', 'Theater mode'], ['V', 'Video only'], ['S', 'Skip intro / outro'], ['N', 'Next episode'], ['P', 'Previous episode'], ['[  ]', 'Slower / faster'], ['Esc', 'Back'], ['⚙', 'Speed & quality (on the video)']].map(([k, label]) => (
                   <span key={k} className="flex items-center gap-2"><kbd className="min-w-[28px] rounded border border-border bg-bg-1 px-1.5 py-0.5 text-center font-mono text-[11px] text-text-2">{k}</kbd>{label}</span>
                 ))}
               </div>
