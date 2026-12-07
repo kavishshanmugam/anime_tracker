@@ -212,7 +212,7 @@ export interface PlayInfo {
   converting?: { video: boolean; why: string }
 }
 /** What this PC's player was found to play beyond H.264 / VP9 / AV1. */
-export interface PlayCaps { hevc: boolean; hevc10: boolean }
+export interface PlayCaps { hevc: boolean; hevc10: boolean; /** HEVC above 1080p (up to 2160p). */ uhd: boolean }
 export interface PlayFail { ok: false; reason: 'not-set' | 'no-user' | 'unmatched' | 'absent' | 'unsupported' | 'error'; message: string; itemId?: string }
 export type ServerConfigView = Record<ServerName, ServerServiceView | null>
 export interface ServerFail { ok: false; reason: 'not-set' | 'unreachable' | 'bad-key' | 'not-app' | 'not-found' | 'rejected' | 'exists' | 'bad-response'; message: string }
@@ -252,6 +252,10 @@ export interface ServerRemoveOption { scope: 'movie' | 'season' | 'series'; seas
 export interface ServerCleanSettings { on: boolean; days: number; keepScored: boolean }
 export interface ServerCleanView {
   settings: ServerCleanSettings; configured: boolean; batch: number; keepScore: number
+  /** It was switched on for other servers than the ones set up now: off until switched on again. */
+  paused: boolean
+  /** While on: the earliest time of the next run (null = at the next hourly check). */
+  nextRun: string | null
   log: { title: string; what: string; size: number; at: string }[]
   /** What the next run would remove (also while it is switched off), and how many more would follow later. */
   preview: { title: string; what: string; size: number; watchedAt: string }[]; more: number
@@ -494,7 +498,9 @@ export interface ElectronAPI {
     /** A series already in Sonarr: watch for these seasons too and search for them. */
     moreSeasons: (animeId: number, seasons: number[]) => Promise<{ ok: true; message: string } | ServerFail>
     /** What "Remove from server" can delete, as the server has it now. */
-    removePlan: (animeId: number) => Promise<{ ok: true; service: 'sonarr' | 'radarr'; title: string; options: ServerRemoveOption[] } | ServerFail>
+    removePlan: (animeId: number) => Promise<{ ok: true; service: 'sonarr' | 'radarr'; title: string; options: ServerRemoveOption[]; /** A download of it is in the queue. */ downloading?: boolean } | ServerFail>
+    /** The automatic clean-up removed these from the server (or left a season switched off with its files). Returns the unsubscribe. */
+    onCleaned: (callback: (removed: { title: string; what: string; size: number; at: string }[]) => void) => () => void
     /** Delete from the server (files included). Cannot be undone; the library entry is not touched. */
     remove: (animeId: number, scope: 'movie' | 'season' | 'series', season?: number) => Promise<{ ok: true; message: string } | ServerFail>
     /** Removing watched titles automatically: settings, the log and what it would remove now. */

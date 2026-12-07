@@ -74,16 +74,18 @@ let caps: Promise<PlayCaps> | null = null
  * Anything that cannot be asked counts as "no".
  */
 export const playCaps = (): Promise<PlayCaps> => caps ??= (async () => {
-  const plays = async (codec: string) => {
+  // The size asked about is the size the server is then told (main: hevcConditions): 1080p, and 2160p when that plays too.
+  const plays = async (codec: string, width = 1920, height = 1080) => {
     const contentType = `video/mp4; codecs="${codec}"`
-    try { return (await navigator.mediaCapabilities.decodingInfo({ type: 'file', video: { contentType, width: 1920, height: 1080, bitrate: 10_000_000, framerate: 30 } })).supported === true }
-    catch { try { return document.createElement('video').canPlayType(contentType) === 'probably' } catch { return false } }
+    try { return (await navigator.mediaCapabilities.decodingInfo({ type: 'file', video: { contentType, width, height, bitrate: width > 1920 ? 40_000_000 : 10_000_000, framerate: 30 } })).supported === true }
+    // ponytail: canPlayType knows no picture size, so 4K is not claimed on this path
+    catch { try { return width <= 1920 && document.createElement('video').canPlayType(contentType) === 'probably' } catch { return false } }
   }
-  const hevc = await plays('hvc1.1.6.L120.90')
-  return { hevc, hevc10: hevc && await plays('hvc1.2.4.L120.90') }
+  const hevc = await plays('hvc1.1.6.L120.90'), hevc10 = hevc && await plays('hvc1.2.4.L120.90')
+  return { hevc, hevc10, uhd: hevc && await plays(hevc10 ? 'hvc1.2.4.L153.B0' : 'hvc1.1.6.L153.B0', 3840, 2160) }
 })()
-/** "H.264, VP9, AV1, HEVC, HEVC 10-bit" */
-export const capsText = (c: PlayCaps): string => ['H.264', 'VP9', 'AV1', ...(c.hevc ? ['HEVC (H.265)'] : []), ...(c.hevc10 ? ['HEVC 10-bit'] : [])].join(', ')
+/** "H.264, VP9, AV1, HEVC (H.265), HEVC 10-bit, HEVC 4K" */
+export const capsText = (c: PlayCaps): string => ['H.264', 'VP9', 'AV1', ...(c.hevc ? [`HEVC (H.265)${c.uhd ? '' : ' up to 1080p'}`] : []), ...(c.hevc10 ? ['HEVC 10-bit'] : []), ...(c.uhd ? ['HEVC 4K'] : [])].join(', ')
 
 /** Bytes → "0.5 GB" / "120 GB" / "2 TB". */
 export function fmtBytes(n: number): string {

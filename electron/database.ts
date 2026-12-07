@@ -313,14 +313,22 @@ export function getServerRows(ids: number[]): any[] {
   }
   return out
 }
-/** What the auto-clean rule reads: the library titles that are being watched or are finished, and every watch event. */
+/**
+ * What the auto-clean rule reads: EVERY library entry (the rule itself keeps to Watching / Completed; the others are
+ * needed to see which entries share a season of the server's series), with its progress, and every watch event.
+ */
 export function getCleanRows(): any[] {
-  return query(`SELECT a.id, a.title, a.title_en, a.media_type, a.format, a.tmdb_id, a.tvdb_id, a.tvdb_season, a.airing_status, a.episodes_total, le.my_status, le.my_score
-    FROM library_entry le JOIN anime a ON a.id = le.anime_id WHERE le.my_status IN ('watching', 'completed')`)
+  return query(`SELECT a.id, a.title, a.title_en, a.media_type, a.format, a.tmdb_id, a.tvdb_id, a.tvdb_season, a.airing_status, a.episodes_total,
+    le.my_status, le.my_score, le.progress, le.rewatch_count, le.started_at
+    FROM library_entry le JOIN anime a ON a.id = le.anime_id`)
 }
-/** The titles of the OTHER library entries that are the same TheTVDB series (the other seasons of an anime, as the list has them). */
-export function getSeriesMates(tvdbId: number, exceptId: number): string[] {
-  return query('SELECT a.title FROM library_entry le JOIN anime a ON a.id = le.anime_id WHERE a.tvdb_id = ? AND a.id != ? ORDER BY a.id LIMIT 50', [tvdbId, exceptId]).map((r: any) => String(r.title))
+/**
+ * The titles of the OTHER library entries that are the same TheTVDB series (the other seasons of an anime, as the
+ * list has them); with `season`, only those saved as that same season of it (entries that share one season).
+ */
+export function getSeriesMates(tvdbId: number, exceptId: number, season?: number): string[] {
+  return query(`SELECT a.title FROM library_entry le JOIN anime a ON a.id = le.anime_id WHERE a.tvdb_id = ? AND a.id != ?${season === undefined ? '' : ' AND a.tvdb_season = ?'} ORDER BY a.id LIMIT 50`,
+    season === undefined ? [tvdbId, exceptId] : [tvdbId, exceptId, season]).map((r: any) => String(r.title))
 }
 export function getWatchEvents():{ anime_id: number; episode: number; watched_at: string | null }[] { return query('SELECT anime_id, episode, watched_at FROM watch_event') }
 export function findTmdbRow(type: string, tmdbId: number): any | null { return query('SELECT * FROM anime WHERE media_type = ? AND tmdb_id = ?', [type, tmdbId])[0] ?? null }
@@ -702,6 +710,9 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
       db.run('ROLLBACK')
       throw e
     }
+    // A backup file brings watch history and progress with it, and the automatic clean-up of the home server decides
+    // by those: it stays away for a day after an import (its "last run" is now), so there is time to look at the preview.
+    if (count) run('INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)', [CLEAN_RAN_STATE, String(Date.now())])
     save()
     return { imported: count }
   })

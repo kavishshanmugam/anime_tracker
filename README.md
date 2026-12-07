@@ -211,30 +211,46 @@ How big the files are — quality profile, size limits — is set in Sonarr / Ra
   not say, it reads *space unknown*. It never stops a request.
 - **Seasons.** *Get this* for a series lists its seasons with checkboxes. A TV show starts with every regular season
   ticked (specials not); an anime entry with its own season only. Only ticked seasons are watched for and searched.
-  *Also get new episodes as they air* appears for titles still coming out: off means seasons that start later are
-  not picked up (episodes still to come in a ticked season arrive either way). Nothing downloads by itself other
-  than what you ticked and, with that box on, new episodes. Choosing seasons needs **Sonarr v4 or newer**: with
-  Sonarr 3 the confirmation says so and the whole series is added, as before.
+  *Also get new episodes as they air, including future seasons* appears for titles still coming out (ticked for a
+  TV show, not ticked for an anime entry): on means every season that starts later is downloaded too; off means
+  only the ticked seasons (episodes still to come in a ticked season arrive either way). Nothing downloads by
+  itself other than what you ticked and, with that box on, new episodes. Choosing seasons needs **Sonarr v4 or
+  newer**: with Sonarr 3 the confirmation says so and the whole series is added, as before.
 - **Get more seasons** — for a series already on the server: tick the seasons to add; Sonarr starts watching for
-  them and searches each.
+  them and searches each. If the series was switched off in Sonarr, it is switched on with only the seasons you
+  ticked — the others are switched off, and the confirmation says so.
 - **Remove from server** — on the title's page. It asks the server what is there and shows the number of files and
   their size before anything happens; the delete button is never the preselected one. A movie is deleted in Radarr
   with its file. A TV show: one season (its files are deleted and Sonarr stops watching for it) or the whole show.
   An anime entry: its own season; the whole series is a separate choice that names the other entries of your list
-  whose files would go too. It cannot be undone. Your list, progress and history are never touched.
-- **Remove watched titles automatically** — Settings → Home server → Disk space. **Off by default.** When on, about
+  whose files would go too; a season that other entries of your list share is marked the same way. If a download
+  of the title is in progress the dialog says so (it would be imported again). It cannot be undone. Your list,
+  progress and history are never touched.
+- **Remove watched titles automatically** — Settings → Home server → Disk space. **Off by default.** Switching it
+  on shows what would be removed and asks you to confirm; the **first run is 24 hours later**. From then on, about
   once a day while Senpai is open (never more often than every 24 hours), it deletes from the server:
-  - a **movie** whose entry is Completed and whose last watch is at least N days old (default 14);
-  - a **season** of which every episode has been watched in Senpai, the newest of those watches at least N days old.
+  - a **movie** whose entry is Completed, with its progress at watched, and whose last watch is at least N days old
+    (default 14);
+  - a **season** your progress has passed (Watching or Completed) and of which every episode has a watch in Senpai,
+    the newest at least N days old.
 
-  It never removes: a title that is not in your list or is not Watching / Completed; a title you scored 8 or higher
-  (unless you untick that); anything with a download in the queue; the **latest season of a TV show** that is not
-  finished or cancelled; an **anime entry that has not finished airing**, or whose season is not known, or whose
-  season on the server holds a different number of episodes than the entry (it may be shared with another entry);
-  any season Senpai and the server count differently; a whole series at once; and never more than **5 things per
-  run**. If a server does not answer, nothing is removed that time. Every removal is listed under the switch, and
-  *Would remove now* shows what the next run would take — also while the switch is off, so you can check first.
-  These settings are not part of a backup file: restoring a backup never switches removing on.
+  Your **progress** decides, not only the history: a title you are **rewatching**, or marked unwatched again, or
+  that is one episode short, is kept. It never removes: a title that is not in your list or is not Watching /
+  Completed; a title you scored 8 or higher (unless you untick that); anything with a download in the queue, or
+  anything at all while the queue cannot be read in full; the **latest season of a TV show** that is not finished
+  or cancelled; an **anime entry that has not finished airing** or whose season is not known; a **season several
+  entries of your list share**, unless every one of them qualifies (and none is scored 8 or higher) and together
+  they are exactly the season on the server; any season Senpai and the server count differently; a whole series at
+  once; and never more than **5 things per run**. If a server does not answer, nothing is removed that time. Just
+  before each delete the server is asked again, and if the title there is no longer the one that was judged,
+  nothing is deleted.
+
+  The switch holds for the Sonarr / Radarr addresses it was switched on for: change, add or remove one and it is
+  **paused** — nothing is removed until you switch it on again. After a backup file is restored nothing is removed
+  for 24 hours. **You are told what was removed**: a message and an entry under the bell when a run removed
+  something, and every removal is listed under the switch (also a season that could only be switched off, its
+  files left). *Would remove now* shows what the next run would take — also while the switch is off. These
+  settings are not part of a backup file: restoring a backup never switches removing on.
 
 Not tried against a real Sonarr / Radarr: the requests follow their published API (v3) and source, and the name of
 the per-season search command (`SeasonSearch`) follows Sonarr's naming convention.
@@ -268,9 +284,10 @@ Jellyfin library needs its usual metadata (TMDB / TheTVDB ids on the items), whi
   AAC, MP3, Opus or FLAC audio; WebM with VP8, VP9 or AV1 video and Opus or Vorbis audio (a WebM with any other
   audio is converted).
 - **HEVC / H.265 (x265)** — also directly, in MP4 / MKV, **when this PC can play it**: Senpai asks the player once
-  whether it decodes HEVC, and 10-bit HEVC, and tells Jellyfin only what it can. That depends on this PC's graphics
-  hardware (the player has no software HEVC decoder), not on the server. Settings → Home server → Jellyfin shows
-  the result: *This PC plays: H.264, VP9, AV1, HEVC (H.265), HEVC 10-bit*.
+  whether it decodes HEVC (Main profile), 10-bit HEVC (Main 10), and HEVC at 4K, and tells Jellyfin only that:
+  an HEVC file of another profile, or larger than what was checked (1080p, or 2160p), is converted. That depends
+  on this PC's graphics hardware (the player has no software HEVC decoder), not on the server. Settings → Home
+  server → Jellyfin shows the result: *This PC plays: H.264, VP9, AV1, HEVC (H.265), HEVC 10-bit, HEVC 4K*.
 - **Sound the player cannot play** — AC3 / E-AC3 / DTS / TrueHD, or an audio track other than the default — with
   a picture it can: Jellyfin sends the picture as it is and converts only the sound (to stereo AAC). That is light
   work even for an old server. The player says so in a small line.
@@ -281,6 +298,7 @@ Jellyfin library needs its usual metadata (TMDB / TheTVDB ids on the items), whi
   releases: a quality profile / custom format in Sonarr / Radarr can require them.
 - Converting needs transcoding to be allowed for the user in Jellyfin. If a file that should play directly does
   not, Senpai asks for a converted stream by itself — once; for an HEVC file that means a real conversion to H.264.
+  The same happens when a stream with the picture passed through (only the sound converted) does not play.
 - If Jellyfin can offer neither, the player says *This file needs a format this player can't handle* and offers
   **Open in Jellyfin** (its web player in your browser).
 

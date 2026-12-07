@@ -70,7 +70,7 @@ export default function ServerBlock({ anime, onEpisodes }: { anime: Anime; onEpi
       window.api.server.plan(id).catch(() => failed).then(p => {
         if (shownId.current !== id) return
         setPlan(p)
-        if (p.ok) { setTicked(new Set(p.seasons?.filter(s => s.ticked).map(s => s.season))); setFuture(!!p.releasing) }
+        if (p.ok) { setTicked(new Set(p.seasons?.filter(s => s.ticked).map(s => s.season))); setFuture(!!p.releasing && kind !== 'anime') } // an anime entry is one season: later seasons are other entries, so not by default
       })
     }
   }, [panel, anime.id]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -175,8 +175,8 @@ export default function ServerBlock({ anime, onEpisodes }: { anime: Anime; onEpi
               {plan.releasing && (
                 <label className="flex items-center gap-1.5 text-xs text-text-1">
                   <input type="checkbox" className="h-3.5 w-3.5 accent-accent" checked={future} disabled={busy} onChange={e => setFuture(e.target.checked)} />
-                  Also get new episodes as they air
-                  <span className="text-text-3">(off: seasons that start later are not picked up; episodes still to come in a ticked season arrive either way)</span>
+                  Also get new episodes as they air, including future seasons
+                  <span className="text-text-3">(on: every season that starts later is downloaded too; off: only the ticked seasons, whose episodes still to come arrive either way)</span>
                 </label>
               )}
             </>)}
@@ -231,9 +231,10 @@ export default function ServerBlock({ anime, onEpisodes }: { anime: Anime; onEpi
               <p className="text-xs font-semibold text-status-onhold">
                 {option.scope === 'series'
                   ? `The series on the server is shared by the seasons in your list: their files are deleted too${option.others?.length ? ` — ${option.others.join(', ')}` : ''}.`
-                  : 'This season on the server holds more episodes than this entry: it is shared with another entry of your list, whose files are deleted too.'}
+                  : `This season on the server is — or may be — shared with another entry of your list, whose files are deleted too${option.others?.length ? ` — ${option.others.join(', ')}` : ''}.`}
               </p>
             )}
+            {removal.downloading && <p className="text-xs font-semibold text-status-onhold">A download of this title is in progress — when it finishes it will be imported again. Remove it from the queue in {name} if you do not want that.</p>}
             <p className="text-xs text-text-3">Your Senpai list, progress and history are not changed.</p>
           </>)}
           <div className="flex gap-2">

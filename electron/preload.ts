@@ -120,6 +120,11 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.on('server:changed', fn)
       return () => { ipcRenderer.removeListener('server:changed', fn) }
     },
+    onCleaned: (callback: (removed: unknown) => void) => {
+      const fn = (_e: unknown, removed: unknown) => callback(removed)
+      ipcRenderer.on('server:cleaned', fn)
+      return () => { ipcRenderer.removeListener('server:cleaned', fn) }
+    },
   },
   play: {
     users: () => ipcRenderer.invoke('play:users'),

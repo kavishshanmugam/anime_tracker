@@ -190,8 +190,10 @@ app.whenReady().then(async () => {
   // app is open. runClean does nothing (and asks nothing) unless it is switched on in Settings, a server is set up
   // and its last run (saved) was a day or more ago.
   const { runClean } = registerSpaceHandlers(servers, { handle: (channel, fn) => ipcMain.handle(channel, fn) })
-  setTimeout(() => { runClean().catch(() => {}) }, 2 * 60_000)
-  setInterval(() => { runClean().catch(() => {}) }, 3_600_000)
+  // What a run removed is told to the window (a toast and a notification): nothing is deleted without being said.
+  const clean = () => { runClean().then(list => { if (list.length) mainWindow?.webContents.send('server:cleaned', list) }).catch(() => {}) }
+  setTimeout(clean, 2 * 60_000)
+  setInterval(clean, 3_600_000)
   // Playing from Jellyfin: the app window's <video> asks for key-less stream addresses, and the key is added here, as a
   // header, only to a media request of that window for a video stream on exactly the saved Jellyfin address
   // (streamHeaders: the whole rule, with its tests). The player webviews live in their own session and never pass through this.

@@ -10,7 +10,7 @@ import { announceCompleted } from '@/components/FinishedModal'
 import { airedFromMeta, airedKnown, getEpisodeMeta, nextIsOut, type EpisodeMeta } from '@/lib/episodes'
 import { completionTotal, isAnime, mediaTypeOf } from '@/lib/media'
 import { latestAired, type ScheduleRow } from '@/lib/upnext'
-import { STARTED_AFTER, isWatched, resumeDone } from '@/lib/player'
+import { STARTED_AFTER, isWatched, resumeDone, retryConverted } from '@/lib/player'
 import { playCaps } from '@/lib/server'
 import { recordStarted, recordWatched } from '@/lib/progress'
 import { useToast } from '@/hooks/useToast'
@@ -246,8 +246,8 @@ export default function Play() {
   const onError = () => {
     const i = live.current
     if (!i || asking.current) return // nothing playing, or the stream that failed is the one being replaced
-    // The file as it is did not play here after all: ask the server to convert it, once.
-    if (i.mode === 'direct' && !convert.current) { convert.current = true; open(pos.current); return }
+    // The file's own picture did not play here after all (as it is, or copied into a stream): ask the server to convert it, once.
+    if (retryConverted(i, convert.current)) { convert.current = true; open(pos.current); return }
     report('stop') // the server's session and conversion are ended before the stream is given up
     live.current = null
     setInfo({ ok: false, reason: 'unsupported', message: "This file needs a format this player can't handle", itemId: i.itemId })

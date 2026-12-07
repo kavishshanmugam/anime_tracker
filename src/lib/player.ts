@@ -9,6 +9,15 @@ export const isWatched = (time: number, duration: number): boolean => duration >
 export const RESUME_DONE_AT = 0.92
 export const resumeDone = (time: number, duration: number): boolean => duration > 0 && time / duration > RESUME_DONE_AT
 /** Seconds an episode has to have played before a title you had not started becomes Watching (both players). */
+/**
+ * Home-server player: a stream failed in <video> — is the server asked once more, for a real conversion?
+ * Yes when what failed still carried the file's own picture: the file as it is, or a converted stream in which the
+ * video was only copied (HEVC with AC3 sound, say — if this PC cannot decode that HEVC after all, it has to be
+ * converted). No when the picture was already converted, or when this was tried before.
+ */
+export const retryConverted = (stream: { mode: 'direct' | 'transcode'; converting?: { video: boolean } }, tried: boolean): boolean =>
+  !tried && (stream.mode === 'direct' || stream.converting?.video === false)
+
 export const STARTED_AFTER = 20
 
 // ---------- "Still watching?" ----------

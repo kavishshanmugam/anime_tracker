@@ -457,6 +457,15 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
     /** ponytail: the first 200 downloads only; page through `totalRecords` if a queue ever gets longer. */
     queue: (svc: 'sonarr' | 'radarr') => cached(`${svc}:queue`, 10_000, async () =>
       mapQueue(await call(svc, '/api/v3/queue', { query: { page: 1, pageSize: 200, ...(svc === 'sonarr' ? { includeSeries: true, includeEpisode: true } : { includeMovie: true }) } }), svc)),
+    /**
+     * The WHOLE queue, asked now, or an error: for deciding what may be deleted. A queue longer than one page (200) is
+     * not known in full, and "not known" must never read as "not downloading".
+     */
+    queueAll: async (svc: 'sonarr' | 'radarr'): Promise<QueueItem[]> => {
+      const raw = await call(svc, '/api/v3/queue', { query: { page: 1, pageSize: 200, ...(svc === 'sonarr' ? { includeSeries: true, includeEpisode: true } : { includeMovie: true }) } })
+      if (!Array.isArray(raw?.records) || (int(raw.totalRecords, 0, 1e9) ?? 0) > raw.records.length || raw.records.length > 200) throw new ServerError('bad-response', `${NAME[svc]}'s download queue is too long to read in full`)
+      return mapQueue(raw, svc)
+    },
     /** Sonarr's own description of a TVDB series (never remembered): what an add sends back, and the seasons to choose from. `id` is set when it is already in Sonarr. */
     lookupSeries: async (tvdbId: number): Promise<any> => {
       const found = rows(await call('sonarr', '/api/v3/series/lookup', { query: { term: `tvdb:${tvdbId}` } }), 'Sonarr').find(s => s?.tvdbId === tvdbId)
@@ -789,7 +798,8 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
         const seasons: number[] = o?.seasons === undefined ? choices.filter(s => s.ticked).map(s => s.season) : Array.isArray(o.seasons) ? [...new Set<number>(o.seasons.slice(0, 500))] : [NaN]
         if (seasons.some(n => !choices.some(s => s.season === n))) throw new ServerError('rejected', 'That is not a season of this series')
         if (!seasons.length) throw new ServerError('rejected', 'Pick the seasons to get first')
-        const future = isReleasing(row, found) && o?.future !== false
+        // "New episodes" includes every later season: asked for by default for a TV show, only when ticked for an anime entry (its later seasons are other entries).
+        const future = isReleasing(row, found) && (anime ? o?.future === true : o?.future !== false)
         title = (await api.addSeries(found, { anime, root, profile: c.profile, seasons, future })).title
         what = `season${seasons.length === 1 ? '' : 's'} ${seasons.sort((a, b) => a - b).map(n => n || 'specials').join(', ')}`
       }

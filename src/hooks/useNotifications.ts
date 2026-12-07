@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 
 export interface AppNotification {
   id: string
-  type: 'new_episode' | 'sequel' | 'dub'
+  type: 'new_episode' | 'sequel' | 'dub' | 'server'
   title: string
   body: string
   animeId?: number

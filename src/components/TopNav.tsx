@@ -9,6 +9,8 @@ import { Avatar } from './ProfileSettings'
 
 import { NAV } from '@/lib/nav'
 import { useUpdate } from '@/hooks/useUpdate'
+import { useToast } from '@/hooks/useToast'
+import { fmtBytes } from '@/lib/server'
 
 export { NAV }
 // Airing sync runs once per app session (TopNav mounts on several pages).
@@ -42,6 +44,7 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
   const close = () => setMenu(null)
   const profile = useProfile()
   const update = useUpdate()
+  const { toast } = useToast()
   const bellRef = useOutside(menu === 'bell', close)
 
   useEffect(close, [location.pathname])
@@ -79,6 +82,14 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
     // Re-sync every 3 hours so newly announced / delayed episodes are picked up while the app stays open.
     setInterval(run, 3 * 3_600_000) // app-lifetime timer; started once
   }, [addNotification])
+
+  // The automatic clean-up of the home server removed something: said at once, and kept in the notifications.
+  useEffect(() => window.api?.server.onCleaned(removed => {
+    if (!Array.isArray(removed) || !removed.length) return
+    const body = removed.map(r => `${r.title} — ${r.what}${r.size ? ` (${fmtBytes(r.size)})` : ''}`).join('; ')
+    toast(`Removed from your home server: ${body}`)
+    addNotification({ type: 'server', title: `Removed from your home server (${new Date().toLocaleString()})`, body })
+  }), [addNotification, toast])
 
   const link = (active: boolean) =>
     `relative flex h-full shrink-0 items-center whitespace-nowrap px-3 xl:px-4 text-sm font-semibold transition-colors ${active ? 'text-text-1' : 'text-text-2 hover:text-text-1'}

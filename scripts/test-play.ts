@@ -12,7 +12,7 @@ import { deviceId, jellyfinAuth, loadConfig, registerServerHandlers, saveService
 import { DEVICE_PROFILE, WATCHED_AT as MAIN_WATCHED_AT, checkCaps, checkReport, conversion, deviceProfile, chooseStream, findEpisode, guid, mapJfEpisodes, mapLibrary, mapTracks, mapUsers, pickUser, registerPlayHandlers, reportBody, resumeChoice, streamAuth, streamHeaders, webUrl } from '../electron/jellyfin-play'
 import { airedCount, airedKnown, nextIsOut } from '../src/lib/episodes'
 import { completionTotal } from '../src/lib/media'
-import { RESUME_DONE_AT, STARTED_AFTER, WATCHED_AT, isWatched, resumeDone } from '../src/lib/player'
+import { RESUME_DONE_AT, STARTED_AFTER, WATCHED_AT, isWatched, resumeDone, retryConverted } from '../src/lib/player'
 import { recordStarted, recordWatched } from '../src/lib/progress'
 import { checkLocal, hasLocal, serverConfigChanged } from '../src/lib/server'
 import { missingFileRoute, watchPath } from '../src/lib/watch'
@@ -145,26 +145,43 @@ async function pure() {
     assert.ok(!JSON.stringify(DEVICE_PROFILE).includes('hevc'))
   })
   await test('the profile for what this PC plays: HEVC in direct play AND in the conversion\'s copy list only when it plays here; 10-bit only when that does', () => {
-    const of = (caps: any) => { const p = deviceProfile(checkCaps(caps)); return [p.DirectPlayProfiles[0].VideoCodec, p.TranscodingProfiles[0].VideoCodec, p.CodecProfiles.find(c => c.Codec === 'hevc')?.Conditions[0].Value ?? null] }
-    assert.deepEqual(of({ hevc: false, hevc10: false }), ['h264,vp9,av1', 'h264', null])
-    assert.deepEqual(of({ hevc: true, hevc10: false }), ['h264,hevc,vp9,av1', 'h264,hevc', '8'])
-    assert.deepEqual(of({ hevc: true, hevc10: true }), ['h264,hevc,vp9,av1', 'h264,hevc', '10'])
+    const of = (caps: any) => { const p = deviceProfile(checkCaps(caps)); return [p.DirectPlayProfiles[0].VideoCodec, p.TranscodingProfiles[0].VideoCodec, p.CodecProfiles.find(c => c.Codec === 'hevc')?.Conditions.find(c => c.Property === 'VideoBitDepth')!.Value ?? null] }
+    assert.deepEqual(of({ hevc: false, hevc10: false, uhd: false }), ['h264,vp9,av1', 'h264', null])
+    assert.deepEqual(of({ hevc: true, hevc10: false, uhd: false }), ['h264,hevc,vp9,av1', 'h264,hevc', '8'])
+    assert.deepEqual(of({ hevc: true, hevc10: true, uhd: false }), ['h264,hevc,vp9,av1', 'h264,hevc', '10'])
     assert.deepEqual(of({ hevc: false, hevc10: true }), ['h264,vp9,av1', 'h264', null]) // 10-bit without HEVC is nothing
     assert.deepEqual(deviceProfile(checkCaps(null)), DEVICE_PROFILE)
     // h264 is first in every list: it is what a real conversion produces. webm never carries HEVC. Still one progressive mp4.
-    for (const caps of [{ hevc: true, hevc10: true }, { hevc: true, hevc10: false }]) {
+    for (const caps of [{ hevc: true, hevc10: true, uhd: false }, { hevc: true, hevc10: false, uhd: false }]) {
       const p = deviceProfile(caps)
       assert.deepEqual([p.TranscodingProfiles.length, p.TranscodingProfiles[0].VideoCodec.split(',')[0], p.TranscodingProfiles[0].Container, p.TranscodingProfiles[0].Protocol, p.DirectPlayProfiles[1].VideoCodec, p.CodecProfiles[0]], [1, 'h264', 'mp4', 'http', 'vp8,vp9,av1', DEVICE_PROFILE.CodecProfiles[0]])
     }
   })
   await test('capabilities from the renderer are checked: only an exact `true` counts', () => {
-    for (const bad of [null, undefined, 'x', 1, [], {}, { hevc: 'true', hevc10: 'true' }, { hevc: 1, hevc10: 1 }, { hevc: { a: 1 } }, { hevc10: true }]) assert.deepEqual(checkCaps(bad), { hevc: false, hevc10: false }, JSON.stringify(bad))
-    assert.deepEqual([checkCaps({ hevc: true }), checkCaps({ hevc: true, hevc10: true, extra: 'x' })], [{ hevc: true, hevc10: false }, { hevc: true, hevc10: true }])
+    for (const bad of [null, undefined, 'x', 1, [], {}, { hevc: 'true', hevc10: 'true' }, { hevc: 1, hevc10: 1 }, { hevc: { a: 1 } }, { hevc10: true }]) assert.deepEqual(checkCaps(bad), { hevc: false, hevc10: false, uhd: false }, JSON.stringify(bad))
+    assert.deepEqual([checkCaps({ hevc: true }), checkCaps({ hevc: true, hevc10: true, extra: 'x' })], [{ hevc: true, hevc10: false, uhd: false }, { hevc: true, hevc10: true, uhd: false }])
+    assert.deepEqual([checkCaps({ hevc: true, uhd: true }).uhd, checkCaps({ uhd: true }).uhd, checkCaps({ hevc: true, uhd: 'yes' }).uhd], [true, false, false])
+  })
+  await test('HEVC is claimed exactly as far as it was probed: profile Main (Main 10 only with 10-bit), that bit depth, 1080p — 2160p only when that was probed', () => {
+    const cond = (caps: any) => Object.fromEntries(deviceProfile(checkCaps(caps)).CodecProfiles.find(c => c.Codec === 'hevc')!.Conditions.map(c => [c.Property, `${c.Condition} ${c.Value}`]))
+    assert.deepEqual(cond({ hevc: true }), { VideoProfile: 'EqualsAny main', VideoBitDepth: 'LessThanEqual 8', Width: 'LessThanEqual 1920', Height: 'LessThanEqual 1080' })
+    assert.deepEqual(cond({ hevc: true, hevc10: true }), { VideoProfile: 'EqualsAny main|main 10', VideoBitDepth: 'LessThanEqual 10', Width: 'LessThanEqual 1920', Height: 'LessThanEqual 1080' })
+    assert.deepEqual(cond({ hevc: true, hevc10: true, uhd: true }), { VideoProfile: 'EqualsAny main|main 10', VideoBitDepth: 'LessThanEqual 10', Width: 'LessThanEqual 3840', Height: 'LessThanEqual 2160' })
+    // Without reasons from the server, a 4K HEVC file on a PC probed to 1080p counts as converted.
+    const src = { MediaStreams: [{ Type: 'Video', Codec: 'hevc', BitDepth: 8, Width: 3840, Height: 2160 }, { Type: 'Audio', Codec: 'aac' }] }
+    assert.deepEqual([conversion(src, `${BASE}/videos/${HEVC}/stream.mp4`, checkCaps({ hevc: true })).video, conversion(src, `${BASE}/videos/${HEVC}/stream.mp4`, checkCaps({ hevc: true, uhd: true })).video], [true, false])
+  })
+  await test('a stream that fails in the player is asked for again, converted, once — when it still carried the file\'s own picture (as it is, or copied)', () => {
+    assert.equal(retryConverted({ mode: 'direct' }, false), true)
+    assert.equal(retryConverted({ mode: 'transcode', converting: { video: false } }, false), true) // HEVC copied next to converted AC3: the picture may be what failed
+    assert.equal(retryConverted({ mode: 'transcode', converting: { video: true } }, false), false) // already converted: nothing more to ask for
+    assert.equal(retryConverted({ mode: 'transcode' }, false), false)
+    for (const s of [{ mode: 'direct' as const }, { mode: 'transcode' as const, converting: { video: false } }]) assert.equal(retryConverted(s, true), false) // tried once already
   })
   await test('why a stream is converted: the picture (heavy) or only the sound / packaging — from Jellyfin\'s reasons, else from the file\'s codec', () => {
     const src = (video: any, audio: any) => ({ MediaStreams: [{ Type: 'Video', ...video }, { Type: 'Audio', IsDefault: true, ...audio }] })
     const url = (reasons?: string) => `${BASE}/videos/${HEVC}/stream.mp4?VideoCodec=h264${reasons ? `&TranscodeReasons=${reasons}` : ''}`
-    const none = { hevc: false, hevc10: false }, main = { hevc: true, hevc10: false }, all = { hevc: true, hevc10: true }
+    const none = { hevc: false, hevc10: false, uhd: false }, main = { hevc: true, hevc10: false, uhd: false }, all = { hevc: true, hevc10: true, uhd: false }
     assert.deepEqual(conversion(src({ Codec: 'hevc', BitDepth: 10 }, { Codec: 'aac' }), url('VideoCodecNotSupported'), none), { video: true, why: 'HEVC (H.265) 10-bit video' })
     assert.deepEqual(conversion(src({ Codec: 'hevc', BitDepth: 8 }, { Codec: 'eac3' }), url('VideoCodecNotSupported,AudioCodecNotSupported'), none), { video: true, why: 'HEVC (H.265) video' })
     assert.deepEqual(conversion(src({ Codec: 'hevc', BitDepth: 10 }, { Codec: 'aac' }), url('VideoBitDepthNotSupported'), main), { video: true, why: 'HEVC (H.265) 10-bit video' })
@@ -537,10 +554,10 @@ async function handlers() {
       return { MediaSources: [{ ...transcoded(HEVC, body.StartTimeTicks), ...streams, TranscodingUrl: `${transcodingUrl(HEVC, body.StartTimeTicks).replace(/&TranscodeReasons=[^&]*/, '')}&TranscodeReasons=${reasons.join(',')}` }], PlaySessionId: 's' }
     }
     const open = (caps?: any, extra: any = {}) => ipc('play:open', hevc, 1, { ...(caps ? { caps } : {}), ...extra })
-    const all = { hevc: true, hevc10: true }, main = { hevc: true, hevc10: false }
+    const all = { hevc: true, hevc10: true, uhd: false }, main = { hevc: true, hevc10: false, uhd: false }
     // 10-bit HEVC + AAC
     assert.deepEqual([(await open(all)).mode, (await open(all)).converting], ['direct', undefined])
-    for (const caps of [undefined, { hevc: false, hevc10: false }, main, { hevc: 'true', hevc10: 'true' }, { hevc10: true }]) {
+    for (const caps of [undefined, { hevc: false, hevc10: false, uhd: false }, main, { hevc: 'true', hevc10: 'true' }, { hevc10: true }]) {
       const r = await open(caps)
       assert.deepEqual([r.mode, r.converting], ['transcode', { video: true, why: 'HEVC (H.265) 10-bit video' }], JSON.stringify(caps))
     }

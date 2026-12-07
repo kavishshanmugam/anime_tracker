@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { capsText, fmtBytes, playCaps, serverConfigChanged, spaceText } from '@/lib/server'
 import { tmdbHasKey } from '@/lib/media'
@@ -108,10 +108,16 @@ const when = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.g
 function AutoClean() {
   const [view, setView] = useState<ServerCleanView | null>(null)
   const [days, setDays] = useState('')
-  useEffect(() => { window.api.server.clean().then(v => { setView(v); setDays(String(v.settings.days)) }).catch(() => {}) }, [])
-  if (!view) return null
+  const [error, setError] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState(false) // switching it on asks first, with what it would remove
+  const cancel = useRef<HTMLButtonElement>(null)
+  const shown = (v: ServerCleanView) => { setView(v); setDays(String(v.settings.days)); setError(null) }
+  useEffect(() => { window.api.server.clean().then(shown).catch(() => setError('Could not read the clean-up settings — nothing was changed.')) }, [])
+  useEffect(() => { if (confirming) cancel.current?.focus() }, [confirming])
+  if (!view) return error ? <p role="alert" className="text-xs text-status-dropped">{error}</p> : null
   const s = view.settings
-  const save = (patch: Partial<ServerCleanSettings>) => window.api.server.setClean({ ...s, ...patch }).then(v => { setView(v); setDays(String(v.settings.days)) }).catch(() => {})
+  const save = (patch: Partial<ServerCleanSettings>) => window.api.server.setClean({ ...s, ...patch }).then(v => { shown(v); setConfirming(false) })
+    .catch(() => setError('Could not save that — the setting is as it was before.'))
   return (
     <section className="space-y-3 rounded-card border border-border bg-bg-1 p-4">
       <div>
@@ -121,9 +127,26 @@ function AutoClean() {
         </p>
       </div>
       <label className="flex items-center gap-2 text-sm text-text-1">
-        <input type="checkbox" checked={s.on} onChange={e => save({ on: e.target.checked })} className="h-4 w-4 accent-accent" />
+        <input type="checkbox" checked={s.on} onChange={e => { if (e.target.checked) setConfirming(true); else save({ on: false }) }} className="h-4 w-4 accent-accent" />
         Remove watched titles from the server automatically
       </label>
+      {error && <p role="alert" className="text-xs text-status-dropped">{error}</p>}
+      {view.paused && !confirming && <p role="status" className="text-xs font-semibold text-status-onhold">Paused: your server changed since this was switched on — turn it on again to continue. Nothing is removed until then.</p>}
+      {s.on && view.nextRun && <p className="text-xs text-text-3">Nothing is removed before {new Date(view.nextRun).toLocaleString()}.</p>}
+      {confirming && (
+        <div role="alertdialog" aria-label="Turn on automatic removal?" className="space-y-2 rounded-card border border-status-dropped p-3 text-xs">
+          <p className="font-semibold text-text-1">Turn on automatic removal? Senpai will delete files from your server for good, without asking each time.</p>
+          <p className="text-text-2">The first removal is at least 24 hours from now. As things are, it would then remove:</p>
+          {view.preview.length
+            ? <ul className="space-y-0.5 text-text-1">{view.preview.map((p, i) => <li key={i}>{p.title} — {p.what}{p.size ? `, ${fmtBytes(p.size)}` : ''}</li>)}</ul>
+            : <p className="text-text-3">Nothing right now.</p>}
+          {view.more > 0 && <p className="text-text-3">…and {view.more} more on later days.</p>}
+          <div className="flex gap-2">
+            <button ref={cancel} onClick={() => setConfirming(false)} className="rounded-card border border-border px-3 py-1.5 text-text-2 hover:text-text-1">Cancel</button>
+            <button onClick={() => save({ on: true })} className="rounded-card border border-status-dropped px-3 py-1.5 font-semibold text-status-dropped hover:bg-status-dropped hover:text-white">Turn on</button>
+          </div>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-text-2">
         <label className="flex items-center gap-2">after
           <input type="number" min={1} max={3650} value={days} onChange={e => setDays(e.target.value)}
@@ -136,8 +159,9 @@ function AutoClean() {
         </label>
       </div>
       <p className="text-xs text-text-3">
-        Removed: a movie you completed, and a season of which you watched every episode, once the last watch is that many days old. Never: the latest season of a show that has not ended,
-        anything still downloading, anything Senpai is not sure it matched, and never more than {view.batch} per day. The files are deleted for good.
+        Removed: a movie you completed, and a season your progress is past and of which you watched every episode, once the last watch is that many days old. Never: a title you are watching again,
+        the latest season of a show that has not ended, anything still downloading, anything Senpai is not sure it matched, and never more than {view.batch} per day. The files are deleted for good;
+        you are told what was removed. It pauses when a server address changes, and waits a day after a backup is restored.
       </p>
       <div className="space-y-1 border-t border-border pt-3 text-xs">
         <p className="font-semibold text-text-2">{s.on ? 'Next to be removed:' : 'Would remove now:'}</p>

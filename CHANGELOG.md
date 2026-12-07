@@ -19,8 +19,11 @@ Disk space on the home server, and smoother playback of your own files.
   series and says so.)
 - "Remove from server" on a title's page: a movie, one season, or the whole show, after a confirmation that states
   what is deleted. Nothing is preselected. The list, progress and history are never touched.
-- Automatic clean-up, off by default: removes a watched movie or a fully watched season after a set number of days;
-  keeps titles scored 8 or higher; at most 5 removals per run and one run per day; a preview and a log in Settings.
+- Automatic clean-up, off by default: removes a watched movie or a fully watched season after a set number of days,
+  judged by your progress (a title being rewatched or marked unwatched is kept); keeps titles scored 8 or higher;
+  at most 5 removals per run and one run per day. Switching it on shows what would go and asks first, and the first
+  run is 24 hours later. It pauses when a server address changes and waits a day after a backup is restored. Senpai
+  tells you what was removed; a preview and a log are in Settings.
 - HEVC (x265) files play directly when this PC can decode them. When only the sound is in an unsupported format,
   only the sound is converted. The player says when the server has to convert the picture.
 - Version numbers and this changelog.

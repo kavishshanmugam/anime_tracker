@@ -121,9 +121,9 @@ async function pure() {
   const movies = new Map([[550, mapMovieItem(FIGHT())!]]), series = new Map([[371980, mapSeries(SEV())!], [377543, mapSeries(JJK())!]])
   const eps = (id: number, numbers: number[], at: string | null) => numbers.map(episode => ({ anime_id: id, episode, watched_at: at }))
   const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
-  const MOVIE = { id: 1, title: 'Fight Club', media_type: 'movie', tmdb_id: 550, my_status: 'completed', my_score: 7, airing_status: 'FINISHED', episodes_total: 1 }
-  const TV = { id: 2, title: 'Severance', media_type: 'tv', tmdb_id: 95396, tvdb_id: 371980, my_status: 'watching', my_score: null, airing_status: 'RELEASING', episodes_total: 22 }
-  const ANIME = { id: 3, title: 'Jujutsu Kaisen 2nd Season', media_type: 'anime', format: 'TV', tvdb_id: 377543, tvdb_season: 2, my_status: 'completed', my_score: null, airing_status: 'FINISHED', episodes_total: 23 }
+  const MOVIE = { id: 1, title: 'Fight Club', media_type: 'movie', tmdb_id: 550, my_status: 'completed', my_score: 7, progress: 1, rewatch_count: 0, airing_status: 'FINISHED', episodes_total: 1 }
+  const TV = { id: 2, title: 'Severance', media_type: 'tv', tmdb_id: 95396, tvdb_id: 371980, my_status: 'watching', my_score: null, progress: 22, rewatch_count: 0, airing_status: 'RELEASING', episodes_total: 22 }
+  const ANIME = { id: 3, title: 'Jujutsu Kaisen 2nd Season', media_type: 'anime', format: 'TV', tvdb_id: 377543, tvdb_season: 2, my_status: 'completed', my_score: null, progress: 23, rewatch_count: 0, airing_status: 'FINISHED', episodes_total: 23 }
   const TMDB_SEASONS = [{ season: 1, episodes: range(1, 9) }, { season: 2, episodes: range(10, 19) }, { season: 3, episodes: range(20, 22) }]
   const base = (over: Partial<CleanInput> = {}): CleanInput => ({
     rows: [MOVIE], events: eps(1, [1], ago(30)), movies, series, queue: { sonarr: [], radarr: [] }, seasonsOf: id => id === 95396 ? TMDB_SEASONS : [], settings: { days: 14, keepScored: true }, now: NOW, ...over,
@@ -131,7 +131,7 @@ async function pure() {
   const found = (over: Partial<CleanInput> = {}) => cleanPlan(base(over)).map(p => `${p.title}${p.scope === 'season' ? ` S${p.season}` : ''}`)
 
   await test('a movie: Completed and last watched long enough ago → removed, with its size', () => {
-    assert.deepEqual(cleanPlan(base()), [{ animeId: 1, title: 'Fight Club', scope: 'movie', files: 1, size: 9 * GB, watchedAt: NOW - 30 * DAY }])
+    assert.deepEqual(cleanPlan(base()), [{ animeId: 1, title: 'Fight Club', scope: 'movie', files: 1, size: 9 * GB, watchedAt: NOW - 30 * DAY, tmdbId: 550, serverId: 3 }])
   })
   await test('the day limit: exactly N days ago counts, a moment less does not; the newest watch decides; N is the setting', () => {
     assert.deepEqual(found({ events: eps(1, [1], ago(14)) }), ['Fight Club'])
@@ -176,7 +176,7 @@ async function pure() {
     assert.deepEqual([found({ rows: [{ ...TV, tvdb_id: null }], events: all }), found({ rows: [{ ...TV, tvdb_id: 5 }], events: all })], [[], []])
   })
   await test('a TV season: every episode watched, the newest long enough ago; an unwatched or recently watched episode keeps the season', () => {
-    assert.deepEqual(cleanPlan(base({ rows: [TV], events: [...eps(2, range(1, 8), ago(60)), ...eps(2, [9], ago(20))] })), [{ animeId: 2, title: 'Severance', scope: 'season', season: 1, files: 9, size: 9 * GB, watchedAt: NOW - 20 * DAY }])
+    assert.deepEqual(cleanPlan(base({ rows: [TV], events: [...eps(2, range(1, 8), ago(60)), ...eps(2, [9], ago(20))] })), [{ animeId: 2, title: 'Severance', scope: 'season', season: 1, files: 9, size: 9 * GB, watchedAt: NOW - 20 * DAY, tvdbId: 371980, serverId: 13 }])
     assert.deepEqual(found({ rows: [TV], events: eps(2, range(1, 8), ago(60)) }), []) // episode 9 not watched
     assert.deepEqual(found({ rows: [TV], events: [...eps(2, range(1, 8), ago(60)), ...eps(2, [9], ago(3))] }), [])
     assert.deepEqual(found({ rows: [TV], events: [...eps(2, range(1, 9), ago(60)), ...eps(2, [4], ago(1))] }), []) // one episode watched again yesterday
@@ -196,12 +196,54 @@ async function pure() {
   })
   await test('an anime entry that is one season: removed when it has ended and all of it was watched; never when the match is not certain', () => {
     const watched = eps(3, range(1, 23), ago(40))
-    assert.deepEqual(cleanPlan(base({ rows: [ANIME], events: watched })), [{ animeId: 3, title: 'Jujutsu Kaisen 2nd Season', scope: 'season', season: 2, files: 23, size: 23 * GB, watchedAt: NOW - 40 * DAY }])
+    assert.deepEqual(cleanPlan(base({ rows: [ANIME], events: watched })), [{ animeId: 3, title: 'Jujutsu Kaisen 2nd Season', scope: 'season', season: 2, files: 23, size: 23 * GB, watchedAt: NOW - 40 * DAY, tvdbId: 377543, serverId: 12 }])
     assert.deepEqual(found({ rows: [{ ...ANIME, media_type: null }], events: watched }), ['Jujutsu Kaisen 2nd Season S2'])
     assert.deepEqual(found({ rows: [ANIME], events: eps(3, range(1, 22), ago(40)) }), [])
     for (const over of [{ airing_status: 'RELEASING' }, { airing_status: null }, { tvdb_season: -1 }, { tvdb_season: null }, { tvdb_season: 0 }, { tvdb_season: 5 }, { tvdb_id: null }, { format: 'MOVIE' }, { episodes_total: null }, { episodes_total: 0 },
       { episodes_total: 12 } /* the server's season holds 23: it is shared with another entry */, { episodes_total: 24 }, { my_status: 'on_hold' }, { my_score: 9 }])
       assert.deepEqual(found({ rows: [{ ...ANIME, ...over }], events: eps(3, range(1, 24), ago(40)) }), [], JSON.stringify(over))
+  })
+  await test('progress decides, not the history: marked unwatched, one episode short, or being watched again → never, whatever the old watch events say', () => {
+    const tvAll = eps(2, range(1, 22), ago(60)), animeAll = eps(3, range(1, 23), ago(60)), movieSeen = eps(1, [1], ago(60))
+    // Start rewatch: Watching, progress back to 0, a rewatch count; every old event is still there.
+    assert.deepEqual(found({ rows: [{ ...TV, my_status: 'watching', progress: 0, rewatch_count: 1 }], events: tvAll }), [])
+    assert.deepEqual(found({ rows: [{ ...ANIME, my_status: 'watching', progress: 0, rewatch_count: 1 }], events: animeAll }), [])
+    assert.deepEqual(found({ rows: [{ ...MOVIE, my_status: 'watching', progress: 0, rewatch_count: 1 }], events: movieSeen }), [])
+    // … also once the rewatch has passed season 1 again: while it is being rewatched nothing of it goes.
+    assert.deepEqual(found({ rows: [{ ...TV, my_status: 'watching', progress: 12, rewatch_count: 2 }], events: tvAll }), [])
+    assert.deepEqual(found({ rows: [{ ...TV, my_status: 'watching', progress: 12, rewatch_count: '1' }], events: tvAll }), [])
+    // … and when the rewatch is finished it counts again (Completed, full progress).
+    assert.deepEqual(found({ rows: [{ ...ANIME, my_status: 'completed', progress: 23, rewatch_count: 1 }], events: animeAll }), ['Jujutsu Kaisen 2nd Season S2'])
+    // Marked unwatched: progress moved back, the events stayed.
+    assert.deepEqual(found({ rows: [{ ...TV, progress: 0 }], events: tvAll }), [])
+    assert.deepEqual(found({ rows: [{ ...TV, progress: 8 }], events: tvAll }), []) // one short of season 1 (episodes 1–9)
+    assert.deepEqual(found({ rows: [{ ...TV, progress: 9 }], events: tvAll }), ['Severance S1']) // season 2 (to 19) not reached
+    assert.deepEqual(found({ rows: [{ ...TV, progress: 18, airing_status: 'FINISHED' }], events: tvAll }), ['Severance S1'])
+    assert.deepEqual(found({ rows: [{ ...TV, progress: 19, airing_status: 'FINISHED' }], events: tvAll }), ['Severance S1', 'Severance S2'])
+    assert.deepEqual([found({ rows: [{ ...ANIME, progress: 22 }], events: animeAll }), found({ rows: [{ ...ANIME, progress: 0 }], events: animeAll }), found({ rows: [{ ...ANIME, my_status: 'watching', progress: 23 }], events: animeAll })], [[], [], ['Jujutsu Kaisen 2nd Season S2']])
+    assert.deepEqual([found({ rows: [{ ...MOVIE, progress: 0 }], events: movieSeen }), found({ rows: [{ ...MOVIE, progress: null }], events: movieSeen }), found({ rows: [{ ...MOVIE, progress: '1' }], events: movieSeen })], [[], [], []])
+    for (const progress of [undefined, null, 'x', -1, 1.5, NaN]) assert.deepEqual(found({ rows: [{ ...TV, progress }], events: tvAll }), [], String(progress))
+  })
+  await test('the keep-score rule reads any number: 8.5 and "9" protect, 7.9 does not', () => {
+    const got = (my_score: unknown, keepScored = true) => found({ rows: [{ ...MOVIE, my_score }], settings: { days: 14, keepScored } }).length
+    assert.deepEqual([got(8), got(8.5), got('9'), got(10), got(7.9), got('7'), got(null), got('x'), got(8.5, false)], [0, 0, 0, 0, 1, 1, 1, 1, 1])
+  })
+  await test('a season several anime entries share: removed only when every one of them qualifies and together they are the season; one kept, unwatched, planned or of unknown length protects it', () => {
+    // Season 1 of the server's series (24 episodes) is two entries of the list: 12 + 12.
+    const A = { ...ANIME, id: 10, title: 'First cour', tvdb_season: 1, episodes_total: 12, progress: 12 }, B = { ...ANIME, id: 11, title: 'Second cour', tvdb_season: 1, episodes_total: 12, progress: 12 }
+    const seen = [...eps(10, range(1, 12), ago(90)), ...eps(11, range(1, 12), ago(30))]
+    assert.deepEqual(cleanPlan(base({ rows: [A, B], events: seen })), [{ animeId: 10, title: 'First cour', scope: 'season', season: 1, files: 24, size: 24 * GB, watchedAt: NOW - 30 * DAY, tvdbId: 377543, serverId: 12 }])
+    assert.deepEqual(found({ rows: [B, A], events: seen }).length, 1) // once, whichever comes first
+    assert.deepEqual(found({ rows: [A], events: seen }), []) // alone it is half the season: not certain
+    for (const over of [{ my_score: 9 }, { my_score: 8.5 }, { progress: 11 }, { my_status: 'plan_to_watch', progress: 0 }, { my_status: 'on_hold' }, { my_status: 'dropped' }, { my_status: 'watching', rewatch_count: 1 }, { episodes_total: null }, { episodes_total: 13, progress: 13 }, { airing_status: 'RELEASING' }, { format: 'MOVIE' }]) {
+      assert.deepEqual(found({ rows: [A, { ...B, ...over }], events: [...seen, ...eps(11, [13], ago(30))] }), [], `second: ${JSON.stringify(over)}`)
+      assert.deepEqual(found({ rows: [{ ...A, ...over }, B], events: [...seen, ...eps(10, [13], ago(90))] }), [], `first: ${JSON.stringify(over)}`)
+    }
+    assert.deepEqual(found({ rows: [A, B], events: [...eps(10, range(1, 12), ago(90)), ...eps(11, range(1, 12), ago(3))] }), []) // the other entry was watched three days ago
+    assert.deepEqual(found({ rows: [A, B], events: eps(10, range(1, 12), ago(90)) }), [])
+    // The same series in the list as a TV show too: whose progress counts is not clear — neither is touched.
+    const show = { ...TV, id: 12, tmdb_id: 95396, tvdb_id: 377543, airing_status: 'FINISHED' }
+    assert.deepEqual(found({ rows: [ANIME, show], events: [...eps(3, range(1, 23), ago(40)), ...eps(12, range(1, 22), ago(40))] }), [])
   })
   await test('longest-watched first; the rule itself does not cap (the run does)', () => {
     const rows = [MOVIE, { ...TV, airing_status: 'FINISHED' }, ANIME]
@@ -294,7 +336,9 @@ async function handlers() {
     setAppState('server_clean', JSON.stringify({ on: true, days: 1, keepScored: false }))
     assert.deepEqual(await run(), [])
     const view = await ipc('server:clean')
-    assert.deepEqual([view.configured, view.preview, view.more, view.settings.on], [false, [], 0, true])
+    assert.deepEqual([view.configured, view.preview, view.more, view.settings.on], [false, [], 0, false]) // "on" in the saved text means nothing without the servers it was given for
+    // It cannot be switched on without Sonarr or Radarr.
+    assert.deepEqual([(await ipc('server:setClean', { on: true, days: 3, keepScored: true })).settings, JSON.parse(getAppState('server_clean')!)], [{ on: false, days: 3, keepScored: true }, { on: false, days: 3, keepScored: true }])
     assert.equal(stub.calls.length, 0)
     setAppState('server_clean', 'null')
   })
@@ -353,6 +397,11 @@ async function handlers() {
     const own = await body(anime)
     assert.deepEqual([monitored(own.sent[0]), own.sent[0].seriesType, own.sent[0].rootFolderPath, own.sent[0].monitorNewItems, own.sent[0].addOptions.monitor], [[2], 'anime', '/anime', 'none', 'skip'])
     assert.deepEqual(monitored((await body(anime, { seasons: [1, 2] })).sent[0]), [1, 2]) // the user may tick more
+    // Still airing: later seasons (other entries of the list) come only when that is asked for — off unless ticked.
+    const airing = (airing_status: string) => assert.equal(call('db:upsertAnime', { anilist_id: 145064, title: 'Jujutsu Kaisen 2nd Season', episodes_total: 23, format: 'TV', airing_status }), anime)
+    airing('RELEASING')
+    assert.deepEqual([(await body(anime)).sent[0].monitorNewItems, (await body(anime, { future: 'yes' })).sent[0].monitorNewItems, (await body(anime, { future: false })).sent[0].monitorNewItems, (await body(anime, { future: true })).sent[0].monitorNewItems], ['none', 'none', 'none', 'all'])
+    airing('FINISHED')
     const none = await body(spread)
     assert.deepEqual([none.r.ok, none.r.reason, none.r.message, none.sent.length], [false, 'rejected', 'Pick the seasons to get first', 0])
     assert.deepEqual(monitored((await body(spread, { seasons: [1] })).sent[0]), [1])
@@ -409,6 +458,47 @@ async function handlers() {
     assert.deepEqual([since(m).find(c => c.method === 'PUT')!.body.monitored, since(m).filter(c => c.key === 'POST /api/v3/command').map(c => c.body.seasonNumber)], [true, [3]])
     seriesList = [SEV(), JJK()]
   })
+  await test('a series that is switched off in Sonarr: its old season flags do not come to life — only the seasons asked for go on, the rest is switched off, and that is said', async () => {
+    seriesList = [{ ...SEV(), monitored: false }]; ctx.api.clear() // seasons 1 and 2 still carry "monitored" from before
+    // Nothing of it is "watched for" while the series is off.
+    assert.deepEqual((await ipc('server:plan', tv)).seasons.map((s: any) => s.monitored), [false, false, false, false])
+    const n = stub.calls.length
+    const r = await ipc('server:moreSeasons', tv, [3])
+    const put = since(n).find(c => c.method === 'PUT')!
+    assert.deepEqual([put.body.monitored, put.body.seasons.map((s: any) => [s.seasonNumber, s.monitored])], [true, [[0, false], [1, false], [2, false], [3, true]]])
+    assert.deepEqual(since(n).filter(c => c.key === 'POST /api/v3/command').map(c => c.body.seasonNumber), [3])
+    assert.equal(r.message, 'Severance: Sonarr is searching for season 3 now (the series was switched off in Sonarr: it is on again, with season 1, 2 switched off so that only what you asked for is fetched)')
+    // A season that carried the flag and IS asked for stays on, and is searched: it was not live before.
+    const m = stub.calls.length
+    await ipc('server:moreSeasons', tv, [1, 3])
+    assert.deepEqual([since(m).find(c => c.method === 'PUT')!.body.seasons.filter((s: any) => s.monitored).map((s: any) => s.seasonNumber), since(m).filter(c => c.key === 'POST /api/v3/command').map(c => c.body.seasonNumber)], [[1, 3], [1, 3]])
+    // A series that is on: the other seasons are left exactly as they are.
+    seriesList = [SEV(), JJK()]
+    const k = stub.calls.length
+    await ipc('server:moreSeasons', tv, [3])
+    assert.deepEqual(since(k).find(c => c.method === 'PUT')!.body.seasons.map((s: any) => s.monitored), [false, true, true, true])
+  })
+  await test('one change at a time per server: a removal and "Get more seasons" started together do not interleave — the second reads the series only after the first has finished', async () => {
+    // The stubbed Sonarr keeps what it is sent, as the real one does.
+    let live = SEV()
+    const get = routes['GET /api/v3/series'], put = routes['PUT /api/v3/series/{id}']
+    routes['GET /api/v3/series'] = () => [live]
+    routes['PUT /api/v3/series/{id}'] = ({ body }: any) => { live = body; return body }
+    fileList = [...files(13, [[0, 1], [1, 9], [2, 4]]), ...files(12, [[1, 24], [2, 23]])]
+    const n = stub.calls.length
+    const [removed, more] = await Promise.all([h['server:remove'](null, tv, 'season', 2), h['server:moreSeasons'](null, tv, [3])])
+    assert.deepEqual([removed.ok, more.ok], [true, true])
+    assert.deepEqual(since(n).filter(c => c.port === '8989' && !c.path.includes('system')).map(c => `${c.method} ${c.path}`), [
+      'GET /api/v3/series', 'GET /api/v3/episodefile', 'PUT /api/v3/series/13', 'DELETE /api/v3/episodefile/bulk', // the removal, whole
+      'GET /api/v3/series', 'PUT /api/v3/series/13', 'POST /api/v3/command']) // then the other, from a fresh read
+    // Season 2 stays switched off (an older read sent back would have switched it on again), season 3 is on.
+    assert.deepEqual(live.seasons.map((s: any) => [s.seasonNumber, s.monitored]), [[0, false], [1, true], [2, false], [3, true]])
+    // A failure in the first does not hold the second up.
+    routes['GET /api/v3/episodefile'] = 'throw'
+    const [bad, good] = await Promise.all([h['server:remove'](null, tv, 'season', 1), h['server:moreSeasons'](null, tv, [0])])
+    assert.deepEqual([bad.ok, good.ok, live.seasons[0].monitored], [false, true, true])
+    routes['GET /api/v3/episodefile'] = byQuery(() => fileList, 'seriesId'); routes['GET /api/v3/series'] = get; routes['PUT /api/v3/series/{id}'] = put
+  })
   await test('refused without a write: seasons that are already watched for, not of the series, not a list; a series that is not there; a movie', async () => {
     for (const [id, seasons, reason] of [[tv, [1, 2], 'rejected'], [tv, [9], 'rejected'], [tv, [3, 9], 'rejected'], [tv, [], 'rejected'], [tv, ['3'], 'rejected'], [tv, 3, 'rejected'], [tv, null, 'rejected'], [done, [1], 'not-found'], [movie, [1], 'not-found'], [film, [1], 'not-found'], [987654, [1], 'not-found']] as const) {
       const n = stub.calls.length, r = await ipc('server:moreSeasons', id, seasons)
@@ -436,6 +526,7 @@ async function handlers() {
   call('db:upsertLibraryEntry', { anime_id: spread, my_status: 'plan_to_watch', progress: 0 }) // another entry of the same series
   const kept = library()
   await test('what would be deleted is asked from the server: a movie; a TV show by season (those with files) or whole; an anime entry its own season', async () => {
+    const start = stub.calls.length
     assert.deepEqual(await ipc('server:removePlan', movie), { ok: true, service: 'radarr', title: 'Fight Club', options: [{ scope: 'movie', files: 1, size: 9 * GB }] })
     assert.deepEqual(await ipc('server:removePlan', tv), { ok: true, service: 'sonarr', title: 'Severance', options: [
       { scope: 'season', season: 0, files: 1, size: GB }, { scope: 'season', season: 1, files: 9, size: 9 * GB }, { scope: 'season', season: 2, files: 4, size: 4 * GB }, { scope: 'series', files: 14, size: 14 * GB }] })
@@ -449,9 +540,22 @@ async function handlers() {
     const mappings = routes['GET /mappings']
     routes['GET /mappings'] = { episodes: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [String(i + 1), { seasonNumber: 1, episodeNumber: i + 1 }])), mappings: { thetvdb_id: 377543 } }
     assert.deepEqual((await ipc('server:removePlan', part)).options[0], { scope: 'season', season: 1, files: 24, size: 24 * GB, shared: true })
+    // Another library entry saved as that same season: named. An entry whose own episode count is not known: shared cannot be ruled out.
+    const part2 = call('db:upsertAnime', { anilist_id: 555009, title: 'Second cour', episodes_total: 12, format: 'TV', airing_status: 'FINISHED' })
+    const unknown = call('db:upsertAnime', { anilist_id: 555011, title: 'Length not known', format: 'TV' })
+    await ipc('server:removePlan', part2) // matched (season 1 saved)
+    call('db:upsertLibraryEntry', { anime_id: part2, my_status: 'plan_to_watch', progress: 0 })
+    assert.deepEqual((await ipc('server:removePlan', part)).options[0], { scope: 'season', season: 1, files: 24, size: 24 * GB, shared: true, others: ['Second cour'] })
+    assert.deepEqual([(await ipc('server:removePlan', unknown)).options[0].shared, (await ipc('server:removePlan', unknown)).options[0].others], [true, ['Second cour']])
+    call('db:deleteLibraryEntry', part2)
+    assert.deepEqual((await ipc('server:removePlan', unknown)).options[0], { scope: 'season', season: 1, files: 24, size: 24 * GB, shared: true })
     routes['GET /mappings'] = mappings
+    // A download of the title in the queue is said (removing stays possible).
+    sonarrQueue = [{ id: 900, seriesId: 13, seasonNumber: 2, size: 10, sizeleft: 5, status: 'downloading' }]; ctx.api.clear()
+    assert.deepEqual([(await ipc('server:removePlan', tv)).downloading, (await ipc('server:removePlan', anime)).downloading, (await ipc('server:removePlan', movie)).downloading], [true, undefined, undefined])
+    sonarrQueue = []; ctx.api.clear()
     assert.deepEqual([(await ipc('server:removePlan', done)).reason, (await ipc('server:removePlan', film)).reason, (await ipc('server:removePlan', 987654)).reason], ['not-found', 'not-found', 'not-found'])
-    assert.equal(stub.calls.filter(c => c.method === 'DELETE').length, 0)
+    assert.equal(writes(start).filter(w => w.startsWith('DELETE')).length, 0)
   })
   await test('a movie: deleted in Radarr with its files, not put on the exclusion list; the id is the server\'s own of that moment', async () => {
     await ipc('server:removePlan', movie) // the dialog was opened while Radarr had it as id 3 …
@@ -613,8 +717,90 @@ async function handlers() {
     assert.deepEqual([call('db:getAppState', 'server_clean_ran'), call('db:setAppState', 'server_clean_ran', '0'), getAppState('server_clean_ran')], [null, false, String(now)])
     // A season whose files are gone by the time of the run is not a removal: not logged.
     const all = fileList; fileList = fileList.filter(f => f.seriesId !== 13); setAppState('server_clean_log', '[]')
-    assert.deepEqual([(await run()).map(r => r.title).sort(), logged().map((l: any) => l.title).sort()], [['Fight Club', 'Jujutsu Kaisen 2nd Season'], ['Fight Club', 'Jujutsu Kaisen 2nd Season']])
+    // (The log carries the SERVER's title of what was deleted: "Jujutsu Kaisen", not the entry's "… 2nd Season".)
+    assert.deepEqual([(await run()).map(r => r.title).sort(), logged().map((l: any) => l.title).sort()], [['Fight Club', 'Jujutsu Kaisen'], ['Fight Club', 'Jujutsu Kaisen']])
     fileList = all
+  })
+  await test('switching it on is not a run: the first removal is a day away; so is the first one after a backup was restored', async () => {
+    await ipc('server:setClean', { on: false, days: 14, keepScored: true })
+    setAppState('server_clean_ran', '0'); setAppState('server_clean_log', '[]'); ctx.api.clear()
+    const v = await ipc('server:setClean', { on: true, days: 14, keepScored: true })
+    assert.deepEqual([v.settings.on, v.paused, ran(), v.nextRun, state().for], [true, false, String(now), new Date(now + DAY).toISOString(), { sonarr: 'http://192.168.1.50:8989', radarr: 'http://192.168.1.50:7878' }])
+    let n = stub.calls.length
+    assert.deepEqual([await runClean(), stub.calls.length - n], [[], 0])
+    now += DAY - 1
+    assert.deepEqual([await runClean(), stub.calls.length - n], [[], 0])
+    // Changing the days while it is on is not switching it on: the clock is not started again.
+    const before = ran()
+    assert.deepEqual([(await ipc('server:setClean', { on: true, days: 20, keepScored: true })).settings.days, ran()], [20, before])
+    await ipc('server:setClean', { on: true, days: 14, keepScored: true })
+    now += 1
+    n = stub.calls.length
+    assert.equal((await runClean()).length, 3)
+    // A backup is restored: its watch history could decide what goes — nothing for a day (measured by the real clock).
+    now = Date.now() + 1000; setAppState('server_clean_ran', '0'); setAppState('server_clean_log', '[]')
+    call('db:importData', JSON.stringify({ watch_event: [{ anime_id: movie, episode: 1, source: 'import', watched_at: '2020-01-01 00:00:00' }] }))
+    assert.ok(Math.abs(Number(ran()) - Date.now()) < 60_000)
+    n = stub.calls.length
+    assert.deepEqual([await runClean(), stub.calls.length - n, logged()], [[], 0, []])
+    call('db:importData', JSON.stringify({ watch_event: [] })) // nothing imported: nothing changes
+    now = Date.now() + 30 * DAY
+  })
+  await test('it holds for the servers it was switched on for: an address changed, added or removed → paused, reads as off, asks nothing, until switched on again', async () => {
+    const saved = getAppState('home_server')!
+    for (const change of [() => saveService(loadConfig(), 'radarr', { url: 'http://192.168.1.60:7878', key: KEY }), () => saveService(loadConfig(), 'radarr', { url: '' }), () => saveService(loadConfig(), 'sonarr', { url: 'http://192.168.1.50:8990', key: KEY })]) {
+      change(); ctx.api.clear()
+      const n = stub.calls.length
+      assert.deepEqual([await run(), stub.calls.length - n], [[], 0])
+      const v = await ipc('server:clean')
+      assert.deepEqual([v.settings.on, v.paused, v.nextRun], [false, true, null])
+      setAppState('home_server', saved)
+      assert.deepEqual([(await ipc('server:clean')).settings.on, (await ipc('server:clean')).paused], [true, false]) // the same servers again: as it was
+    }
+    // Switched on again for the new address: a new yes, and a new day to wait.
+    saveService(loadConfig(), 'radarr', { url: 'http://192.168.1.60:7878', key: KEY })
+    const v = await ipc('server:setClean', { on: true, days: 14, keepScored: true })
+    assert.deepEqual([v.settings.on, v.paused, state().for.radarr, ran()], [true, false, 'http://192.168.1.60:7878', String(now)])
+    setAppState('home_server', saved); ctx.api.clear()
+    assert.equal((await ipc('server:clean')).paused, true)
+    await ipc('server:setClean', { on: true, days: 14, keepScored: true })
+  })
+  await test('the delete of a run checks it is what the rule judged: another series / movie id on the server, or a title matched differently since, is refused and not logged', async () => {
+    setAppState('server_clean_log', '[]'); ctx.api.clear()
+    // Between judging and deleting the server's items change id (deleted and added again): the listing said 13 / 3 / 12.
+    const lists = routes['GET /api/v3/series'], movies = routes['GET /api/v3/movie']
+    routes['GET /api/v3/series'] = ({ url }: any) => url.searchParams.get('tvdbId') ? seriesList.filter(s => String(s.tvdbId) === url.searchParams.get('tvdbId')).map(s => ({ ...s, id: s.id + 100 })) : seriesList
+    routes['GET /api/v3/movie'] = ({ url }: any) => url.searchParams.get('tmdbId') ? movieList.map(m => ({ ...m, id: 31 })) : movieList
+    let n = stub.calls.length
+    assert.deepEqual([await run(), writes(n), logged(), ran()], [[], [], [], String(now)])
+    routes['GET /api/v3/series'] = lists; routes['GET /api/v3/movie'] = movies
+    // An entry whose SAVED match (it came with a backup file, say) is season 1 of the series, fully watched — while
+    // matching it again gives season 2. The rule judges by the saved match; the delete matches again and refuses.
+    const ghost = call('db:upsertAnime', { anilist_id: 555020, title: 'Saved as season 1', episodes_total: 24, format: 'TV', airing_status: 'FINISHED' })
+    const row = JSON.parse(call('db:exportData')).anime.find((a: any) => a.id === ghost)
+    call('db:importData', JSON.stringify({ anime: [{ ...row, tvdb_id: 377543, tvdb_season: 1 }] }))
+    call('db:upsertLibraryEntry', { anime_id: ghost, my_status: 'completed', progress: 24 })
+    call('db:importData', JSON.stringify({ watch_event: Array.from({ length: 24 }, (_, i) => ({ anime_id: ghost, episode: i + 1, source: 'in-app', watched_at: new Date(Date.now() - 5 * DAY).toISOString() })) }))
+    const mappings = routes['GET /mappings'] as any
+    routes['GET /mappings'] = (q: any) => q.url.searchParams.get('anilist_id') === '555020' ? { episodes: Object.fromEntries(Array.from({ length: 24 }, (_, i) => [String(i + 1), { seasonNumber: 2, episodeNumber: i + 1 }])), mappings: { thetvdb_id: 377543 } } : mappings(q)
+    seriesList = [JJK()]; movieList = []; ctx.api.clear()
+    assert.deepEqual((await ipc('server:clean')).preview.map((p: any) => `${p.title} · ${p.what}`).sort(), ['Jujutsu Kaisen 2nd Season · Season 2', 'Saved as season 1 · Season 1'])
+    n = stub.calls.length
+    assert.deepEqual((await run()).map(r => `${r.title} · ${r.what}`), ['Jujutsu Kaisen · Season 2']) // the other entry's own season: fine. Season 1: refused
+    assert.ok(since(n).filter(c => c.key === 'DELETE /api/v3/episodefile/bulk').every(c => c.body.episodeFileIds.every((id: number) => id > 12200)))
+    assert.deepEqual(logged().map((l: any) => l.what), ['Season 2'])
+    call('db:deleteLibraryEntry', ghost)
+    routes['GET /mappings'] = mappings
+    seriesList = [SEV(), JJK()]; movieList = [FIGHT()]
+  })
+  await test('a download queue too long to read in full is "not known": nothing is removed that run', async () => {
+    const queue = routes['GET /api/v3/queue']
+    routes['GET /api/v3/queue'] = ({ url }: any) => url.port === '7878' ? { records: [], totalRecords: 0 } : { totalRecords: 201, records: Array.from({ length: 200 }, (_, i) => ({ id: 1000 + i, seriesId: 999, seasonNumber: 1, size: 1, sizeleft: 1, status: 'queued' })) }
+    ctx.api.clear()
+    const n = stub.calls.length
+    assert.deepEqual([await run(), writes(n), ran()], [[], [], '0'])
+    assert.deepEqual((await ipc('server:clean')).preview.map((p: any) => p.title), ['Fight Club']) // Radarr's queue is known; nothing of Sonarr's is offered
+    routes['GET /api/v3/queue'] = queue; ctx.api.clear()
   })
   await test('a server that does not answer: nothing is removed anywhere, the run is not counted, and it is tried again an hour later at the earliest', async () => {
     setAppState('server_clean_log', '[]'); ctx.api.clear()
@@ -633,16 +819,21 @@ async function handlers() {
     assert.deepEqual([await run(), writes(n), ran()], [[], [], '0'])
     routes['GET /api/v3/queue'] = ({ url }: any) => ({ records: url.port === '7878' ? [] : sonarrQueue })
   })
-  await test('a completed run is counted whatever it removed: nothing to remove; every removal failing (not logged); some failing (the log says what really went)', async () => {
+  await test('a completed run is counted whatever it removed: nothing to remove; a delete that fails is not logged as one; a season left switched off with its files is logged as exactly that', async () => {
     const lists = [seriesList, movieList]
     seriesList = []; movieList = []
     assert.deepEqual([await run(), ran()], [[], String(now)])
     seriesList = lists[0]; movieList = lists[1]
-    routes['DELETE /api/v3/movie/{id}'] = 500; routes['DELETE /api/v3/episodefile/bulk'] = 500
+    routes['DELETE /api/v3/movie/{id}'] = 500; routes['PUT /api/v3/series/{id}'] = 500
     setAppState('server_clean_log', '[]')
-    assert.deepEqual([(await run()).length, logged(), ran()], [0, [], String(now)])
-    routes['DELETE /api/v3/movie/{id}'] = ''
-    assert.deepEqual([(await run()).map(r => r.title), logged().map((l: any) => l.title), ran()], [['Fight Club'], ['Fight Club'], String(now)])
+    assert.deepEqual([(await run()).length, logged(), ran()], [0, [], String(now)]) // nothing changed anywhere: nothing to tell
+    routes['PUT /api/v3/series/{id}'] = ({ body }: any) => body; routes['DELETE /api/v3/episodefile/bulk'] = 500
+    const told = await run()
+    const left = (title: string, what: string) => ({ title, what: `${what} — files NOT deleted, no longer watched for`, size: 0, at: new Date(now).toISOString() })
+    const byTitle = (l: any[]) => [...l].sort((a, b) => a.title.localeCompare(b.title))
+    assert.deepEqual([byTitle(told), byTitle(logged()), ran()], [[left('Jujutsu Kaisen', 'Season 2'), left('Severance', 'Season 1')], [left('Jujutsu Kaisen', 'Season 2'), left('Severance', 'Season 1')], String(now)])
+    routes['DELETE /api/v3/movie/{id}'] = ''; setAppState('server_clean_log', '[]')
+    assert.deepEqual(byTitle(await run()).map(r => `${r.title} · ${r.what}`), ['Fight Club · Movie', 'Jujutsu Kaisen · Season 2 — files NOT deleted, no longer watched for', 'Severance · Season 1 — files NOT deleted, no longer watched for'])
     routes['DELETE /api/v3/episodefile/bulk'] = {}
   })
   await test('never more than a small batch per run, longest-watched first; the rest waits for the next run; the log keeps the last 50', async () => {
@@ -650,20 +841,23 @@ async function handlers() {
     for (let i = 0; i < 8; i++) {
       const id = call('db:upsertAnime', { media_type: 'movie', tmdb_id: 7000 + i, title: `Movie ${i}`, episodes_total: 1, airing_status: 'FINISHED' })
       call('db:upsertLibraryEntry', { anime_id: id, my_status: 'completed', progress: 1 })
-      call('db:addWatchEvent', { anime_id: id, episode: 1, source: 'in-app', watched_at: ago(100 - i) })
       ids.push(id)
     }
+    // Real watch times, written to the test database as a backup file would (db:addWatchEvent stamps "now" itself):
+    // the later a movie was added, the longer ago it was watched — so the order is not the order of the ids.
+    call('db:importData', JSON.stringify({ watch_event: ids.map((id, i) => ({ anime_id: id, episode: 1, source: 'in-app', watched_at: new Date(Date.now() - (i + 1) * DAY).toISOString() })) }))
     seriesList = []; movieList = ids.map((_, i) => ({ ...FIGHT(), id: 500 + i, tmdbId: 7000 + i, title: `Movie ${i}`, sizeOnDisk: GB }))
     setAppState('server_clean_log', JSON.stringify(Array.from({ length: 48 }, (_, i) => ({ title: `Old ${i}`, what: 'Movie', size: 1, at: ago(200) }))))
     ctx.api.clear()
     const view = await ipc('server:clean')
-    assert.deepEqual([view.preview.map((p: any) => p.title), view.more], [['Movie 0', 'Movie 1', 'Movie 2', 'Movie 3', 'Movie 4'], 3])
+    assert.deepEqual([view.preview.map((p: any) => p.title), view.more], [['Movie 7', 'Movie 6', 'Movie 5', 'Movie 4', 'Movie 3'], 3])
+    assert.deepEqual(view.preview.map((p: any) => Math.round((Date.now() - Date.parse(p.watchedAt)) / DAY)), [8, 7, 6, 5, 4])
     const n = stub.calls.length
     const removed = await run()
-    assert.deepEqual([removed.length, CLEAN_BATCH, writes(n)], [5, 5, [500, 501, 502, 503, 504].map(id => `DELETE /api/v3/movie/${id}`)])
-    assert.deepEqual([logged().length, logged()[0].title, logged()[4].title, logged()[5].title, logged().at(-1).title], [50, 'Movie 4', 'Movie 0', 'Old 0', 'Old 44'])
+    assert.deepEqual([removed.length, CLEAN_BATCH, writes(n)], [5, 5, [507, 506, 505, 504, 503].map(id => `DELETE /api/v3/movie/${id}`)])
+    assert.deepEqual([logged().length, logged()[0].title, logged()[4].title, logged()[5].title, logged().at(-1).title], [50, 'Movie 3', 'Movie 7', 'Old 0', 'Old 44'])
     // Two runs at once are one run.
-    movieList = movieList.slice(5); ctx.api.clear()
+    movieList = movieList.slice(0, 3); ctx.api.clear()
     const m = stub.calls.length
     const [a, b] = await (setAppState("server_clean_ran", "0"), Promise.all([runClean(), runClean()]))
     assert.deepEqual([a.length + b.length, writes(m).length], [3, 3])

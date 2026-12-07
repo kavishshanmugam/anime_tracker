@@ -98,9 +98,20 @@ const H264_8BIT = [
  * ponytail: the transcode is always stereo aac at the server's default quality; add bitrate / channel choices if asked.
  */
 /** What this PC's <video> was found to play beyond the fixed list (asked in the renderer, see playCaps in src/lib/server.ts). */
-export interface Caps { hevc: boolean; hevc10: boolean }
-/** What the renderer sent → checked: only an exact `true` counts, and 10-bit only with HEVC itself. */
-export const checkCaps = (v: any): Caps => ({ hevc: v?.hevc === true, hevc10: v?.hevc === true && v?.hevc10 === true })
+export interface Caps { hevc: boolean; hevc10: boolean; /** HEVC above 1080p, up to 2160p. */ uhd: boolean }
+/** What the renderer sent → checked: only an exact `true` counts, and 10-bit / 4K only with HEVC itself. */
+export const checkCaps = (v: any): Caps => ({ hevc: v?.hevc === true, hevc10: v?.hevc === true && v?.hevc10 === true, uhd: v?.hevc === true && v?.uhd === true })
+/**
+ * The HEVC this PC was found to play, as conditions: exactly what was probed and no more — profile Main (and Main 10),
+ * that bit depth, and the probed picture size (1080p; 2160p when that was probed too). Anything beyond is converted.
+ * No level condition: the size is the limit that was probed, and files of one size carry many different levels.
+ */
+const hevcConditions = (caps: Caps) => [
+  { Condition: 'EqualsAny', Property: 'VideoProfile', Value: caps.hevc10 ? 'main|main 10' : 'main', IsRequired: false },
+  { Condition: 'LessThanEqual', Property: 'VideoBitDepth', Value: caps.hevc10 ? '10' : '8', IsRequired: false },
+  { Condition: 'LessThanEqual', Property: 'Width', Value: caps.uhd ? '3840' : '1920', IsRequired: false },
+  { Condition: 'LessThanEqual', Property: 'Height', Value: caps.uhd ? '2160' : '1080', IsRequired: false },
+]
 /**
  * The device profile for this PC. HEVC — when the PC plays it — is in the direct-play list AND in the conversion's
  * video codecs. The second matters as much: Jellyfin copies the video stream untouched into the converted stream when
@@ -121,13 +132,13 @@ export function deviceProfile(caps: Caps) {
     ContainerProfiles: [],
     CodecProfiles: [
       { Type: 'Video', Codec: 'h264', Conditions: H264_8BIT },
-      ...(caps.hevc ? [{ Type: 'Video', Codec: 'hevc', Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoBitDepth', Value: caps.hevc10 ? '10' : '8', IsRequired: false }] }] : []),
+      ...(caps.hevc ? [{ Type: 'Video', Codec: 'hevc', Conditions: hevcConditions(caps) }] : []),
     ],
     SubtitleProfiles: [{ Format: 'vtt', Method: 'External' }],
   }
 }
 /** The profile of a PC that plays nothing beyond the fixed list. */
-export const DEVICE_PROFILE = deviceProfile({ hevc: false, hevc10: false })
+export const DEVICE_PROFILE = deviceProfile(checkCaps(null))
 
 const CODEC_NAME: Record<string, string> = { hevc: 'HEVC (H.265)', h264: 'H.264', av1: 'AV1', vp9: 'VP9', mpeg2video: 'MPEG-2', mpeg4: 'MPEG-4', vc1: 'VC-1', ac3: 'AC3', eac3: 'E-AC3', dts: 'DTS', truehd: 'TrueHD' }
 /**
@@ -142,7 +153,8 @@ export function conversion(source: any, url: string, caps: Caps): { video: boole
   let reasons: string[] = []
   try { reasons = (new URL(url).searchParams.get('TranscodeReasons') ?? '').split(',').filter(Boolean) } catch { /* no reasons */ }
   const codec = String(v?.Codec ?? '').toLowerCase(), deep = (int(v?.BitDepth, 1, 64) ?? 8) > 8
-  const copied = codec === 'h264' ? !deep : codec === 'hevc' ? caps.hevc && (!deep || caps.hevc10) : false
+  const big = (int(v?.Width, 1, 1e5) ?? 0) > (caps.uhd ? 3840 : 1920) || (int(v?.Height, 1, 1e5) ?? 0) > (caps.uhd ? 2160 : 1080)
+  const copied = codec === 'h264' ? !deep : codec === 'hevc' ? caps.hevc && (!deep || caps.hevc10) && !big : false
   const video = reasons.length ? reasons.some(r => /^(Video|RefFrames|Anamorphic|Interlaced|ContainerBitrate|UnknownVideo|Subtitle)/.test(r)) : !!v && !copied
   const what = video ? `${name(v?.Codec)}${deep ? ' 10-bit' : ''} video`.trim() : reasons.some(r => r.startsWith('Audio')) || !reasons.length ? `${name(a?.Codec)} audio`.trim() : 'the file format'
   return { video, why: what }
