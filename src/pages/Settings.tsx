@@ -10,6 +10,7 @@ import SourcesSettings from '@/components/SourcesSettings'
 import AccountsSettings from '@/components/AccountsSettings'
 import { exportBackup } from '@/lib/palette'
 import { useUpdate } from '@/hooks/useUpdate'
+import { isAnime } from '@/lib/media'
 
 const STATUS_LABELS: Record<MyStatus, string> = {
   watching: 'Watching',
@@ -60,7 +61,8 @@ export default function Settings() {
         watching: 'Watching', completed: 'Completed', plan_to_watch: 'Plan to Watch',
         on_hold: 'On-Hold', dropped: 'Dropped',
       }
-      const entries = library.filter(e => e.mal_id).map(e => `
+      // Movies and TV shows are not MAL entries.
+      const entries = library.filter(e => e.mal_id && isAnime(e)).map(e => `
     <anime>
       <series_animedb_id>${e.mal_id}</series_animedb_id>
       <series_title><![CDATA[${e.title}]]></series_title>

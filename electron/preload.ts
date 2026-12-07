@@ -90,6 +90,15 @@ contextBridge.exposeInMainWorld('api', {
       return () => { ipcRenderer.removeListener('accounts:pushDone', fn) }
     },
   },
+  tmdb: {
+    status: () => ipcRenderer.invoke('tmdb:status'),
+    setKey: (key: string) => ipcRenderer.invoke('tmdb:setKey', key),
+    search: (query: string, type?: string, page?: number) => ipcRenderer.invoke('tmdb:search', query, type, page),
+    browse: (kind: string, type?: string, page?: number) => ipcRenderer.invoke('tmdb:browse', kind, type, page),
+    ensure: (type: string, tmdbId: number) => ipcRenderer.invoke('tmdb:ensure', type, tmdbId),
+    episodes: (animeId: number) => ipcRenderer.invoke('tmdb:episodes', animeId),
+    sync: () => ipcRenderer.invoke('tmdb:sync'),
+  },
   update: {
     state: () => ipcRenderer.invoke('update:state'),
     check: () => ipcRenderer.invoke('update:check'),

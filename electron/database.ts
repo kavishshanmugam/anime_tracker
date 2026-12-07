@@ -245,6 +245,14 @@ export function upsertAiring(data: { anime_id: number; episode: number; airing_a
   `, [data.anime_id, data.episode, data.airing_at, data.state ?? 'scheduled']).lastId
 }
 
+/** Replace a title's whole airing schedule: rows for episodes that no longer exist (removed / cancelled at the source) go away too. */
+export function replaceAiring(animeId: number, rows: { episode: number; airing_at: string }[]): void {
+  batch(() => {
+    run('DELETE FROM airing_schedule WHERE anime_id = ?', [animeId])
+    for (const r of rows) upsertAiring({ anime_id: animeId, ...r })
+  })
+}
+
 /** Run several writes with one file write at the end (they stay applied in memory if one of them throws). */
 export function batch<T>(fn: () => T): T {
   if (deferSave) return fn()

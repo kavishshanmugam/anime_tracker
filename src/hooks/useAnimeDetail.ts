@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import type { Anime, LibraryEntry, WatchEvent } from '@/types'
+import type { Anime, LibraryEntry, TmdbFail, WatchEvent } from '@/types'
 import { getAnimeById, mapAniListToAnime } from '@/lib/anilist'
 import { detectFranchiseEntries } from '@/lib/sync'
 import { animeLookupOrder } from '@/lib/watch'
@@ -11,6 +11,8 @@ export function useAnimeDetail(param: string | undefined) {
   const [entry, setEntry] = useState<LibraryEntry | null>(null)
   const [events, setEvents] = useState<WatchEvent[]>([])
   const [loading, setLoading] = useState(true)
+  /** Why a TMDB title could not be opened (no API key yet, TMDB unreachable, …); null otherwise. */
+  const [problem, setProblem] = useState<TmdbFail | null>(null)
   const franchiseScanned = useRef(false)
 
   const refresh = useCallback(async () => {
@@ -19,11 +21,16 @@ export function useAnimeDetail(param: string | undefined) {
     try {
       // `al-<n>` resolves by AniList id only; a plain number is a local row first (see animeLookupOrder).
       let a: Anime | null = null
+      let why: TmdbFail | null = null
       for (const step of animeLookupOrder(param)) {
         if (step.by === 'local') a = await window.api.db.getAnime(step.id)
         else if (step.by === 'anilist') a = await window.api.db.getAnimeByAnilistId(step.id)
-        else if (step.by === 'tmdb') continue
-        else {
+        else if (step.by === 'tmdb') {
+          // The main process returns the saved (media_type, tmdb_id) row, or fetches the title from TMDB and saves it first.
+          const r = await window.api.tmdb.ensure(step.type!, step.id)
+          if (r.ok) a = await window.api.db.getAnime(r.id)
+          else why = r
+        } else {
           try {
             const media = await getAnimeById(step.id)
             const mapped = mapAniListToAnime(media)
@@ -37,6 +44,7 @@ export function useAnimeDetail(param: string | undefined) {
       }
 
       setAnime(a)
+      setProblem(a ? null : why)
 
       if (a) {
         const [e, ev] = await Promise.all([
@@ -76,5 +84,5 @@ export function useAnimeDetail(param: string | undefined) {
     await window.api.db.deleteLibraryEntry(anime.id)
   }, [anime])
 
-  return { anime, entry, events, loading, updateEntry, deleteEntry, refresh }
+  return { anime, entry, events, loading, problem, updateEntry, deleteEntry, refresh }
 }

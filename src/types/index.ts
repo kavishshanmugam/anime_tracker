@@ -186,6 +186,12 @@ export interface LibraryEntry {
   updated_at: string
 }
 
+/** Mirrors electron/tmdb.ts. reason 'no-key' = no TMDB API key set yet (show the setup prompt). */
+export interface TmdbFail { ok: false; reason: 'no-key' | 'bad-key' | 'not-found' | 'rate-limit' | 'network' | 'bad-response'; message: string }
+export interface TmdbList { ok: true; items: Anime[]; hasNext: boolean }
+/** `number` is the absolute episode number progress is counted in; season / episode are for the SxxEyy label. */
+export interface TmdbEpisode { number: number; season: number; episode: number; title: string | null; thumbnail: string | null; airAt: number | null }
+
 export interface AnimeWithEntry extends Anime {
   entry?: LibraryEntry
 }
@@ -382,6 +388,22 @@ export interface ElectronAPI {
     pullApply: (service: 'anilist' | 'mal') => Promise<PullApplied | PullError>
     /** The shows a pullApply had to send (`sending`) have all been tried. */
     onPushDone: (callback: (result: { service: 'anilist' | 'mal'; sent: number; failed: number }) => void) => () => void
+  }
+  /** Movies and TV shows (TMDB). Requests are made by the main process; the API key never reaches the renderer. */
+  tmdb: {
+    status: () => Promise<{ hasKey: boolean }>
+    /** Saves the key ('' removes it) and checks it with TMDB. A rejected key is not kept. */
+    setKey: (key: string) => Promise<{ ok: boolean; hasKey: boolean; message: string }>
+    /** type '' = movies and TV together. Items are rows that may not be saved yet (`id` 0). */
+    search: (query: string, type?: 'movie' | 'tv' | '', page?: number) => Promise<TmdbList | TmdbFail>
+    /** Trending this week or popular. */
+    browse: (kind: 'trending' | 'popular', type?: 'movie' | 'tv' | '', page?: number) => Promise<TmdbList | TmdbFail>
+    /** Local row id for a TMDB title: the saved row, or fetched and saved now. */
+    ensure: (type: 'movie' | 'tv', tmdbId: number) => Promise<{ ok: true; id: number } | TmdbFail>
+    /** Episodes of a saved TV show (local row id) in watch order; [] for anything else. */
+    episodes: (animeId: number) => Promise<TmdbEpisode[]>
+    /** Refresh the library's unfinished movies / shows (air and release dates). Does nothing without a key. */
+    sync: () => Promise<{ synced: number; notifications: { title: string; body: string; animeId: number }[] }>
   }
   update: {
     state: () => Promise<UpdateState>

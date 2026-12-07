@@ -10,6 +10,11 @@ import { getAllEntryAnimeIds, getSyncEntries, initDatabase, registerAllHandlers 
 import { mergePlan, type RemoteEntry } from '../electron/sync-merge'
 import { isAnime, mediaTypeOf, parseMediaFilter, seasonEpisode } from '../src/lib/media'
 import { animeLookupOrder, parseAnimeParam, tmdbPath } from '../src/lib/watch'
+import { computeUpNext } from '../src/lib/upnext'
+import {
+  TmdbError, absoluteOf, airedCount, airingAt, createTmdb, day, ensureTitle, flattenSeasons, image, loadSeasons, mapListItem, mapMovie, mapSeason, mapTv,
+  saveTitle, scheduleRows, seasonCounts, seasonEpisodeOf, syncLibrary,
+} from '../electron/tmdb'
 
 let passed = 0, failed = 0
 const pending: Promise<void>[] = []
@@ -215,7 +220,391 @@ async function main() {
   })
 
   await Promise.all(pending)
+  tmdbPure()
+  await tmdbClient()
+  await tmdbDatabase(call)
   fs.rmSync(dir, { recursive: true, force: true })
+}
+
+// ---------------------------------------------------------------- TMDB
+// Fixtures are written from the field lists in the TMDB reference (developer.themoviedb.org: movie-details,
+// tv-series-details, tv-season-details, search-multi, trending-all). No request is made to TMDB.
+
+const MOVIE = {
+  adult: false, backdrop_path: '/hZkgoQYus5vegHoetLkCJzb17zJ.jpg', belongs_to_collection: null, budget: 63000000,
+  genres: [{ id: 18, name: 'Drama' }, { id: 53, name: 'Thriller' }], homepage: '', id: 550, imdb_id: 'tt0137523', origin_country: ['US'],
+  original_language: 'en', original_title: 'Fight Club', overview: 'A ticking-time-bomb insomniac and a slippery soap salesman…', popularity: 61.4,
+  poster_path: '/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg',
+  production_companies: [{ id: 508, logo_path: '/7cxRWzi4LsVm4Utfpr1hfARNurT.png', name: 'Regency Enterprises', origin_country: 'US' }, { id: 711, logo_path: null, name: 'Fox 2000 Pictures', origin_country: 'US' }],
+  production_countries: [{ iso_3166_1: 'US', name: 'United States of America' }], release_date: '1999-10-15', revenue: 100853753, runtime: 139,
+  spoken_languages: [{ english_name: 'English', iso_639_1: 'en', name: 'English' }], status: 'Released', tagline: 'Mischief. Mayhem. Soap.', title: 'Fight Club',
+  video: false, vote_average: 8.433, vote_count: 26280,
+}
+const episode = (season: number, n: number, air: string | null, extra: any = {}) => ({
+  air_date: air, episode_number: n, episode_type: 'standard', id: 60000 + season * 100 + n, name: `S${season} E${n}`, overview: '', production_code: '',
+  runtime: 55, season_number: season, show_id: 1399, still_path: `/still${season}x${n}.jpg`, vote_average: 8, vote_count: 10, crew: [], guest_stars: [], ...extra,
+})
+const TV = {
+  adult: false, backdrop_path: '/2OMB0ynKlyIenMJWI2Dy9IWT4c.jpg', created_by: [], episode_run_time: [60], first_air_date: '2011-04-17',
+  genres: [{ id: 10765, name: 'Sci-Fi & Fantasy' }, { id: 18, name: 'Drama' }], homepage: '', id: 1399, in_production: true, languages: ['en'], last_air_date: '2026-11-30',
+  last_episode_to_air: episode(2, 4, '2026-11-30'), name: 'Game of Thrones', next_episode_to_air: episode(2, 5, '2026-12-14'),
+  networks: [{ id: 49, logo_path: '/tuomPhY2UtuPTqqFnKMVHvSb724.png', name: 'HBO', origin_country: 'US' }], number_of_episodes: 6, number_of_seasons: 2,
+  origin_country: ['US'], original_language: 'en', original_name: 'Game of Thrones', overview: 'Seven noble families fight for control of the mythical land of Westeros.',
+  popularity: 346.1, poster_path: '/1XS1oqL89opfnbLl8WnZY1O1uJx.jpg', production_companies: [{ id: 76043, logo_path: null, name: 'Revolution Sun Studios', origin_country: 'US' }],
+  production_countries: [], seasons: [
+    { air_date: '2010-12-05', episode_count: 2, id: 3627, name: 'Specials', overview: '', poster_path: null, season_number: 0, vote_average: 0 },
+    { air_date: '2011-04-17', episode_count: 3, id: 3624, name: 'Season 1', overview: '', poster_path: '/s1.jpg', season_number: 1, vote_average: 8.3 },
+    { air_date: '2026-11-23', episode_count: 3, id: 3625, name: 'Season 2', overview: '', poster_path: '/s2.jpg', season_number: 2, vote_average: 8.1 },
+  ],
+  spoken_languages: [], status: 'Returning Series', tagline: 'Winter Is Coming', type: 'Scripted', vote_average: 8.4, vote_count: 21000,
+}
+// Season 2 keeps counting where season 1 stopped (4, 5, 6), its last episode has no date yet.
+const SEASON1 = { _id: 'a', air_date: '2011-04-17', episodes: [episode(1, 1, '2011-04-17'), episode(1, 2, '2011-04-24'), episode(1, 3, '2011-05-01')] }
+const SEASON2 = { _id: 'b', air_date: '2026-11-23', episodes: [episode(2, 4, '2026-11-30'), episode(2, 5, '2026-12-14'), episode(2, 6, null, { still_path: null, runtime: null })] }
+const TODAY = '2026-12-07'
+
+function tmdbPure() {
+  console.log('\n[TMDB → row mapping]')
+  test('a movie', () => {
+    assert.deepEqual(mapMovie(MOVIE, TODAY), {
+      release: '1999-10-15',
+      row: {
+        media_type: 'movie', tmdb_id: 550, title: 'Fight Club', title_en: null, title_jp: null,
+        cover_url: 'https://image.tmdb.org/t/p/w500/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg', banner_url: 'https://image.tmdb.org/t/p/w1280/hZkgoQYus5vegHoetLkCJzb17zJ.jpg',
+        synopsis: MOVIE.overview, mean_score: 84, episodes_total: 1, format: 'MOVIE', airing_status: 'FINISHED', season_year: 1999,
+        studio: 'Regency Enterprises', genres: '["Drama","Thriller"]', duration: 139,
+      },
+    })
+  })
+  test('movie status: released / upcoming / cancelled, and a missing status falls back to the release date', () => {
+    const st = (o: any) => mapMovie({ ...MOVIE, ...o }, TODAY)!.row.airing_status
+    assert.equal(st({ status: 'Post Production', release_date: '2027-05-01' }), 'NOT_YET_RELEASED')
+    assert.equal(st({ status: 'Rumored', release_date: '' }), 'NOT_YET_RELEASED')
+    assert.equal(st({ status: 'Canceled' }), 'CANCELLED')
+    assert.equal(st({ status: undefined, release_date: '2020-01-01' }), 'FINISHED')
+    assert.equal(st({ status: undefined, release_date: '2027-01-01' }), 'NOT_YET_RELEASED')
+    assert.equal(st({ status: 42, release_date: null }), 'NOT_YET_RELEASED')
+  })
+  test('an original title in another language is kept as the second title', () => {
+    const m = mapMovie({ ...MOVIE, title: 'Spirited Away', original_title: '千と千尋の神隠し' }, TODAY)!.row
+    assert.deepEqual([m.title, m.title_jp], ['Spirited Away', '千と千尋の神隠し'])
+    assert.equal(mapMovie({ ...MOVIE, title: '', original_title: 'Only original' }, TODAY)!.row.title, 'Only original')
+  })
+  test('a TV show: one row for the whole show, specials not counted', () => {
+    assert.deepEqual(mapTv(TV), {
+      seasons: [{ season: 1, count: 3 }, { season: 2, count: 3 }],
+      row: {
+        media_type: 'tv', tmdb_id: 1399, title: 'Game of Thrones', title_en: null, title_jp: null,
+        cover_url: 'https://image.tmdb.org/t/p/w500/1XS1oqL89opfnbLl8WnZY1O1uJx.jpg', banner_url: 'https://image.tmdb.org/t/p/w1280/2OMB0ynKlyIenMJWI2Dy9IWT4c.jpg',
+        synopsis: TV.overview, mean_score: 84, format: 'TV', episodes_total: 6, airing_status: 'RELEASING', season_year: 2011,
+        studio: 'HBO', genres: '["Sci-Fi & Fantasy","Drama"]', duration: 60,
+      },
+    })
+  })
+  test('TV status: ended / cancelled / running / not started; runtime and studio fall back', () => {
+    const row = (o: any) => mapTv({ ...TV, ...o })!.row
+    assert.equal(row({ status: 'Ended' }).airing_status, 'FINISHED')
+    assert.equal(row({ status: 'Canceled' }).airing_status, 'CANCELLED')
+    assert.equal(row({ status: 'In Production', last_episode_to_air: null }).airing_status, 'NOT_YET_RELEASED')
+    assert.equal(row({ status: 'Planned', last_episode_to_air: { air_date: 'soon' } }).airing_status, 'NOT_YET_RELEASED')
+    assert.equal(row({ status: 'Some New Word' }).airing_status, 'RELEASING')
+    assert.equal(row({ episode_run_time: [] }).duration, 55) // from the last episode
+    assert.equal(row({ episode_run_time: [], last_episode_to_air: null }).duration, null)
+    assert.equal(row({ networks: [] }).studio, 'Revolution Sun Studios')
+    assert.equal(row({ seasons: undefined }).episodes_total, 6) // number_of_episodes when there is no season list
+  })
+  test('search / trending items: movies and shows are kept with their type, people and adult titles are dropped', () => {
+    const m = mapListItem({ media_type: 'movie', id: 550, title: 'Fight Club', original_title: 'Fight Club', poster_path: '/p.jpg', backdrop_path: null, overview: 'x', release_date: '1999-10-15', vote_average: 8.4, genre_ids: [18], adult: false })!
+    assert.deepEqual([m.media_type, m.tmdb_id, m.title, m.cover_url, m.season_year, m.mean_score, m.format, m.episodes_total], ['movie', 550, 'Fight Club', 'https://image.tmdb.org/t/p/w500/p.jpg', 1999, 84, 'MOVIE', 1])
+    const t = mapListItem({ media_type: 'tv', id: 1399, name: 'Game of Thrones', original_name: 'Game of Thrones', first_air_date: '2011-04-17', vote_average: 0 })!
+    assert.deepEqual([t.media_type, t.title, t.season_year, t.mean_score, t.format, t.episodes_total], ['tv', 'Game of Thrones', 2011, null, 'TV', null])
+    assert.equal(mapListItem({ media_type: 'person', id: 287, name: 'Brad Pitt' }), null)
+    assert.equal(mapListItem({ media_type: 'movie', id: 9, title: 'X', adult: true }), null)
+    assert.equal(mapListItem({ id: 9, title: 'No type' }), null)
+    assert.equal(mapListItem({ id: 9, name: 'Typed by the endpoint' }, 'tv')!.media_type, 'tv')
+  })
+
+  console.log('\n[TMDB answers are not trusted]')
+  test('image paths only ever become image.tmdb.org URLs', () => {
+    for (const bad of ['//evil.example/x.jpg', 'https://evil.example/x.jpg', 'javascript:alert(1)', '/../../etc/passwd', '/a/b.jpg', '/x.jpg?cb=1', '/x.jpg#', '/x.svg', '/x.jpg" onerror="alert(1)', 'x.jpg', '', null, 7, {}, ['/x.jpg'], '/' + 'a'.repeat(500) + '.jpg'])
+      assert.equal(image(bad, 'w500'), null, JSON.stringify(bad))
+    assert.equal(image('/aB3_-x.jpg', 'w300'), 'https://image.tmdb.org/t/p/w300/aB3_-x.jpg')
+    const m = mapMovie({ ...MOVIE, poster_path: '//evil.example/x.jpg', backdrop_path: { toString: () => '/x.jpg' } }, TODAY)!.row
+    assert.deepEqual([m.cover_url, m.banner_url], [null, null])
+  })
+  test('ids, numbers and dates outside their range are dropped; a title without a usable id or name is refused', () => {
+    for (const id of ['550', 0, -1, 1.5, NaN, Infinity, 1e12, null, undefined, {}, [550]]) assert.equal(mapMovie({ ...MOVIE, id }, TODAY), null, String(id))
+    assert.equal(mapMovie({ ...MOVIE, title: 5, original_title: null }, TODAY), null)
+    assert.equal(mapMovie({ ...MOVIE, title: '   ', original_title: '' }, TODAY), null)
+    assert.equal(mapMovie({ ...MOVIE, adult: true }, TODAY), null)
+    const m = mapMovie({ ...MOVIE, runtime: -5, vote_average: 99, release_date: '2026-02-30', overview: 12, genres: 'Drama', production_companies: [{ name: 7 }, null, 'x'] }, TODAY)!
+    assert.deepEqual([m.row.duration, m.row.mean_score, m.release, m.row.season_year, m.row.synopsis, m.row.genres, m.row.studio], [null, null, null, null, null, null, null])
+    assert.equal(mapMovie({ ...MOVIE, runtime: 1e9 }, TODAY)!.row.duration, null)
+    assert.equal(mapMovie({ ...MOVIE, runtime: '139' }, TODAY)!.row.duration, null)
+    for (const d of ['1999-13-01', '99-10-15', '1999-10-15T00:00:00Z', '0000-00-00', '9999-01-01', 19991015, null]) assert.equal(day(d), null, String(d))
+    assert.equal(day('2024-02-29'), '2024-02-29')
+  })
+  test('strings are trimmed to a sane length; lists are capped', () => {
+    const m = mapMovie({ ...MOVIE, title: 'x'.repeat(5000), overview: 'y'.repeat(50_000), genres: Array.from({ length: 500 }, (_, i) => ({ name: `g${i}` })) }, TODAY)!.row
+    assert.equal(m.title.length, 300); assert.equal(m.synopsis!.length, 5000); assert.equal(JSON.parse(m.genres!).length, 30)
+    assert.equal(seasonCounts({ seasons: Array.from({ length: 5000 }, (_, i) => ({ season_number: i + 1, episode_count: 1 })) }).length, 200)
+  })
+  test('nothing usable in → null out, never a throw', () => {
+    for (const junk of [null, undefined, 'x', 5, [], { id: 1 }, { results: 'no' }]) {
+      assert.equal(mapMovie(junk, TODAY), null); assert.equal(mapTv(junk), null); assert.equal(mapListItem(junk), null)
+      assert.deepEqual(mapSeason(junk, 1), { season: 1, episodes: [] }); assert.deepEqual(seasonCounts(junk), [])
+    }
+  })
+  test('season counts: specials, duplicates, bad numbers are left out; sorted', () => {
+    assert.deepEqual(seasonCounts({ seasons: [{ season_number: 3, episode_count: 8 }, { season_number: 0, episode_count: 9 }, { season_number: 1, episode_count: 10 }, { season_number: 1, episode_count: 99 },
+      { season_number: -1, episode_count: 3 }, { season_number: 2, episode_count: -1 }, { season_number: '4', episode_count: 4 }, null] }), [{ season: 1, count: 10 }, { season: 3, count: 8 }])
+  })
+  test('a season: one entry per episode number, in order, every field checked', () => {
+    const s = mapSeason({ episodes: [episode(1, 2, '2011-04-24'), episode(1, 1, '2011-04-17', { name: 'Winter Is Coming' }), episode(1, 2, '2099-01-01', { name: 'dup' }),
+      { episode_number: 'x' }, null, episode(1, 3, 'tba', { still_path: 'http://evil.example/s.jpg', runtime: 0, name: 9 })] }, 1)
+    assert.deepEqual(s.episodes.map(e => e.episode), [1, 2, 3])
+    assert.deepEqual(s.episodes[0], { episode: 1, name: 'Winter Is Coming', air: '2011-04-17', still: 'https://image.tmdb.org/t/p/w300/still1x1.jpg', runtime: 55 })
+    assert.equal(s.episodes[1].name, 'S1 E2')
+    assert.deepEqual(s.episodes[2], { episode: 3, name: null, air: null, still: null, runtime: null })
+  })
+
+  console.log('\n[SxxEyy ↔ absolute episode number]')
+  const s1 = mapSeason(SEASON1, 1), s2 = mapSeason(SEASON2, 2)
+  const flat = flattenSeasons([s2, mapSeason({ episodes: [episode(0, 1, '2010-12-05'), episode(0, 2, '2012-01-01')] }, 0), s1])
+  test('specials are not counted; seasons are put in order', () => {
+    assert.equal(flat.length, 6)
+    assert.deepEqual(flat.map(e => [e.number, e.season, e.episode]), [[1, 1, 1], [2, 1, 2], [3, 1, 3], [4, 2, 4], [5, 2, 5], [6, 2, 6]])
+  })
+  test('both directions, and nothing for an episode the show does not have', () => {
+    assert.equal(absoluteOf(flat, 1, 3), 3); assert.equal(absoluteOf(flat, 2, 4), 4); assert.equal(absoluteOf(flat, 2, 6), 6)
+    assert.equal(absoluteOf(flat, 2, 1), null); assert.equal(absoluteOf(flat, 0, 1), null); assert.equal(absoluteOf(flat, 3, 1), null)
+    assert.deepEqual(seasonEpisodeOf(flat, 1), { season: 1, episode: 1 }); assert.deepEqual(seasonEpisodeOf(flat, 5), { season: 2, episode: 5 })
+    for (const n of [0, 7, -1, 1.5, NaN]) assert.equal(seasonEpisodeOf(flat, n), null, String(n))
+    for (const e of flat) assert.equal(absoluteOf(flat, e.season, e.episode), e.number)
+  })
+  test('numbering that restarts each season, a missing season and skipped numbers', () => {
+    const sx = (season: number, nums: number[]) => mapSeason({ episodes: nums.map(n => episode(season, n, '2020-01-01')) }, season)
+    const f = flattenSeasons([sx(1, [1, 2, 4]), sx(3, [1, 2]), sx(5, [0, 1])]) // no episode 3, no seasons 2 and 4, an "episode 0"
+    assert.deepEqual(f.map(e => `${e.number}=S${e.season}E${e.episode}`), ['1=S1E1', '2=S1E2', '3=S1E4', '4=S3E1', '5=S3E2', '6=S5E0', '7=S5E1'])
+    assert.equal(absoluteOf(f, 3, 2), 5); assert.equal(absoluteOf(f, 1, 3), null); assert.deepEqual(seasonEpisodeOf(f, 6), { season: 5, episode: 0 })
+    assert.deepEqual(flattenSeasons([]), [])
+  })
+  test('how many episodes are out: by date; undated and future ones are not', () => {
+    assert.equal(airedCount(flat, TODAY), 4)
+    assert.equal(airedCount(flat, '2026-12-14'), 5) // out on its air date
+    assert.equal(airedCount(flat, '2030-01-01'), 5) // the undated one never counts
+    assert.equal(airedCount(flat, '2011-04-20'), 1)
+    assert.equal(airedCount(flat, '2000-01-01'), 0)
+    assert.equal(airedCount([], TODAY), 0)
+  })
+  test('schedule rows: the latest episode that is out and each dated one to come, at noon local time', () => {
+    const rows = scheduleRows(flat, TODAY)
+    assert.deepEqual(rows.map(r => r.episode), [4, 5])
+    assert.equal(rows[1].airing_at, new Date(2026, 11, 14, 12).toISOString())
+    assert.equal(new Date(airingAt('2026-12-14')).getDate(), 14)
+    assert.deepEqual(scheduleRows(flat, '2000-01-01').map(r => r.episode), [1, 2, 3, 4, 5])
+    assert.deepEqual(scheduleRows([], TODAY), [])
+  })
+}
+
+function stubFetch(routes: Record<string, any>) {
+  const calls: { url: string; path: string; headers: Record<string, string>; signal: AbortSignal }[] = []
+  const fetch = async (url: string, init: any) => {
+    const path = new URL(url).pathname.replace('/3', '')
+    calls.push({ url, path, ...init })
+    const r = routes[path]
+    if (r === 'throw') throw new Error(`connect ECONNREFUSED ${url}`)
+    if (r === 'html') return { ok: true, status: 200, json: async () => { throw new Error('Unexpected token <') } }
+    if (r === undefined || typeof r === 'number') return { ok: false, status: r ?? 404, json: async () => ({ status_message: 'x' }) }
+    return { ok: true, status: 200, json: async () => r }
+  }
+  return { fetch, calls }
+}
+const V3_KEY = '0123456789abcdef0123456789abcdef'
+const reason = async (p: Promise<unknown>) => { try { await p } catch (e) { return e instanceof TmdbError ? e.reason : `other: ${e}` } return 'no error' }
+
+async function tmdbClient() {
+  console.log('\n[TMDB client (stubbed fetch)]')
+  const results = { page: 1, total_pages: 3, total_results: 50, results: [
+    { media_type: 'movie', id: 550, title: 'Fight Club', release_date: '1999-10-15', adult: false },
+    { media_type: 'person', id: 287, name: 'Brad Pitt' },
+    { media_type: 'tv', id: 1399, name: 'Game of Thrones', first_air_date: '2011-04-17' },
+  ] }
+  const run = (name: string, fn: () => Promise<void>) => fn().then(() => { passed++; console.log(`  ✓ ${name}`) }, e => { failed++; console.log(`  ✕ ${name}\n      ${e?.message ?? e}`) })
+
+  await run('without a key nothing is requested', async () => {
+    const s = stubFetch({})
+    const api = createTmdb({ fetch: s.fetch, key: () => null })
+    assert.equal(await reason(api.search('matrix')), 'no-key')
+    assert.equal(await reason(api.movie(550)), 'no-key')
+    assert.equal(s.calls.length, 0)
+  })
+  await run('a v3 key goes in the query, a read access token in the Authorization header; every request has a time limit', async () => {
+    const s = stubFetch({ '/movie/550': MOVIE })
+    await createTmdb({ fetch: s.fetch, key: () => V3_KEY }).movie(550)
+    const u = new URL(s.calls[0].url)
+    assert.equal(u.origin + u.pathname, 'https://api.themoviedb.org/3/movie/550')
+    assert.equal(u.searchParams.get('api_key'), V3_KEY)
+    assert.equal(s.calls[0].headers.Authorization, undefined)
+    assert.ok(s.calls[0].signal instanceof AbortSignal)
+    const jwt = `eyJhbGciOiJIUzI1NiJ9.${'a'.repeat(120)}.${'b'.repeat(43)}`
+    const s2 = stubFetch({ '/movie/550': MOVIE })
+    await createTmdb({ fetch: s2.fetch, key: () => jwt }).movie(550)
+    assert.equal(s2.calls[0].headers.Authorization, `Bearer ${jwt}`)
+    assert.ok(!s2.calls[0].url.includes('api_key') && !s2.calls[0].url.includes(jwt))
+  })
+  await run('errors are told apart, and never carry the key', async () => {
+    const s = stubFetch({ '/movie/1': 401, '/movie/2': 404, '/movie/3': 429, '/movie/4': 500, '/movie/5': 'throw', '/movie/6': 'html', '/movie/7': { id: 'junk' }, '/search/multi': { results: 'no' } })
+    const api = createTmdb({ fetch: s.fetch, key: () => V3_KEY })
+    assert.deepEqual(await Promise.all([1, 2, 3, 4, 5, 6, 7].map(i => reason(api.movie(i)))), ['bad-key', 'not-found', 'rate-limit', 'network', 'network', 'bad-response', 'bad-response'])
+    assert.equal(await reason(api.search('x')), 'bad-response')
+    for (const i of [1, 2, 3, 4, 5, 6, 7]) await api.movie(i).catch(e => assert.ok(!String(e.message).includes(V3_KEY), e.message))
+  })
+  await run('search: movies and shows together or one type; people are dropped; the query is sent as a parameter', async () => {
+    const s = stubFetch({ '/search/multi': results, '/search/tv': { page: 3, total_pages: 3, results: [{ id: 1399, name: 'Game of Thrones' }] } })
+    const api = createTmdb({ fetch: s.fetch, key: () => V3_KEY })
+    const r = await api.search('  fight & club?page=9  ')
+    assert.deepEqual(r.items.map(i => [i.media_type, i.tmdb_id]), [['movie', 550], ['tv', 1399]])
+    assert.equal(r.hasNext, true)
+    const u = new URL(s.calls[0].url)
+    assert.deepEqual([u.searchParams.get('query'), u.searchParams.get('include_adult'), u.searchParams.get('page')], ['fight & club?page=9', 'false', '1'])
+    const tv = await api.search('thrones', 'tv', 3)
+    assert.deepEqual([tv.items[0].media_type, tv.hasNext], ['tv', false])
+    assert.equal(new URL(s.calls[1].url).searchParams.get('page'), '3')
+    await api.search('thrones', 'tv', -4 as any).catch(() => {})
+    assert.equal(new URL(s.calls[2].url).searchParams.get('page'), '1')
+  })
+  await run('browse: trending (all / one type) and popular use the documented paths', async () => {
+    const s = stubFetch({ '/trending/all/week': results, '/trending/movie/week': results, '/tv/popular': results, '/movie/popular': results })
+    const api = createTmdb({ fetch: s.fetch, key: () => V3_KEY })
+    await api.browse('trending'); await api.browse('trending', 'movie'); await api.browse('popular', 'tv'); await api.browse('popular', 'movie', 2)
+    assert.deepEqual(s.calls.map(c => c.path), ['/trending/all/week', '/trending/movie/week', '/tv/popular', '/movie/popular'])
+    // There is no "popular, all types" list: asking for it is refused, not answered with a different list.
+    assert.equal(await reason(api.browse('popular')), 'not-found')
+    assert.equal(await reason(api.browse('popular', '')), 'not-found')
+    assert.equal(s.calls.length, 4)
+  })
+  await run('answers are cached for ten minutes', async () => {
+    const s = stubFetch({ '/movie/550': MOVIE, '/tv/1399/season/1': SEASON1 })
+    let t = 1_000_000
+    const api = createTmdb({ fetch: s.fetch, key: () => V3_KEY, now: () => t })
+    await api.movie(550); await api.movie(550); await api.season(1399, 1)
+    assert.equal(s.calls.length, 2)
+    t += 9 * 60_000; await api.movie(550); assert.equal(s.calls.length, 2)
+    t += 2 * 60_000; await api.movie(550); assert.equal(s.calls.length, 3)
+    api.clear(); await api.movie(550); assert.equal(s.calls.length, 4)
+  })
+  await run('a failed request is not cached', async () => {
+    const routes: Record<string, any> = { '/movie/550': 500 }
+    const s = stubFetch(routes)
+    const api = createTmdb({ fetch: s.fetch, key: () => V3_KEY })
+    assert.equal(await reason(api.movie(550)), 'network')
+    routes['/movie/550'] = MOVIE
+    assert.equal((await api.movie(550)).row.title, 'Fight Club')
+  })
+}
+
+async function tmdbDatabase(call: (name: string, ...args: any[]) => any) {
+  console.log('\n[Saving TMDB titles]')
+  const run = (name: string, fn: () => Promise<void>) => fn().then(() => { passed++; console.log(`  ✓ ${name}`) }, e => { failed++; console.log(`  ✕ ${name}\n      ${e?.message ?? e}`) })
+  const routes: Record<string, any> = { '/movie/550': MOVIE, '/tv/1399': TV, '/tv/1399/season/1': SEASON1, '/tv/1399/season/2': SEASON2 }
+  const s = stubFetch(routes)
+  const api = createTmdb({ fetch: s.fetch, key: () => V3_KEY })
+  const schedule = (id: number) => call('db:getAiringSchedule', '1900-01-01', '2200-01-01').filter((r: any) => r.anime_id === id)
+  /** Make a saved row look as if it was last refreshed long ago. */
+  const age = (id: number) => call('db:importData', JSON.stringify({ anime: [{ ...call('db:getAnime', id), updated_at: '2020-01-01 00:00:00' }] }))
+  let movieId = 0, tvId = 0
+
+  await run('a movie: the row, and its release date in the schedule', async () => {
+    movieId = await saveTitle(api, 'movie', 550, TODAY)
+    const row = call('db:getAnime', movieId)
+    assert.deepEqual([row.media_type, row.tmdb_id, row.title, row.episodes_total, row.airing_status, row.duration, row.anilist_id, row.mal_id], ['movie', 550, 'Fight Club', 1, 'FINISHED', 139, null, null])
+    assert.deepEqual(schedule(movieId).map((r: any) => [r.episode, r.airing_at, r.anime.media_type]), [[1, airingAt('1999-10-15'), 'movie']])
+  })
+  await run('ensure: a recently saved title is returned without asking TMDB again; an old one is refreshed', async () => {
+    const before = s.calls.length
+    assert.equal(await ensureTitle(api, 'movie', 550), movieId)
+    assert.equal(s.calls.length, before)
+    age(movieId); api.clear()
+    assert.equal(await ensureTitle(api, 'movie', 550), movieId)
+    assert.equal(s.calls.length, before + 1)
+  })
+  await run('ensure: when the refresh fails the saved row is still returned; an unknown title fails', async () => {
+    age(movieId); api.clear(); routes['/movie/550'] = 500
+    assert.equal(await ensureTitle(api, 'movie', 550), movieId)
+    assert.equal(call('db:getAnime', movieId).title, 'Fight Club')
+    routes['/movie/550'] = MOVIE
+    assert.equal(await reason(ensureTitle(api, 'movie', 999)), 'not-found')
+    assert.equal(call('db:getAllAnime').filter((r: any) => r.tmdb_id === 999).length, 0)
+  })
+  await run('a TV show: one row, episode count from the real episode lists, seasons saved, schedule rows by absolute number', async () => {
+    tvId = await saveTitle(api, 'tv', 1399, TODAY)
+    const row = call('db:getAnime', tvId)
+    assert.deepEqual([row.media_type, row.tmdb_id, row.episodes_total, row.airing_status, row.duration, row.studio], ['tv', 1399, 6, 'RELEASING', 60, 'HBO'])
+    assert.deepEqual(flattenSeasons(loadSeasons(1399)).map(e => e.number), [1, 2, 3, 4, 5, 6])
+    assert.deepEqual(schedule(tvId).map((r: any) => r.episode), [4, 5]) // S02E04 is out, S02E05 is next; the undated one is not scheduled
+    assert.equal(call('db:getAllAnime').filter((r: any) => r.tmdb_id === 1399).length, 1)
+  })
+  await run('refreshing a show asks only for the season still running; a moved air date replaces the old one', async () => {
+    api.clear()
+    const before = s.calls.length
+    routes['/tv/1399/season/2'] = { ...SEASON2, episodes: [episode(2, 4, '2026-11-30'), episode(2, 5, '2026-12-21'), episode(2, 6, '2026-12-28')] }
+    assert.equal(await saveTitle(api, 'tv', 1399, TODAY), tvId)
+    assert.deepEqual(s.calls.slice(before).map(c => c.path), ['/tv/1399', '/tv/1399/season/2'])
+    assert.deepEqual(schedule(tvId).map((r: any) => [r.episode, r.airing_at]), [[4, airingAt('2026-11-30')], [5, airingAt('2026-12-21')], [6, airingAt('2026-12-28')]])
+  })
+  await run('an episode TMDB removed leaves the schedule on the next refresh; other titles\' rows are untouched', async () => {
+    api.clear()
+    routes['/tv/1399/season/2'] = { ...SEASON2, episodes: [episode(2, 4, '2026-11-30'), episode(2, 5, '2026-12-21')] } // episode 6 is gone
+    routes['/tv/1399'] = { ...TV, seasons: TV.seasons.map(x => x.season_number === 2 ? { ...x, episode_count: 2 } : x) }
+    await saveTitle(api, 'tv', 1399, TODAY)
+    assert.deepEqual(schedule(tvId).map((r: any) => r.episode), [4, 5])
+    assert.equal(call('db:getAnime', tvId).episodes_total, 5)
+    assert.deepEqual(schedule(movieId).map((r: any) => r.episode), [1])
+    // back to three episodes for the tests below
+    api.clear(); routes['/tv/1399'] = TV
+    routes['/tv/1399/season/2'] = { ...SEASON2, episodes: [episode(2, 4, '2026-11-30'), episode(2, 5, '2026-12-21'), episode(2, 6, '2026-12-28')] }
+    await saveTitle(api, 'tv', 1399, TODAY)
+    assert.deepEqual(schedule(tvId).map((r: any) => r.episode), [4, 5, 6])
+  })
+  await run('a show whose seasons cannot be fetched is not saved at all', async () => {
+    routes['/tv/77'] = { ...TV, id: 77, name: 'Broken' }; routes['/tv/77/season/1'] = SEASON1; routes['/tv/77/season/2'] = 500
+    assert.equal(await reason(saveTitle(api, 'tv', 77, TODAY)), 'network')
+    assert.equal(call('db:getAllAnime').filter((r: any) => r.tmdb_id === 77).length, 0)
+    assert.deepEqual(loadSeasons(77), [])
+  })
+  await run('Up Next: a show you are watching is ready while an aired episode is unwatched, and waits for the next air date after that', async () => {
+    const now = Date.parse(airingAt(TODAY)) + 3_600_000
+    const up = (progress: number) => {
+      call('db:upsertLibraryEntry', { anime_id: tvId, my_status: 'watching', progress })
+      const lib = call('db:getLibrary'), rows = call('db:getAiringSchedule', '1900-01-01', '2200-01-01')
+      return computeUpNext(lib, rows, now)
+    }
+    const behind = up(2)
+    assert.deepEqual(behind.ready.filter(r => r.anime.id === tvId).map(r => [r.nextEp, r.aired, r.behind]), [[3, 4, 2]])
+    const caught = up(4)
+    assert.equal(caught.ready.some(r => r.anime.id === tvId), false)
+    assert.deepEqual(caught.waiting.filter(w => w.anime.id === tvId).map(w => [w.nextEp, w.airsAt]), [[5, Date.parse(airingAt('2026-12-21'))]])
+    assert.equal(call('db:getLibraryEntry', tvId).my_status, 'watching') // still running: not completed by catching up
+  })
+  await run('library sync: unfinished titles are refreshed (not more than once in six hours), finished ones are left alone', async () => {
+    call('db:upsertLibraryEntry', { anime_id: movieId, my_status: 'plan_to_watch' })
+    api.clear()
+    let before = s.calls.length
+    assert.equal((await syncLibrary(api, TODAY)).synced, 0) // the show was refreshed a moment ago, the movie is released
+    assert.equal(s.calls.length, before)
+    age(tvId); age(movieId)
+    routes['/tv/1399/season/2'] = { ...SEASON2, episodes: [episode(2, 4, '2026-11-30'), episode(2, 5, TODAY), episode(2, 6, '2026-12-28')] }
+    const r = await syncLibrary(api, TODAY)
+    assert.equal(r.synced, 1)
+    assert.deepEqual(s.calls.slice(before).map(c => c.path), ['/tv/1399', '/tv/1399/season/2'])
+    assert.deepEqual(r.notifications, [{ title: 'New Episode', body: 'Game of Thrones S02E05 airs today', animeId: tvId }])
+  })
+  await run('library sync stops quietly when the key is rejected', async () => {
+    age(tvId); api.clear(); routes['/tv/1399'] = 401
+    assert.deepEqual(await syncLibrary(api, TODAY), { synced: 0, notifications: [] })
+    routes['/tv/1399'] = TV
+  })
 }
 
 main().catch(e => { failed++; console.log(`  ✕ tests crashed\n      ${e?.stack ?? e}`) }).finally(() => {

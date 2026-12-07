@@ -173,6 +173,61 @@ function AccountCard({ service, view, redirect, onChange }: {
   )
 }
 
+/** TMDB API key: turns on movies and TV shows. The key is kept by the main process (encrypted); this field never shows a saved one. */
+function TmdbCard() {
+  const { toast } = useToast()
+  const [hasKey, setHasKey] = useState<boolean | null>(null)
+  const [key, setKey] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { window.api?.tmdb.status().then(s => setHasKey(s.hasKey)).catch(() => {}) }, [])
+  if (hasKey === null) return null
+  const save = async (value: string) => {
+    setBusy(true)
+    try {
+      const r = await window.api.tmdb.setKey(value)
+      setHasKey(r.hasKey)
+      if (r.ok) setKey('')
+      toast(r.message)
+    } catch { toast('Could not save the TMDB key') } finally { setBusy(false) }
+  }
+  return (
+    <section id="tmdb" className="space-y-3 rounded-card border border-border bg-bg-1 p-4">
+      <div className="flex items-center gap-3">
+        <h2 className="font-display text-base font-semibold text-text-1">Movies &amp; TV shows (TMDB)</h2>
+        {hasKey
+          ? <span className="rounded bg-status-completed/15 px-2 py-0.5 text-[11px] font-bold text-status-completed">Key saved</span>
+          : <span className="rounded bg-bg-2 px-2 py-0.5 text-[11px] font-bold text-text-3">Not set up</span>}
+        <div className="flex-1" />
+        {hasKey && (
+          <button disabled={busy} onClick={() => save('')}
+            className="rounded-[4px] border border-border px-3 py-1 text-xs text-text-3 hover:text-status-dropped">Remove key</button>
+        )}
+      </div>
+      <p className="text-xs text-text-3">
+        Details for movies and TV shows come from The Movie Database (TMDB) with your own free API key. Anime keeps using AniList and needs no key.
+        Titles already in your list stay there if you remove the key; they just stop updating.
+      </p>
+      {!hasKey && (
+        <>
+          <ol className="list-decimal space-y-1 pl-5 text-xs text-text-2">
+            <li>Create a free account at themoviedb.org and open Settings → API. <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer" className="text-accent underline">Open TMDB</a></li>
+            <li>Request an API key (type: Developer, personal use) and accept the terms.</li>
+            <li>Copy the "API Key" (or the longer "API Read Access Token") and paste it below.</li>
+          </ol>
+          <div className="flex gap-2">
+            <input value={key} onChange={e => setKey(e.target.value)} placeholder="TMDB API key" type="password" autoComplete="off" spellCheck={false}
+              className="flex-1 rounded-card border border-border bg-bg-0 px-3 py-1.5 text-sm text-text-1 outline-none placeholder:text-text-3/50 focus:border-accent" />
+            <button disabled={busy || !key.trim()} onClick={() => save(key)}
+              className="rounded-[4px] bg-accent px-4 py-1.5 text-sm font-bold text-white hover:bg-accent-hover disabled:opacity-50">
+              {busy ? 'Checking…' : 'Save key'}
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  )
+}
+
 export default function AccountsSettings() {
   const { toast } = useToast()
   const [st, setSt] = useState<AccountsStatus | null>(null)
@@ -195,6 +250,7 @@ export default function AccountsSettings() {
       </p>
       <AccountCard service="anilist" view={st.anilist} redirect={st.anilistRedirect} onChange={setSt} />
       <AccountCard service="mal" view={st.mal} redirect={st.malRedirect} onChange={setSt} />
+      <TmdbCard />
       {any && (
         <div className="flex items-center gap-3">
           <button disabled={syncing} onClick={async () => {

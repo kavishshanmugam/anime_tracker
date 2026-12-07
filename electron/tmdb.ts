@@ -1,0 +1,395 @@
+// Movies and TV shows: metadata from TMDB (API v3, the user's own free key).
+// Everything runs in the main process so the key never reaches renderer code; the key is stored encrypted (safeStorage),
+// like the AniList / MAL tokens. Nothing TMDB sends is trusted: every field is checked (type, range, length) before it
+// becomes a row, and image paths only ever become https://image.tmdb.org URLs.
+//
+// Three parts: pure mapping (TMDB json → `anime` row, seasons → absolute episode numbers), a small client that takes its
+// fetch as a parameter (tests stub it), and the IPC handlers.
+import { ipcMain, net } from 'electron'
+import { dec, enc } from './accounts'
+import { batch, findTmdbRow, getAnimeRow, getAppState, getTmdbLibrary, replaceAiring, setAppState, upsertAnimeRow } from './database'
+
+export type TmdbType = 'movie' | 'tv'
+
+/** The `anime` columns a TMDB title fills (see ANIME_COLS in database.ts). mal_id / anilist_id are never set. */
+export interface TmdbRow {
+  media_type: TmdbType
+  tmdb_id: number
+  title: string
+  title_en: null
+  title_jp: string | null
+  cover_url: string | null
+  banner_url: string | null
+  episodes_total: number | null
+  airing_status: 'FINISHED' | 'RELEASING' | 'NOT_YET_RELEASED' | 'CANCELLED'
+  season_year: number | null
+  studio: string | null
+  genres: string | null
+  synopsis: string | null
+  mean_score: number | null
+  format: 'MOVIE' | 'TV'
+  duration: number | null
+}
+
+export interface SeasonEpisode { episode: number; name: string | null; air: string | null; still: string | null; runtime: number | null }
+export interface SeasonData { season: number; episodes: SeasonEpisode[] }
+/** One episode of a show in watch order. `number` is the absolute episode number progress is counted in (1 = first). */
+export interface FlatEpisode extends SeasonEpisode { number: number; season: number }
+
+// ---------------------------------------------------------------- validation
+
+const IMAGES = 'https://image.tmdb.org/t/p/'
+const MAX_ID = 1_000_000_000
+const MAX_SEASONS = 200
+const MAX_EPISODES_PER_SEASON = 3000
+
+const text = (v: unknown, max: number): string | null => typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null
+const int = (v: unknown, min: number, max: number): number | null => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : null
+/** A real calendar day 'YYYY-MM-DD' (TMDB sends '' for unknown). */
+export function day(v: unknown): string | null {
+  if (typeof v !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(v)) return null
+  const [y, m, d] = v.split('-').map(Number)
+  const t = new Date(Date.UTC(y, m - 1, d))
+  return y >= 1870 && y <= 2200 && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? v : null
+}
+/** A TMDB file path ('/abc123.jpg') as a full image URL; anything that is not exactly such a path gives null. */
+export const image = (p: unknown, size: 'w500' | 'w1280' | 'w300'): string | null =>
+  typeof p === 'string' && /^\/[A-Za-z0-9_-]{1,100}\.(jpg|jpeg|png|webp)$/.test(p) ? IMAGES + size + p : null
+const names = (v: unknown): string[] => Array.isArray(v) ? v.slice(0, 30).map(x => text(x?.name, 80)).filter((x): x is string => !!x) : []
+/** vote_average is 0–10 (0 = no votes); rows store 0–100 like AniList's meanScore. */
+const score = (v: unknown): number | null => typeof v === 'number' && v > 0 && v <= 10 ? Math.round(v * 10) : null
+const year = (d: string | null) => d ? Number(d.slice(0, 4)) : null
+/** Today as the user's local 'YYYY-MM-DD'. */
+export const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+/**
+ * TMDB gives a date, not a time.
+ * ponytail: the calendar and "has it aired" use noon local time on that date; add real air times if a source for them turns up.
+ */
+export const airingAt = (d: string): string => { const [y, m, dd] = d.split('-').map(Number); return new Date(y, m - 1, dd, 12).toISOString() }
+
+// ---------------------------------------------------------------- mapping
+
+function base(raw: any, type: TmdbType, name: unknown, original: unknown) {
+  const tmdb_id = int(raw?.id, 1, MAX_ID), title = text(name, 300) ?? text(original, 300)
+  if (!tmdb_id || !title || raw.adult === true) return null
+  const orig = text(original, 300)
+  return {
+    media_type: type, tmdb_id, title, title_en: null, title_jp: orig && orig !== title ? orig : null,
+    cover_url: image(raw.poster_path, 'w500'), banner_url: image(raw.backdrop_path, 'w1280'),
+    synopsis: text(raw.overview, 5000), mean_score: score(raw.vote_average),
+  }
+}
+
+/** /movie/{id} → row (+ release date for the calendar). null = not usable. */
+export function mapMovie(raw: any, today = localDay()): { row: TmdbRow; release: string | null } | null {
+  const b = base(raw, 'movie', raw?.title, raw?.original_title)
+  if (!b) return null
+  const release = day(raw.release_date), status = text(raw.status, 40)
+  const g = names(raw.genres)
+  return {
+    release,
+    row: {
+      ...b, media_type: 'movie', episodes_total: 1, format: 'MOVIE',
+      // Statuses seen: Rumored, Planned, In Production, Post Production, Released, Canceled.
+      airing_status: status === 'Released' || (!status && !!release && release <= today) ? 'FINISHED' : status === 'Canceled' ? 'CANCELLED' : 'NOT_YET_RELEASED',
+      season_year: year(release), studio: names(raw.production_companies)[0] ?? null,
+      genres: g.length ? JSON.stringify(g) : null, duration: int(raw.runtime, 1, 1000),
+    },
+  }
+}
+
+/** Regular seasons of a show (specials = season 0 are left out) with TMDB's episode count for each. */
+export function seasonCounts(raw: any): { season: number; count: number }[] {
+  const seen = new Set<number>(), out: { season: number; count: number }[] = []
+  for (const s of Array.isArray(raw?.seasons) ? raw.seasons.slice(0, MAX_SEASONS * 2) : []) {
+    const season = int(s?.season_number, 1, 10_000), count = int(s?.episode_count, 0, MAX_EPISODES_PER_SEASON)
+    if (!season || count === null || seen.has(season) || out.length >= MAX_SEASONS) continue
+    seen.add(season); out.push({ season, count })
+  }
+  return out.sort((a, b) => a.season - b.season)
+}
+
+/** /tv/{id} → row for the whole show. episodes_total here is the sum of the season counts; saveTitle() replaces it with the real episode list's length. */
+export function mapTv(raw: any): { row: TmdbRow; seasons: { season: number; count: number }[] } | null {
+  const b = base(raw, 'tv', raw?.name, raw?.original_name)
+  if (!b) return null
+  const seasons = seasonCounts(raw), listed = seasons.reduce((n, s) => n + s.count, 0)
+  const status = text(raw.status, 40), first = day(raw.first_air_date)
+  const aired = !!day(raw.last_episode_to_air?.air_date)
+  const g = names(raw.genres)
+  return {
+    seasons,
+    row: {
+      ...b, media_type: 'tv', format: 'TV',
+      episodes_total: listed || int(raw.number_of_episodes, 1, 100_000),
+      // Statuses seen: Returning Series, Planned, In Production, Ended, Canceled, Pilot. Anything not over is "airing" once an episode is out.
+      airing_status: status === 'Ended' ? 'FINISHED' : status === 'Canceled' ? 'CANCELLED' : aired ? 'RELEASING' : 'NOT_YET_RELEASED',
+      season_year: year(first), studio: names(raw.networks)[0] ?? names(raw.production_companies)[0] ?? null,
+      genres: g.length ? JSON.stringify(g) : null,
+      duration: (Array.isArray(raw.episode_run_time) ? int(raw.episode_run_time[0], 1, 1000) : null) ?? int(raw.last_episode_to_air?.runtime, 1, 1000),
+    },
+  }
+}
+
+/** One entry of a search / trending / popular list → a row with what a card needs (no runtime, genres or studio). People and adult titles give null. */
+export function mapListItem(raw: any, type?: TmdbType): TmdbRow | null {
+  const t = type ?? raw?.media_type
+  if (t !== 'movie' && t !== 'tv') return null
+  const b = t === 'movie' ? base(raw, t, raw?.title, raw?.original_title) : base(raw, t, raw?.name, raw?.original_name)
+  if (!b) return null
+  return {
+    ...b, media_type: t, format: t === 'movie' ? 'MOVIE' : 'TV', episodes_total: t === 'movie' ? 1 : null, airing_status: 'FINISHED',
+    season_year: year(day(t === 'movie' ? raw.release_date : raw.first_air_date)), studio: null, genres: null, duration: null,
+  }
+}
+
+/** /tv/{id}/season/{n} → that season's episodes in order (one per episode number). */
+export function mapSeason(raw: any, season: number): SeasonData {
+  const byNumber = new Map<number, SeasonEpisode>()
+  for (const e of Array.isArray(raw?.episodes) ? raw.episodes.slice(0, MAX_EPISODES_PER_SEASON) : []) {
+    const episode = int(e?.episode_number, 0, 100_000)
+    if (episode === null || byNumber.has(episode)) continue
+    byNumber.set(episode, { episode, name: text(e.name, 300), air: day(e.air_date), still: image(e.still_path, 'w300'), runtime: int(e.runtime, 1, 1000) })
+  }
+  return { season, episodes: [...byNumber.values()].sort((a, b) => a.episode - b.episode) }
+}
+
+/**
+ * Seasons → one list in watch order. An episode's absolute number is its position in this list, so it does not matter
+ * whether a season is missing, whether numbering restarts each season or runs on, or whether numbers skip. Specials
+ * (season 0) are not part of it.
+ * ponytail: positions shift if TMDB later inserts an episode before ones already watched (rare); progress is not re-mapped.
+ */
+export function flattenSeasons(seasons: SeasonData[]): FlatEpisode[] {
+  const out: FlatEpisode[] = []
+  for (const s of [...seasons].filter(x => x.season >= 1).sort((a, b) => a.season - b.season))
+    for (const e of s.episodes) out.push({ ...e, season: s.season, number: out.length + 1 })
+  return out
+}
+/** SxxEyy → absolute number (null when the show has no such episode). */
+export const absoluteOf = (flat: FlatEpisode[], season: number, episode: number): number | null =>
+  flat.find(e => e.season === season && e.episode === episode)?.number ?? null
+/** Absolute number → { season, episode } (null when out of range). */
+export const seasonEpisodeOf = (flat: FlatEpisode[], n: number): { season: number; episode: number } | null => {
+  const e = Number.isInteger(n) ? flat[n - 1] : undefined
+  return e ? { season: e.season, episode: e.episode } : null
+}
+/** Absolute number of the latest episode that is out (0 = none). Episodes without a date count as not out. */
+export const airedCount = (flat: FlatEpisode[], today = localDay()): number =>
+  flat.reduce((n, e) => e.air && e.air <= today ? e.number : n, 0)
+/** Airing-schedule rows for a show: the latest episode that is out, and every dated one still to come. */
+export function scheduleRows(flat: FlatEpisode[], today = localDay(), max = 200): { episode: number; airing_at: string }[] {
+  const last = flat[airedCount(flat, today) - 1]
+  return [...(last ? [last] : []), ...flat.filter(e => e.air && e.air > today)].slice(0, max).map(e => ({ episode: e.number, airing_at: airingAt(e.air!) }))
+}
+
+// ---------------------------------------------------------------- client
+
+export type TmdbFailure = 'no-key' | 'bad-key' | 'not-found' | 'rate-limit' | 'network' | 'bad-response'
+export class TmdbError extends Error { constructor(public reason: TmdbFailure, message: string) { super(message) } }
+
+type FetchLike = (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => Promise<{ ok: boolean; status: number; json: () => Promise<any> }>
+const CACHE_MS = 10 * 60_000
+const page1 = (p: unknown) => int(p, 1, 500) ?? 1
+
+/** `fetch` and `key` are parameters so tests can stub them. Answers are cached for ten minutes, like the AniList helpers' session caches. */
+export function createTmdb(deps: { fetch: FetchLike; key: () => string | null; now?: () => number }) {
+  const now = deps.now ?? Date.now
+  const cache = new Map<string, { at: number; data: any }>()
+
+  async function get(path: string, params: Record<string, string | number> = {}): Promise<any> {
+    const key = deps.key()
+    if (!key) throw new TmdbError('no-key', 'Add a TMDB API key in Settings first')
+    const url = new URL('https://api.themoviedb.org/3' + path)
+    for (const [k, v] of Object.entries({ language: 'en-US', ...params })) url.searchParams.set(k, String(v))
+    const id = url.toString() // without the key
+    const hit = cache.get(id)
+    if (hit && now() - hit.at < CACHE_MS) return hit.data
+    // A v3 key goes in the query string; the long "API Read Access Token" (a JWT) goes in the Authorization header.
+    const bearer = key.length > 60 && key.split('.').length === 3
+    if (!bearer) url.searchParams.set('api_key', key)
+    let res: Awaited<ReturnType<FetchLike>>
+    try {
+      res = await deps.fetch(url.toString(), { headers: { Accept: 'application/json', ...(bearer ? { Authorization: `Bearer ${key}` } : {}) }, signal: AbortSignal.timeout(10_000) })
+    } catch { throw new TmdbError('network', 'Could not reach TMDB') } // the original error can contain the URL, and with it the key
+    if (res.status === 401) throw new TmdbError('bad-key', 'TMDB did not accept the API key')
+    if (res.status === 404) throw new TmdbError('not-found', 'TMDB has no such title')
+    if (res.status === 429) throw new TmdbError('rate-limit', 'TMDB is rate-limiting requests — try again in a moment')
+    if (!res.ok) throw new TmdbError('network', `TMDB HTTP ${res.status}`)
+    const data = await res.json().catch(() => null)
+    if (!data || typeof data !== 'object') throw new TmdbError('bad-response', 'TMDB sent an answer Senpai does not understand')
+    if (cache.size >= 300) cache.delete(cache.keys().next().value!)
+    cache.set(id, { at: now(), data })
+    return data
+  }
+
+  const list = (data: any, type?: TmdbType) => {
+    if (!Array.isArray(data.results)) throw new TmdbError('bad-response', 'TMDB sent an answer Senpai does not understand')
+    const items = (data.results as unknown[]).slice(0, 40).map(r => mapListItem(r, type)).filter((r): r is TmdbRow => !!r)
+    return { items, hasNext: (int(data.page, 1, 500) ?? 1) < Math.min(int(data.total_pages, 0, 1_000_000) ?? 0, 500) }
+  }
+
+  return {
+    /** A cheap request that fails with 'bad-key' when the key is wrong. */
+    check: () => get('/configuration').then(() => true),
+    /** type '' = movies and TV together (/search/multi). */
+    search: async (query: string, type: TmdbType | '' = '', page = 1) =>
+      list(await get(`/search/${type || 'multi'}`, { query: query.trim().slice(0, 200), include_adult: 'false', page: page1(page) }), type || undefined),
+    /** Trending this week (type '' = movies and TV together), or popular — TMDB has a popular list per type only, so that one needs a type. */
+    browse: async (kind: 'trending' | 'popular', type: TmdbType | '' = '', page = 1) => {
+      if (kind === 'popular' && !type) throw new TmdbError('not-found', 'Popular is listed for movies or for TV, not for both together')
+      return list(await get(kind === 'popular' ? `/${type}/popular` : `/trending/${type || 'all'}/week`, { page: page1(page) }), type || undefined)
+    },
+    movie: async (id: number) => {
+      const m = mapMovie(await get(`/movie/${id}`))
+      if (!m) throw new TmdbError('bad-response', 'TMDB sent a movie Senpai cannot use')
+      return m
+    },
+    tv: async (id: number) => {
+      const t = mapTv(await get(`/tv/${id}`))
+      if (!t) throw new TmdbError('bad-response', 'TMDB sent a show Senpai cannot use')
+      return t
+    },
+    season: async (id: number, season: number) => mapSeason(await get(`/tv/${id}/season/${season}`), season),
+    clear: () => cache.clear(),
+  }
+}
+export type Tmdb = ReturnType<typeof createTmdb>
+
+// ---------------------------------------------------------------- saving a title (database)
+
+const seasonsKey = (tmdbId: number) => `tmdb_tv_${tmdbId}`
+/** The season data saved for a show (what SxxEyy labels and absolute numbers are derived from). */
+export function loadSeasons(tmdbId: number): SeasonData[] {
+  try {
+    const v = JSON.parse(getAppState(seasonsKey(tmdbId)) ?? 'null')
+    return Array.isArray(v?.seasons) ? v.seasons.filter((s: any) => Number.isInteger(s?.season) && Array.isArray(s?.episodes)) : []
+  } catch { return [] }
+}
+
+/**
+ * Fetch a title from TMDB and write it: the row, for a show its seasons (only the ones that are new, changed in length,
+ * or still running are fetched again) and the airing-schedule rows the calendar and Up Next read. Returns the local row id.
+ * Nothing is written unless everything needed was fetched.
+ */
+export async function saveTitle(api: Tmdb, type: TmdbType, tmdbId: number, today = localDay()): Promise<number> {
+  if (type === 'movie') {
+    const { row, release } = await api.movie(tmdbId)
+    return batch(() => {
+      const id = upsertAnimeRow(row)
+      replaceAiring(id, release ? [{ episode: 1, airing_at: airingAt(release) }] : []) // a withdrawn release date goes away too
+      return id
+    })
+  }
+  const { row, seasons } = await api.tv(tmdbId)
+  const cached = new Map(loadSeasons(tmdbId).map(s => [s.season, s]))
+  const latest = seasons[seasons.length - 1]?.season
+  const data: SeasonData[] = []
+  // ponytail: one request per season, four at a time; fine for TMDB's limits (~40 requests / second).
+  for (let i = 0; i < seasons.length; i += 4) {
+    data.push(...await Promise.all(seasons.slice(i, i + 4).map(async s => {
+      const have = cached.get(s.season)
+      const stale = !have || have.episodes.length !== s.count || (s.season === latest && row.airing_status !== 'FINISHED' && row.airing_status !== 'CANCELLED')
+      if (!stale) return have
+      try { return await api.season(tmdbId, s.season) } catch (e) { if (have) return have; throw e }
+    })))
+  }
+  const flat = flattenSeasons(data)
+  if (flat.length) row.episodes_total = flat.length
+  if (!row.duration) { // no show-level runtime: the middle episode runtime
+    const times = flat.map(e => e.runtime).filter((x): x is number => !!x).sort((a, b) => a - b)
+    row.duration = times[Math.floor(times.length / 2)] ?? null
+  }
+  if (row.airing_status === 'NOT_YET_RELEASED' && airedCount(flat, today) > 0) row.airing_status = 'RELEASING'
+  return batch(() => {
+    const id = upsertAnimeRow(row)
+    setAppState(seasonsKey(tmdbId), JSON.stringify({ at: Date.now(), seasons: data }))
+    replaceAiring(id, scheduleRows(flat, today)) // replaced, not merged: an episode TMDB removed must not stay in the calendar
+    return id
+  })
+}
+
+const sqlTime = (s: unknown) => typeof s === 'string' ? Date.parse(s.replace(' ', 'T') + 'Z') : NaN
+const olderThan = (row: any, ms: number) => !(Date.now() - sqlTime(row?.updated_at) < ms)
+
+/** Local row id for a TMDB title: the saved row when there is a recent one, otherwise fetched and saved. A failed refresh keeps the saved row. */
+export async function ensureTitle(api: Tmdb, type: TmdbType, tmdbId: number): Promise<number> {
+  const row = findTmdbRow(type, tmdbId)
+  if (row && !olderThan(row, 24 * 3_600_000) && (type === 'movie' || loadSeasons(tmdbId).length)) return row.id
+  try { return await saveTitle(api, type, tmdbId) } catch (e) { if (row) return row.id; throw e }
+}
+
+/**
+ * Refresh the movies and shows in the library that can still change (not finished / cancelled), at most once every
+ * six hours each: new episodes, air dates, release dates. Returns what is out today.
+ */
+export async function syncLibrary(api: Tmdb, today = localDay()): Promise<{ synced: number; notifications: { title: string; body: string; animeId: number }[] }> {
+  let synced = 0
+  const notifications: { title: string; body: string; animeId: number }[] = []
+  for (const r of getTmdbLibrary()) {
+    if (r.airing_status === 'FINISHED' || r.airing_status === 'CANCELLED' || !olderThan(r, 6 * 3_600_000)) continue
+    try {
+      await saveTitle(api, r.media_type, r.tmdb_id, today)
+      synced++
+      if (r.my_status === 'dropped') continue
+      if (r.media_type === 'movie') {
+        // ponytail: the release date is read back from nowhere — a movie only notifies on the sync that sees it turn Released.
+        if (r.airing_status === 'NOT_YET_RELEASED' && getAnimeRow(r.id)?.airing_status === 'FINISHED') notifications.push({ title: 'Now released', body: `${r.title} is out`, animeId: r.id })
+      } else for (const e of flattenSeasons(loadSeasons(r.tmdb_id))) {
+        if (e.air === today && e.number > (r.progress ?? 0)) notifications.push({ title: 'New Episode', body: `${r.title} S${String(e.season).padStart(2, '0')}E${String(e.episode).padStart(2, '0')} airs today`, animeId: r.id })
+      }
+    } catch (e) {
+      if (e instanceof TmdbError && (e.reason === 'no-key' || e.reason === 'bad-key' || e.reason === 'rate-limit')) break // the rest would fail the same way
+    }
+  }
+  return { synced, notifications }
+}
+
+// ---------------------------------------------------------------- IPC
+
+const KEY = 'tmdb'
+function loadKey(): string | null {
+  try { return dec(JSON.parse(getAppState(KEY) ?? '{}').key) || null } catch { return null }
+}
+
+export function registerTmdbHandlers() {
+  const api = createTmdb({ fetch: (url, init) => net.fetch(url, init), key: loadKey })
+  const fail = (e: unknown) => ({ ok: false as const, reason: e instanceof TmdbError ? e.reason : 'network' as TmdbFailure, message: e instanceof TmdbError ? e.message : 'Something went wrong talking to TMDB' })
+  const typeOf = (t: unknown): TmdbType | '' => t === 'movie' || t === 'tv' ? t : ''
+  const item = (r: TmdbRow) => ({ id: findTmdbRow(r.media_type, r.tmdb_id)?.id ?? 0, ...r }) // id 0 = not saved yet
+
+  ipcMain.handle('tmdb:status', () => ({ hasKey: !!loadKey() }))
+  // Saves the key (empty = remove it). A key TMDB rejects is not kept; one that could not be checked (offline) is.
+  ipcMain.handle('tmdb:setKey', async (_e, value: unknown) => {
+    const key = typeof value === 'string' ? value.trim() : ''
+    if (key && !/^[A-Za-z0-9._-]{16,600}$/.test(key)) return { ok: false, hasKey: !!loadKey(), message: 'That does not look like a TMDB API key' }
+    setAppState(KEY, JSON.stringify(key ? { key: enc(key) } : {}))
+    api.clear()
+    if (!key) return { ok: true, hasKey: false, message: 'TMDB key removed' }
+    try { await api.check(); return { ok: true, hasKey: true, message: 'TMDB key saved — movies and TV shows are on' } } catch (e) {
+      if (e instanceof TmdbError && e.reason === 'bad-key') { setAppState(KEY, '{}'); return { ok: false, hasKey: false, message: 'TMDB did not accept that key — check it and paste it again' } }
+      return { ok: true, hasKey: true, message: 'TMDB key saved, but it could not be checked right now (offline?)' }
+    }
+  })
+  ipcMain.handle('tmdb:search', async (_e, query: unknown, type: unknown, page: unknown) => {
+    if (typeof query !== 'string' || !query.trim()) return { ok: true as const, items: [], hasNext: false }
+    try { const r = await api.search(query, typeOf(type), page as number); return { ok: true as const, items: r.items.map(item), hasNext: r.hasNext } } catch (e) { return fail(e) }
+  })
+  ipcMain.handle('tmdb:browse', async (_e, kind: unknown, type: unknown, page: unknown) => {
+    try { const r = await api.browse(kind === 'popular' ? 'popular' : 'trending', typeOf(type), page as number); return { ok: true as const, items: r.items.map(item), hasNext: r.hasNext } } catch (e) { return fail(e) }
+  })
+  ipcMain.handle('tmdb:ensure', async (_e, type: unknown, id: unknown) => {
+    const t = typeOf(type), n = int(id, 1, MAX_ID)
+    if (!t || !n) return { ok: false as const, reason: 'not-found' as TmdbFailure, message: 'Not a TMDB title' }
+    try { return { ok: true as const, id: await ensureTitle(api, t, n) } } catch (e) { return fail(e) }
+  })
+  // Episodes of a saved TV show (by local row id), in watch order. Fetched once if the show has no season data yet.
+  ipcMain.handle('tmdb:episodes', async (_e, animeId: unknown) => {
+    const row = int(animeId, 1, Number.MAX_SAFE_INTEGER) ? getAnimeRow(animeId as number) : null
+    if (row?.media_type !== 'tv' || !row.tmdb_id) return []
+    if (!loadSeasons(row.tmdb_id).length) await saveTitle(api, 'tv', row.tmdb_id).catch(() => {})
+    return flattenSeasons(loadSeasons(row.tmdb_id)).map(e => ({ number: e.number, season: e.season, episode: e.episode, title: e.name, thumbnail: e.still, airAt: e.air ? Date.parse(airingAt(e.air)) : null }))
+  })
+  let syncing: ReturnType<typeof syncLibrary> | null = null
+  ipcMain.handle('tmdb:sync', () => loadKey() ? syncing ??= syncLibrary(api).finally(() => { syncing = null }) : { synced: 0, notifications: [] })
+}

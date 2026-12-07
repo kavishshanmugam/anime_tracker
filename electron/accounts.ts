@@ -14,8 +14,8 @@ const MAL_REDIRECT = 'http://localhost:52713/senpai-mal-callback'
 const ANILIST_REDIRECT = 'https://anilist.co/api/v2/oauth/pin'
 
 // ---- persistence (tokens encrypted at rest) ----
-function enc(v?: string) { if (!v) return v; try { return safeStorage.isEncryptionAvailable() ? 'enc:' + safeStorage.encryptString(v).toString('base64') : v } catch { return v } }
-function dec(v?: string) { if (!v?.startsWith('enc:')) return v; try { return safeStorage.decryptString(Buffer.from(v.slice(4), 'base64')) } catch { return undefined } }
+export function enc(v?: string) { if (!v) return v; try { return safeStorage.isEncryptionAvailable() ? 'enc:' + safeStorage.encryptString(v).toString('base64') : v } catch { return v } }
+export function dec(v?: string) { if (!v?.startsWith('enc:')) return v; try { return safeStorage.decryptString(Buffer.from(v.slice(4), 'base64')) } catch { return undefined } }
 function load(): AccountsState {
   try {
     const s = JSON.parse(getAppState(KEY) ?? '{}') as AccountsState
