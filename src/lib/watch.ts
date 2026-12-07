@@ -13,8 +13,16 @@ export function watchPath(anime: Pick<Anime, 'id' | 'title' | 'title_en' | 'mal_
 /** Show page for an AniList id. The `al-` prefix keeps it apart from local row ids, which share the same small numbers. */
 export const anilistPath = (anilistId: number) => `/anime/al-${anilistId}`
 
-/** The `/anime/:id` route param: a plain number is a local row id, `al-<n>` is an AniList id; anything else is invalid. */
-export function parseAnimeParam(raw: string | null | undefined): { localId: number } | { anilistId: number } | null {
+/** Show page for a TMDB movie / TV show that may not be saved yet. */
+export const tmdbPath = (type: 'movie' | 'tv', tmdbId: number) => `/anime/tm-${type}-${tmdbId}`
+
+/**
+ * The `/anime/:id` route param: a plain number is a local row id (any media type), `al-<n>` is an AniList id,
+ * `tm-movie-<n>` / `tm-tv-<n>` is a TMDB id; anything else is invalid.
+ */
+export function parseAnimeParam(raw: string | null | undefined): { localId: number } | { anilistId: number } | { tmdb: { type: 'movie' | 'tv'; id: number } } | null {
+  const t = /^tm-(movie|tv)-([1-9]\d{0,9})$/.exec(raw ?? '')
+  if (t) return { tmdb: { type: t[1] as 'movie' | 'tv', id: Number(t[2]) } }
   const m = /^(al-)?([1-9]\d{0,9})$/.exec(raw ?? '')
   if (!m) return null
   return m[1] ? { anilistId: Number(m[2]) } : { localId: Number(m[2]) }
@@ -23,10 +31,12 @@ export function parseAnimeParam(raw: string | null | undefined): { localId: numb
 /**
  * Where the show page looks for `/anime/:id`, in order. `al-<n>` is only ever an AniList id (saved row, then AniList itself).
  * A plain number is a local row first; with no such row it is treated as an AniList id, as links made before `al-` existed expect.
+ * `tm-…` is only ever a TMDB id: one step, which finds the saved row or fetches and saves it (in the main process).
  */
-export function animeLookupOrder(raw: string | null | undefined): { by: 'local' | 'anilist' | 'remote'; id: number }[] {
+export function animeLookupOrder(raw: string | null | undefined): { by: 'local' | 'anilist' | 'remote' | 'tmdb'; id: number; type?: 'movie' | 'tv' }[] {
   const ref = parseAnimeParam(raw)
   if (!ref) return []
+  if ('tmdb' in ref) return [{ by: 'tmdb', id: ref.tmdb.id, type: ref.tmdb.type }]
   const id = 'localId' in ref ? ref.localId : ref.anilistId
   return [...('localId' in ref ? [{ by: 'local' as const, id }] : []), { by: 'anilist', id }, { by: 'remote', id }]
 }

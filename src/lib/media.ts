@@ -1,0 +1,21 @@
+// Media types: anime (AniList), movies and TV shows (TMDB) share one table and one library.
+import type { MediaType } from '@/types'
+
+/** A row's type; anything without one (rows from before movies / TV, objects built from AniList data) is anime. */
+export const mediaTypeOf = (a: { media_type?: string | null } | null | undefined): MediaType =>
+  a?.media_type === 'tv' || a?.media_type === 'movie' ? a.media_type : 'anime'
+
+/** Gate for everything AniList / MAL / streaming-source specific: sync, sequels, dubs, filler flags, recommendations, the player. */
+export const isAnime = (a: { media_type?: string | null } | null | undefined): boolean => mediaTypeOf(a) === 'anime'
+
+export const MEDIA_LABEL: Record<MediaType, string> = { anime: 'Anime', tv: 'TV', movie: 'Movie' }
+
+/** The All / Anime / Movies / TV switch ('' = all). */
+export type MediaFilter = '' | MediaType
+export const MEDIA_TABS: [MediaFilter, string][] = [['', 'All'], ['anime', 'Anime'], ['movie', 'Movies'], ['tv', 'TV']]
+export const parseMediaFilter = (v: string | null | undefined): MediaFilter => v === 'anime' || v === 'tv' || v === 'movie' ? v : ''
+
+export const PLAYBACK_LATER = 'Playback for movies and TV comes in a later update'
+
+/** "S02E05". */
+export const seasonEpisode = (season: number, episode: number) => `S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`

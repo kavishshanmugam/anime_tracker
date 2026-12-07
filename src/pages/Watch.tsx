@@ -13,6 +13,7 @@ import { displayTitle } from '@/lib/title'
 import { getShowPrefs, loadShowPrefs, setShowPrefs, withShowPrefs } from '@/lib/showprefs'
 import { SLEEP_CHOICES, STILL_WATCHING_AFTER, bingeStep, episodeTag, shouldAskStillWatching, sleepChoiceLabel, sleepDue, sleepRemaining, startSleep, type SleepChoice, type SleepTimer } from '@/lib/player'
 import { announceCompleted } from '@/components/FinishedModal'
+import { PLAYBACK_LATER, isAnime } from '@/lib/media'
 
 const MAX_AUTO_SWITCHES = 3
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
@@ -41,7 +42,31 @@ const PAGE_AUDIO_SCRIPT = (audio: 'sub' | 'dub') => `(() => {
 const DEAD_PAGE = /\b(404|not found|page not found|domain.*for sale|buy this domain|account suspended|coming soon|bad gateway|service unavailable|error 52\d|web server is down)\b/i
 const CHALLENGE = /just a moment|checking your browser|attention required|verify you are human|ddos-guard/i
 
+/**
+ * The player only ever opens for anime: it resolves episodes on the streaming sources, which have nothing to do with a
+ * movie / TV row. The row's type is read before the player (and its source lookup) is mounted at all.
+ */
 export default function Watch() {
+  const { id } = useParams<{ id: string }>()
+  const navigate = useNavigate()
+  const [kind, setKind] = useState<'loading' | 'anime' | 'other' | 'error'>(window.api ? 'loading' : 'anime')
+  useEffect(() => {
+    if (!window.api) return
+    setKind('loading')
+    window.api.db.getAnime(Number(id)).then(a => setKind(isAnime(a) ? 'anime' : 'other'), () => setKind('error'))
+  }, [id])
+  if (kind === 'anime') return <WatchPlayer />
+  return (
+    <div data-theme="dark" className="flex h-screen flex-col items-center justify-center gap-4 bg-bg-0 text-text-2">
+      {kind !== 'loading' && <>
+        <p>{kind === 'other' ? `${PLAYBACK_LATER}.` : 'Could not load this title.'}</p>
+        <button onClick={() => navigate(`/anime/${id}`, { replace: true })} className="rounded-[4px] border border-border px-4 py-2 text-sm text-text-1 hover:bg-bg-1">Back to the title page</button>
+      </>}
+    </div>
+  )
+}
+
+function WatchPlayer() {
   const { id, ep } = useParams<{ id: string; ep: string }>()
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()

@@ -1,6 +1,7 @@
 import { getAnimeById, mapAniListToAnime, getAnimeByMalIds } from './anilist'
 import type { Anime } from '@/types'
 import { displayTitle } from '@/lib/title'
+import { isAnime } from '@/lib/media'
 
 export interface SyncNotification {
   type: 'new_episode' | 'sequel' | 'dub'
@@ -15,7 +16,8 @@ export async function syncAiringSchedules(
 ): Promise<{ synced: number; notifications: SyncNotification[] }> {
   if (!window.api) return { synced: 0, notifications: [] }
 
-  const library = await window.api.db.getLibrary()
+  // Anime only: movies and TV shows get their dates from TMDB (see the end of this function).
+  const library = (await window.api.db.getLibrary()).filter(isAnime)
   // Airing / upcoming shows, anything you're watching, and watchlist shows that haven't finished airing.
   const airing = library.filter(e =>
     e.airing_status === 'RELEASING' || e.airing_status === 'NOT_YET_RELEASED' ||
@@ -112,7 +114,7 @@ export async function syncAiringSchedules(
 
 // ponytail: detect sequels/spin-offs from an anime's relations and write to franchise_watch
 export async function detectFranchiseEntries(anime: Anime): Promise<{ added: number; notifications: SyncNotification[] }> {
-  if (!window.api || !anime.relations) return { added: 0, notifications: [] }
+  if (!window.api || !anime.relations || !isAnime(anime)) return { added: 0, notifications: [] }
 
   let relations: { type: string; id: number; malId: number | null; title: string; status: string; cover: string }[]
   try {
@@ -176,7 +178,7 @@ export async function enrichBareEntries(
 ): Promise<number> {
   if (!window.api) return 0
 
-  const library = await window.api.db.getLibrary()
+  const library = (await window.api.db.getLibrary()).filter(isAnime) // AniList knows nothing about movie / TV rows
   // Bare entries: have mal_id but no cover_url (imported from MAL, never enriched)
   const bare = library.filter(e => e.mal_id && !e.cover_url)
 

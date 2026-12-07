@@ -33,7 +33,9 @@ CREATE TABLE IF NOT EXISTS anime (
   duration INTEGER,
   relations TEXT,
   external_links TEXT,
-  updated_at TEXT DEFAULT (datetime('now'))
+  updated_at TEXT DEFAULT (datetime('now')),
+  media_type TEXT NOT NULL DEFAULT 'anime',
+  tmdb_id INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS library_entry (
@@ -139,7 +141,23 @@ export async function initDatabase(wasmPath: string, path: string): Promise<void
   }
 
   db.run(SCHEMA)
+  migrate()
   save()
+}
+
+export const MEDIA_TYPES = ['anime', 'tv', 'movie'] as const
+
+/**
+ * Additive changes for databases made before a column existed (CREATE TABLE IF NOT EXISTS leaves an old table as it is).
+ * Movies and TV shows live in the `anime` table: media_type says which, tmdb_id is their TMDB id. Every row from before
+ * is anime (the column default).
+ */
+function migrate(): void {
+  const cols = new Set(query('PRAGMA table_info(anime)').map((r: any) => r.name))
+  if (!cols.has('media_type')) db.run("ALTER TABLE anime ADD COLUMN media_type TEXT NOT NULL DEFAULT 'anime'")
+  if (!cols.has('tmdb_id')) db.run('ALTER TABLE anime ADD COLUMN tmdb_id INTEGER')
+  // A TMDB movie and a TMDB show can share a number, so the id is unique per type.
+  db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_anime_tmdb ON anime(media_type, tmdb_id) WHERE tmdb_id IS NOT NULL')
 }
 
 // Helper: run SELECT, return array of row objects
@@ -170,8 +188,69 @@ const ANIME_COLS = [
   'cover_url', 'banner_url', 'cover_accent', 'episodes_total',
   'airing_status', 'season', 'season_year', 'studio', 'genres',
   'tags', 'synopsis', 'mean_score', 'format', 'source', 'duration',
-  'relations', 'external_links',
+  'relations', 'external_links', 'media_type', 'tmdb_id',
 ] as const
+
+/**
+ * Insert or update a show (the body of db:upsertAnime, exported so the TMDB module writes rows the same way). Returns the row id.
+ * Anime is found by MAL / AniList id; a movie or TV show only by (media_type, tmdb_id). The two never mix: a TMDB row
+ * never gets a MAL / AniList id, an anime row never gets a TMDB id, and a row's type and TMDB id never change.
+ */
+export function upsertAnimeRow(input: any): number {
+  let data = input
+  const type = data.media_type ?? 'anime'
+  if (!MEDIA_TYPES.includes(type)) throw new Error('upsertAnime: unknown media_type')
+  let existingId: number | null = null
+  if (type === 'anime') {
+    data = { ...data, tmdb_id: undefined }
+    // Dedup: check by mal_id or anilist_id first to get existing id
+    if (data.mal_id) {
+      const row = query('SELECT id FROM anime WHERE mal_id = ?', [data.mal_id])
+      if (row.length) existingId = row[0].id
+    }
+    if (!existingId && data.anilist_id) {
+      const row = query('SELECT id FROM anime WHERE anilist_id = ?', [data.anilist_id])
+      if (row.length) existingId = row[0].id
+    }
+  } else {
+    if (!Number.isInteger(data.tmdb_id) || data.tmdb_id <= 0) throw new Error('upsertAnime: a movie / TV show needs a TMDB id')
+    data = { ...data, mal_id: undefined, anilist_id: undefined }
+    existingId = query('SELECT id FROM anime WHERE media_type = ? AND tmdb_id = ?', [type, data.tmdb_id])[0]?.id ?? null
+  }
+
+  if (existingId) {
+    // A service id that another show already has is left out (the rest is still written): one AniList / MAL entry, one row.
+    const owned = (c: string) => (c === 'mal_id' || c === 'anilist_id') && data[c] != null
+      && query(`SELECT id FROM anime WHERE ${c} = ? AND id != ?`, [data[c], existingId]).length > 0
+    const cols = ANIME_COLS.filter(c => data[c] !== undefined && c !== 'media_type' && c !== 'tmdb_id' && !owned(c))
+    const sets = cols.map(c => `${c} = ?`)
+    sets.push("updated_at = datetime('now')")
+    run(`UPDATE anime SET ${sets.join(', ')} WHERE id = ?`, [...cols.map(c => data[c]), existingId])
+    return existingId
+  }
+  const cols = ANIME_COLS.filter(c => data[c] !== undefined)
+  // title is required
+  if (!cols.includes('title')) throw new Error('title is required for new anime')
+  return run(`INSERT INTO anime (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, cols.map(c => data[c])).lastId
+}
+
+/** One airing-schedule row (the body of db:upsertAiringSchedule). */
+export function upsertAiring(data: { anime_id: number; episode: number; airing_at: string; state?: string }): number {
+  return run(`
+    INSERT INTO airing_schedule (anime_id, episode, airing_at, state)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(anime_id, episode) DO UPDATE SET
+      airing_at = excluded.airing_at,
+      state = excluded.state
+  `, [data.anime_id, data.episode, data.airing_at, data.state ?? 'scheduled']).lastId
+}
+
+/** Run several writes with one file write at the end (they stay applied in memory if one of them throws). */
+export function batch<T>(fn: () => T): T {
+  if (deferSave) return fn()
+  deferSave = true
+  try { return fn() } finally { deferSave = false; save() }
+}
 
 // ponytail: direct accessors for use by other main-process modules (stream-resolver)
 // Library-entry change listeners (AniList / MAL sync).
@@ -182,7 +261,14 @@ function notifyEntryChanged(animeId: number) { for (const fn of entryListeners) 
 /** Read helpers for main-process modules. */
 export function getAnimeRow(id: number): any | null { return query('SELECT * FROM anime WHERE id = ?', [id])[0] ?? null }
 export function getEntryRow(animeId: number): any | null { return query('SELECT * FROM library_entry WHERE anime_id = ?', [animeId])[0] ?? null }
-export function getAllEntryAnimeIds(): number[] { return query('SELECT anime_id FROM library_entry').map((r: any) => r.anime_id) }
+/** Library shows AniList / MAL sync may send: anime only, never a movie or TV row. */
+export function getAllEntryAnimeIds(): number[] { return query("SELECT le.anime_id FROM library_entry le JOIN anime a ON a.id = le.anime_id WHERE a.media_type = 'anime'").map((r: any) => r.anime_id) }
+/** Library rows that came from TMDB (movies and TV shows), with their entry status. */
+export function getTmdbLibrary(): any[] { return query("SELECT a.*, le.my_status, le.progress FROM library_entry le JOIN anime a ON a.id = le.anime_id WHERE a.media_type != 'anime' AND a.tmdb_id IS NOT NULL") }
+export function findTmdbRow(type: string, tmdbId: number): any | null { return query('SELECT * FROM anime WHERE media_type = ? AND tmdb_id = ?', [type, tmdbId])[0] ?? null }
+
+/** Default minutes per episode when a row has no runtime: a movie, a TV episode, an anime episode. */
+const MINUTES = "COALESCE(a.duration, CASE a.media_type WHEN 'movie' THEN 110 WHEN 'tv' THEN 45 ELSE 24 END)"
 
 export function getAppState(key: string): string | null {
   const rows = query('SELECT value FROM app_state WHERE key = ?', [key])
@@ -245,7 +331,8 @@ function upsertEntry(data: any, fromSync = false, stamp: string | null = null): 
 /** Library rows with the ids sync matches on (see sync-merge.ts LocalEntry). */
 export function getSyncEntries(): any[] {
   return query(`SELECT le.anime_id, a.title, a.anilist_id, a.mal_id, le.my_status, le.progress, le.my_score,
-    le.started_at, le.finished_at, le.rewatch_count, le.updated_at FROM library_entry le JOIN anime a ON a.id = le.anime_id`)
+    le.started_at, le.finished_at, le.rewatch_count, le.updated_at FROM library_entry le JOIN anime a ON a.id = le.anime_id
+    WHERE a.media_type = 'anime'`) // movies and TV shows are not on AniList / MAL: never compared, never sent
 }
 
 /** The anime rows (ids) that already have this MAL id / this AniList id. */
@@ -332,47 +419,7 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
     return rows[0] ?? null
   })
 
-  ipcMain.handle('db:upsertAnime', (_e, data: any) => {
-    // Dedup: check by mal_id or anilist_id first to get existing id
-    let existingId: number | null = null
-    if (data.mal_id) {
-      const row = query('SELECT id FROM anime WHERE mal_id = ?', [data.mal_id])
-      if (row.length) existingId = row[0].id
-    }
-    if (!existingId && data.anilist_id) {
-      const row = query('SELECT id FROM anime WHERE anilist_id = ?', [data.anilist_id])
-      if (row.length) existingId = row[0].id
-    }
-
-    if (existingId) {
-      // UPDATE
-      // A service id that another show already has is left out (the rest is still written): one AniList / MAL entry, one row.
-      const owned = (c: string) => (c === 'mal_id' || c === 'anilist_id') && data[c] != null
-        && query(`SELECT id FROM anime WHERE ${c} = ? AND id != ?`, [data[c], existingId]).length > 0
-      const cols = ANIME_COLS.filter(c => data[c] !== undefined && !owned(c))
-      const sets = cols.map(c => `${c} = ?`)
-      sets.push("updated_at = datetime('now')")
-      const vals = cols.map(c => data[c])
-      vals.push(existingId)
-      db.run(`UPDATE anime SET ${sets.join(', ')} WHERE id = ?`, vals)
-      save()
-      return existingId
-    } else {
-      // INSERT
-      const cols = ANIME_COLS.filter(c => data[c] !== undefined)
-      const placeholders = cols.map(() => '?')
-      const vals = cols.map(c => data[c])
-      // title is required
-      if (!cols.includes('title')) {
-        throw new Error('title is required for new anime')
-      }
-      const { lastId } = run(
-        `INSERT INTO anime (${cols.join(', ')}) VALUES (${placeholders.join(', ')})`,
-        vals
-      )
-      return lastId
-    }
-  })
+  ipcMain.handle('db:upsertAnime', (_e, data: any) => upsertAnimeRow(data))
 
   ipcMain.handle('db:getLibrary', () => {
     const rows = query(`
@@ -441,7 +488,7 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
   ipcMain.handle('db:getAiringSchedule', (_e, from: string, to: string) => {
     const rows = query(`
       SELECT s.id as schedule_id, s.anime_id, s.episode, s.airing_at, s.state,
-        a.id as a_id, a.title, a.title_en, a.cover_url, a.cover_accent, a.episodes_total, a.anilist_id, a.mal_id, a.airing_status
+        a.id as a_id, a.title, a.title_en, a.cover_url, a.cover_accent, a.episodes_total, a.anilist_id, a.mal_id, a.airing_status, a.media_type
       FROM airing_schedule s
       JOIN anime a ON a.id = s.anime_id
       WHERE s.airing_at BETWEEN ? AND ?
@@ -450,20 +497,11 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
     return rows.map(r => ({
       id: r.schedule_id, anime_id: r.anime_id, episode: r.episode,
       airing_at: r.airing_at, state: r.state,
-      anime: { id: r.a_id, title: r.title, title_en: r.title_en, cover_url: r.cover_url, cover_accent: r.cover_accent, episodes_total: r.episodes_total, anilist_id: r.anilist_id, mal_id: r.mal_id, airing_status: r.airing_status },
+      anime: { id: r.a_id, title: r.title, title_en: r.title_en, cover_url: r.cover_url, cover_accent: r.cover_accent, episodes_total: r.episodes_total, anilist_id: r.anilist_id, mal_id: r.mal_id, airing_status: r.airing_status, media_type: r.media_type },
     }))
   })
 
-  ipcMain.handle('db:upsertAiringSchedule', (_e, data: any) => {
-    const { lastId } = run(`
-      INSERT INTO airing_schedule (anime_id, episode, airing_at, state)
-      VALUES (?, ?, ?, ?)
-      ON CONFLICT(anime_id, episode) DO UPDATE SET
-        airing_at = excluded.airing_at,
-        state = excluded.state
-    `, [data.anime_id, data.episode, data.airing_at, data.state ?? 'scheduled'])
-    return lastId
-  })
+  ipcMain.handle('db:upsertAiringSchedule', (_e, data: any) => upsertAiring(data))
 
   ipcMain.handle('db:getFranchiseWatches', () => {
     const rows = query(`
@@ -565,7 +603,8 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
           const cols = Object.keys(row).filter(c => validCols.has(c))
           if (!cols.length) continue
           const placeholders = cols.map(() => '?')
-          const vals = cols.map(c => row[c])
+          // A row's type decides which screens and which sync it belongs to: an unknown value becomes the default.
+          const vals = cols.map(c => table === 'anime' && c === 'media_type' && !MEDIA_TYPES.includes(row[c]) ? 'anime' : row[c])
           db.run(
             `INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${placeholders.join(', ')})`,
             vals
@@ -590,7 +629,7 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
 
     const totalEpisodes = query(`SELECT COALESCE(SUM(progress), 0) as total FROM library_entry`)[0]?.total ?? 0
     const totalMinutes = query(`
-      SELECT COALESCE(SUM(le.progress * COALESCE(a.duration, 24)), 0) as total
+      SELECT COALESCE(SUM(le.progress * ${MINUTES}), 0) as total
       FROM library_entry le JOIN anime a ON a.id = le.anime_id
     `)[0]?.total ?? 0
 
@@ -647,7 +686,11 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
       WHERE a.studio IS NOT NULL AND a.studio != '' GROUP BY a.studio ORDER BY count DESC, a.studio LIMIT 10
     `)
 
-    return { totalAnime, totalEpisodes, totalHours: Math.round(totalMinutes / 60), byStatus, byGenre, byStudio, scoreDistribution, byYear, recentlyCompleted, meanScore, epsPerWeek, heatmap, activeDays }
+    // Titles per type (anime / tv / movie).
+    const byType: Record<string, number> = {}
+    for (const r of query('SELECT a.media_type AS t, COUNT(*) AS count FROM library_entry le JOIN anime a ON a.id = le.anime_id GROUP BY a.media_type')) byType[r.t] = r.count
+
+    return { byType, totalAnime, totalEpisodes, totalHours: Math.round(totalMinutes / 60), byStatus, byGenre, byStudio, scoreDistribution, byYear, recentlyCompleted, meanScore, epsPerWeek, heatmap, activeDays }
   })
 
   // Rows for the year in review (aggregated by wrapped() in src/lib/stats.ts). Days are local, like the Stats page.
@@ -664,7 +707,7 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
       WHERE strftime('%Y', watched_at, 'localtime') = ? ORDER BY watched_at, id
     `, [y])
     const shows = query(`
-      SELECT a.id, a.title, a.title_en, a.cover_url, a.genres, a.studio, a.duration,
+      SELECT a.id, a.title, a.title_en, a.cover_url, a.genres, a.studio, ${MINUTES} AS duration, a.media_type,
         le.my_score, le.my_status, le.started_at, le.finished_at
       FROM anime a LEFT JOIN library_entry le ON le.anime_id = a.id
       WHERE substr(le.finished_at, 1, 4) = ? OR substr(le.started_at, 1, 4) = ?

@@ -1,4 +1,6 @@
 export type MyStatus = 'watching' | 'completed' | 'plan_to_watch' | 'on_hold' | 'dropped'
+/** Movies and TV shows share the `anime` table; their metadata comes from TMDB instead of AniList. */
+export type MediaType = 'anime' | 'tv' | 'movie'
 
 export interface VideoSource {
   url: string
@@ -162,6 +164,10 @@ export interface Anime {
   relations: string | null
   external_links: string | null
   updated_at: string
+  /** What kind of title this row is. Absent = 'anime' (objects built from AniList data don't set it; database rows always have it). */
+  media_type?: MediaType
+  /** TMDB id of a movie / TV row (unique per media_type); anime rows have none. */
+  tmdb_id?: number | null
 }
 
 export interface LibraryEntry {
@@ -299,6 +305,8 @@ export interface ElectronAPI {
     exportData: () => Promise<string>
     importData: (json: string) => Promise<{ imported: number }>
     getStats: () => Promise<{
+      /** Titles in the library per media type. */
+      byType: Partial<Record<MediaType, number>>
       totalAnime: number; totalEpisodes: number; totalHours: number
       byStatus: Record<string, number>; byGenre: { genre: string; count: number }[]; byStudio: { studio: string; count: number }[]
       scoreDistribution: { score: number; count: number }[]; byYear: { year: number; count: number }[]

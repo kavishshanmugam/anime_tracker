@@ -12,6 +12,7 @@
 //    they're recommended from shows you disliked.
 import type { AnimeWithEntry } from '@/types'
 import { displayTitle } from '@/lib/title'
+import { isAnime } from '@/lib/media'
 
 export interface RecNode {
   rating: number
@@ -207,6 +208,7 @@ export async function getPersonalRecommendations(
   fetchRecs: (id: number) => Promise<RecNode[]>,
   opts: { force?: boolean; onProgress?: (done: number, total: number) => void } = {},
 ): Promise<Recommendation[]> {
+  library = library.filter(isAnime) // recommendations come from AniList: movies and TV rows neither seed nor shape them
   const sig = signature(library)
   let exclude = new Set<number>()
   try { exclude = new Set(await window.api.db.getNotInterested()) } catch { /* */ }
@@ -282,6 +284,7 @@ export function buildBecauseShelves(
 export async function getBecauseShelves(
   library: AnimeWithEntry[], fetchRecs: (id: number) => Promise<RecNode[]>, alreadyShown: number[] = [],
 ): Promise<BecauseShelf[]> {
+  library = library.filter(isAnime)
   const exclude = new Set<number>(alreadyShown) // AniList ids on the "Recommended for You" shelf
   try { for (const id of await window.api.db.getNotInterested()) exclude.add(id) } catch { /* */ }
   const seeds = pickSeeds(library)

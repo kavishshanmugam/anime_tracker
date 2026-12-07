@@ -3,6 +3,7 @@ import type { Anime, LibraryEntry, WatchEvent } from '@/types'
 import { getAnimeById, mapAniListToAnime } from '@/lib/anilist'
 import { detectFranchiseEntries } from '@/lib/sync'
 import { animeLookupOrder } from '@/lib/watch'
+import { isAnime } from '@/lib/media'
 
 /** `param` is the `/anime/:id` route param (see animeLookupOrder). */
 export function useAnimeDetail(param: string | undefined) {
@@ -21,6 +22,7 @@ export function useAnimeDetail(param: string | undefined) {
       for (const step of animeLookupOrder(param)) {
         if (step.by === 'local') a = await window.api.db.getAnime(step.id)
         else if (step.by === 'anilist') a = await window.api.db.getAnimeByAnilistId(step.id)
+        else if (step.by === 'tmdb') continue
         else {
           try {
             const media = await getAnimeById(step.id)
@@ -45,7 +47,7 @@ export function useAnimeDetail(param: string | undefined) {
         setEvents(ev)
 
         // ponytail: detect franchise entries once per detail view if user has this anime tracked
-        if (e && !franchiseScanned.current && a.relations) {
+        if (e && !franchiseScanned.current && a.relations && isAnime(a)) {
           franchiseScanned.current = true
           detectFranchiseEntries(a).catch(() => ({ added: 0, notifications: [] }))
         }

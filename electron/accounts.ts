@@ -139,6 +139,7 @@ async function push(animeId: number): Promise<boolean> {
   const s = load() // read-only copy: which services are connected
   const anime = getAnimeRow(animeId), entry = getEntryRow(animeId)
   if (!anime || !entry) return true
+  if ((anime.media_type ?? 'anime') !== 'anime') return true // movies and TV shows are never sent to AniList / MAL
   const errors: string[] = []
   const outcome: Partial<Record<Service, string | null>> = {} // null = sent, text = why not
   if (s.anilist?.token && anime.anilist_id) {
