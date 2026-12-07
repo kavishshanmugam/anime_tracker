@@ -152,7 +152,18 @@ export const MEDIA_TYPES = ['anime', 'tv', 'movie'] as const
 export const SERVER_STATE = 'home_server'
 /** This install's id towards Jellyfin (home-server.ts deviceId). Not secret, but it must not travel in a backup: a restore on another PC would clone it. */
 export const DEVICE_STATE = 'device_id'
-const SECRET_STATE = ['accounts', 'tmdb', SERVER_STATE, DEVICE_STATE]
+/**
+ * Removing watched titles from the home server by itself (electron/server-space.ts): the settings and the log of what
+ * was removed. Only the main process writes them — not a backup file and not the renderer's general settings channel,
+ * so nothing but the switch in Settings can turn deleting on.
+ */
+export const CLEAN_STATE = 'server_clean'
+export const CLEAN_LOG_STATE = 'server_clean_log'
+/** When the automatic clean-up last ran (ms), so that it runs at most once a day across restarts. */
+export const CLEAN_RAN_STATE = 'server_clean_ran'
+const SECRET_STATE = ['accounts', 'tmdb', SERVER_STATE, DEVICE_STATE, CLEAN_STATE, CLEAN_LOG_STATE, CLEAN_RAN_STATE]
+/** Keys the renderer can neither read nor write through db:getAppState / db:setAppState. */
+const MAIN_ONLY_STATE = [SERVER_STATE, DEVICE_STATE, CLEAN_STATE, CLEAN_LOG_STATE, CLEAN_RAN_STATE]
 /**
  * A settings key that may come from outside the main process (the renderer, a backup file): a plain, non-empty string
  * without control characters. SQLite gets a bound string as a C string, so "home_server\0" would pass a === check
@@ -302,6 +313,16 @@ export function getServerRows(ids: number[]): any[] {
   }
   return out
 }
+/** What the auto-clean rule reads: the library titles that are being watched or are finished, and every watch event. */
+export function getCleanRows(): any[] {
+  return query(`SELECT a.id, a.title, a.title_en, a.media_type, a.format, a.tmdb_id, a.tvdb_id, a.tvdb_season, a.airing_status, a.episodes_total, le.my_status, le.my_score
+    FROM library_entry le JOIN anime a ON a.id = le.anime_id WHERE le.my_status IN ('watching', 'completed')`)
+}
+/** The titles of the OTHER library entries that are the same TheTVDB series (the other seasons of an anime, as the list has them). */
+export function getSeriesMates(tvdbId: number, exceptId: number): string[] {
+  return query('SELECT a.title FROM library_entry le JOIN anime a ON a.id = le.anime_id WHERE a.tvdb_id = ? AND a.id != ? ORDER BY a.id LIMIT 50', [tvdbId, exceptId]).map((r: any) => String(r.title))
+}
+export function getWatchEvents():{ anime_id: number; episode: number; watched_at: string | null }[] { return query('SELECT anime_id, episode, watched_at FROM watch_event') }
 export function findTmdbRow(type: string, tmdbId: number): any | null { return query('SELECT * FROM anime WHERE media_type = ? AND tmdb_id = ?', [type, tmdbId])[0] ?? null }
 
 /** Default minutes per episode when a row has no runtime: a movie, a TV episode, an anime episode. */
@@ -784,13 +805,13 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
   // write it could point a saved key at another address.
   // ponytail: 'accounts' and 'tmdb' stay readable here as before (ciphertext); move them behind the same guard if that matters.
   ipcMain.handle('db:getAppState', (_e, key: string) => {
-    if (!stateKeyOk(key) || key === SERVER_STATE || key === DEVICE_STATE) return null
+    if (!stateKeyOk(key) || MAIN_ONLY_STATE.includes(key)) return null
     const rows = query('SELECT value FROM app_state WHERE key = ?', [key])
     return rows[0]?.value ?? null
   })
 
   ipcMain.handle('db:setAppState', (_e, key: string, value: string) => {
-    if (!stateKeyOk(key) || key === SERVER_STATE || key === DEVICE_STATE) return false
+    if (!stateKeyOk(key) || MAIN_ONLY_STATE.includes(key)) return false
     run('INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)', [key, value])
     return true
   })

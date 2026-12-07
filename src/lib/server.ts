@@ -1,6 +1,6 @@
 // Home server (Sonarr / Radarr / Jellyfin): what the renderer needs besides window.api.server — whether one is set up,
 // My List's status batch, and the wording of statuses.
-import type { ServerConfigView, ServerQueueItem, ServerStatus } from '@/types'
+import type { ServerConfigView, ServerFolderSpace, ServerQueueItem, ServerStatus } from '@/types'
 
 let config: Promise<ServerConfigView | null> | null = null
 /** The saved servers (asked once; Settings calls serverConfigChanged after saving). null = none / not available. */
@@ -61,9 +61,19 @@ export function serverScope(s: ServerStatus): string {
   const what = s.scope === 'movie' ? 'Movie file on your home server'
     : s.scope === 'season' ? `Episodes on your home server — season ${s.season} of the series`
     : s.scope === 'entry' ? "Episodes on your home server — this entry's episodes"
+    : s.scope === 'seasons' ? `Episodes on your home server — season${s.seasons?.length === 1 ? '' : 's'} ${s.seasons?.join(', ')} (the ones asked for)`
     : 'Episodes on your home server — the whole series, every season'
   return s.attention ? `${what}. A download of it is stuck — see Downloads` : what
 }
+
+/** Bytes → "0.5 GB" / "120 GB" / "2 TB". */
+export function fmtBytes(n: number): string {
+  const gb = n / 1024 ** 3
+  return gb >= 1024 ? `${+(gb / 1024).toFixed(1)} TB` : `${gb >= 10 ? Math.round(gb) : +gb.toFixed(1)} GB`
+}
+/** The room on a folder's disk, in words. Unknown is said plainly. */
+export const spaceText = (s: ServerFolderSpace | null | undefined): string =>
+  s?.free == null ? 'space unknown' : `${fmtBytes(s.free)} free${s.total ? ` of ${fmtBytes(s.total)}` : ''}`
 
 /** "00:12:34" / "1.02:03:04" (days.hours:minutes:seconds, as Sonarr / Radarr send it) → "13 min" / "1 d 2 h". */
 export function timeLeft(t: string | null): string {

@@ -220,15 +220,35 @@ export interface ServerStatus {
   monitored?: boolean
   have?: number
   total?: number
-  /** What have / total count: the whole series, one season of it, exactly this entry's episodes, or a movie. */
-  scope?: 'series' | 'season' | 'entry' | 'movie'
+  /** What have / total count: the whole series, the seasons asked for (`seasons`), one season of it, exactly this entry's episodes, or a movie. */
+  scope?: 'series' | 'seasons' | 'season' | 'entry' | 'movie'
   season?: number
+  seasons?: number[]
   /** Percent done of what is downloading for it; null = nothing is. */
   downloading?: number | null
   /** A download of it is stuck (failed, could not be imported, or marked with a warning). */
   attention?: boolean
   /** Episode numbers whose file is on the server (title page only). */
   episodes?: number[]
+}
+// Disk space, season choice, removing — mirrors electron/home-server.ts and electron/server-space.ts.
+/** A root folder and the room on its disk (bytes; null = the server does not say). `low`: under the warning threshold. */
+export interface ServerFolderSpace { path: string; accessible: boolean; free: number | null; total: number | null; low: boolean }
+/** `ticked`: chosen to begin with · `monitored` / `have`: for a series already on the server. */
+export interface ServerSeason { season: number; episodes: number | null; ticked: boolean; monitored?: boolean; have?: number }
+export interface ServerPlan {
+  ok: true; service: 'sonarr' | 'radarr'; folder: string | null; space: ServerFolderSpace | null
+  /** Series only. `exists`: already in Sonarr ("Get more seasons") · `entrySeason`: the season an anime entry is (null = not known) · `releasing`: still coming out. */
+  seasons?: ServerSeason[]; exists?: boolean; entrySeason?: number | null; releasing?: boolean
+}
+/** `shared`: it also holds episodes of other entries of the list · `others`: those entries (whole series of an anime entry). */
+export interface ServerRemoveOption { scope: 'movie' | 'season' | 'series'; season?: number; files: number; size: number; shared?: boolean; others?: string[] }
+export interface ServerCleanSettings { on: boolean; days: number; keepScored: boolean }
+export interface ServerCleanView {
+  settings: ServerCleanSettings; configured: boolean; batch: number; keepScore: number
+  log: { title: string; what: string; size: number; at: string }[]
+  /** What the next run would remove (also while it is switched off), and how many more would follow later. */
+  preview: { title: string; what: string; size: number; watchedAt: string }[]; more: number
 }
 export interface ServerQueueItem {
   service: 'sonarr' | 'radarr'; id: number; refId: number | null; season: number | null; title: string; detail: string | null
@@ -456,13 +476,24 @@ export interface ElectronAPI {
     setOptions: (service: 'sonarr' | 'radarr', options: { root?: string; rootAnime?: string; profile?: number; profileName?: string }) => Promise<ServerConfigView>
     /** Is it reachable, is the key right, is it that app. For Jellyfin also its libraries. */
     test: (service: ServerName) => Promise<{ ok: true; name: string; version: string; jellyfin?: { libraries: { name: string; type: string | null }[]; counts: { movies: number; series: number; episodes: number } } } | ServerFail>
-    options: (service: 'sonarr' | 'radarr') => Promise<{ ok: true; roots: { path: string; accessible: boolean; freeSpace: number | null }[]; profiles: { id: number; name: string }[] } | ServerFail>
+    options: (service: 'sonarr' | 'radarr') => Promise<{ ok: true; roots: ServerFolderSpace[]; profiles: { id: number; name: string }[] } | ServerFail>
     /** One title (local row id), fully looked up. null = no such row. */
     status: (animeId: number) => Promise<ServerStatus | null>
     /** Many titles in one go; only those that are on the server are in the answer. {} when no server is set up. */
     statuses: (animeIds: number[]) => Promise<Record<number, ServerStatus>>
-    /** Add the title to Sonarr / Radarr and start a search. Ask the user first. */
-    request: (animeId: number) => Promise<{ ok: true; message: string } | ServerFail>
+    /** Add the title to Sonarr / Radarr and start a search. Ask the user first. A series: only `seasons` are fetched (none given = the default choice); `future` = also what comes out later. */
+    request: (animeId: number, options?: { seasons?: number[]; future?: boolean }) => Promise<{ ok: true; message: string } | ServerFail>
+    /** What a request would do: the folder, the room on its disk and, for a series, the seasons to choose from. */
+    plan: (animeId: number) => Promise<ServerPlan | ServerFail>
+    /** A series already in Sonarr: watch for these seasons too and search for them. */
+    moreSeasons: (animeId: number, seasons: number[]) => Promise<{ ok: true; message: string } | ServerFail>
+    /** What "Remove from server" can delete, as the server has it now. */
+    removePlan: (animeId: number) => Promise<{ ok: true; service: 'sonarr' | 'radarr'; title: string; options: ServerRemoveOption[] } | ServerFail>
+    /** Delete from the server (files included). Cannot be undone; the library entry is not touched. */
+    remove: (animeId: number, scope: 'movie' | 'season' | 'series', season?: number) => Promise<{ ok: true; message: string } | ServerFail>
+    /** Removing watched titles automatically: settings, the log and what it would remove now. */
+    clean: () => Promise<ServerCleanView>
+    setClean: (settings: ServerCleanSettings) => Promise<ServerCleanView>
     queue: (fresh?: boolean) => Promise<{ configured: boolean; items: ServerQueueItem[]; errors: { service: string; message: string }[] }>
     /** Titles were matched with the server in the background: an earlier `statuses` answer is out of date. Returns the unsubscribe. */
     onChanged: (callback: () => void) => () => void

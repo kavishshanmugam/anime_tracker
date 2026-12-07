@@ -73,9 +73,10 @@ export function checkAddress(input: unknown, outside = false): AddressCheck {
 
 // ---------------------------------------------------------------- mapping (server json → checked values)
 
-export interface SeasonInfo { season: number; monitored: boolean; have: number; total: number }
+/** `size`: bytes of its files on disk (0 when the server does not say). */
+export interface SeasonInfo { season: number; monitored: boolean; have: number; total: number; size: number }
 export interface SeriesInfo { id: number; tvdbId: number; title: string; monitored: boolean; seasons: SeasonInfo[] }
-export interface MovieInfo { id: number; tmdbId: number; title: string; monitored: boolean; hasFile: boolean }
+export interface MovieInfo { id: number; tmdbId: number; title: string; monitored: boolean; hasFile: boolean; size: number }
 export interface EpisodeInfo { season: number; episode: number; hasFile: boolean }
 export interface QueueItem {
   service: 'sonarr' | 'radarr'
@@ -112,7 +113,7 @@ export function mapSeries(raw: any): SeriesInfo | null {
     if (season === null || seen.has(season)) continue
     seen.add(season)
     const have = int(s.statistics?.episodeFileCount, 0, 100_000) ?? 0
-    seasons.push({ season, monitored: s.monitored === true, have, total: Math.max(have, int(s.statistics?.totalEpisodeCount, 0, 100_000) ?? 0) })
+    seasons.push({ season, monitored: s.monitored === true, have, total: Math.max(have, int(s.statistics?.totalEpisodeCount, 0, 100_000) ?? 0), size: num(s.statistics?.sizeOnDisk) ?? 0 })
   }
   return { id, tvdbId, title, monitored: raw.monitored === true, seasons: seasons.sort((a, b) => a.season - b.season) }
 }
@@ -120,7 +121,26 @@ export function mapSeries(raw: any): SeriesInfo | null {
 /** One entry of Radarr's GET /api/v3/movie. */
 export function mapMovieItem(raw: any): MovieInfo | null {
   const id = int(raw?.id, 1, MAX_ID), tmdbId = int(raw?.tmdbId, 1, MAX_ID), title = text(raw?.title, 300)
-  return id && tmdbId && title ? { id, tmdbId, title, monitored: raw.monitored === true, hasFile: raw.hasFile === true } : null
+  return id && tmdbId && title ? { id, tmdbId, title, monitored: raw.monitored === true, hasFile: raw.hasFile === true, size: num(raw.sizeOnDisk) ?? 0 } : null
+}
+
+/** One season to choose from when a series is asked for (or more of it). `episodes` null = the server does not say. */
+export interface SeasonChoice { season: number; episodes: number | null; ticked: boolean }
+/**
+ * The seasons of a Sonarr series (its lookup answer, or the series itself) and which are ticked to begin with:
+ * a TV show → every regular season; an anime entry → only the season that entry is (`entrySeason`, its saved TVDB
+ * season), since the other seasons are other entries of the list; an anime whose season is not known → none, the user
+ * picks. A TV show's specials (season 0) are not ticked; an anime entry that IS the specials season has it ticked.
+ */
+export function seasonChoices(rawSeasons: unknown, anime: boolean, entrySeason: number | null | undefined): SeasonChoice[] {
+  const seen = new Set<number>(), out: SeasonChoice[] = []
+  for (const s of list(rawSeasons, 500)) {
+    const season = int(s?.seasonNumber, 0, 10_000)
+    if (season === null || seen.has(season)) continue
+    seen.add(season)
+    out.push({ season, episodes: int(s.statistics?.totalEpisodeCount, 1, 100_000), ticked: anime ? season === entrySeason : season > 0 })
+  }
+  return out.sort((a, b) => a.season - b.season)
 }
 
 /** Sonarr's GET /api/v3/episode?seriesId= → season / episode number and whether its file is on disk. */
@@ -128,6 +148,30 @@ export function mapEpisodes(raw: unknown): EpisodeInfo[] {
   return list(raw, 20_000).flatMap((e): EpisodeInfo[] => {
     const season = int(e?.seasonNumber, 0, 10_000), episode = int(e?.episodeNumber, 0, 100_000)
     return season === null || episode === null ? [] : [{ season, episode, hasFile: e.hasFile === true }]
+  })
+}
+
+/** Free space counts as low under this many bytes, or under this share of the disk when its size is known. Only ever a warning. */
+export const LOW_SPACE = { bytes: 20 * 1024 ** 3, share: 0.1 }
+export const spaceLow = (free: number | null, total: number | null): boolean => free !== null && (free < LOW_SPACE.bytes || (!!total && free / total < LOW_SPACE.share))
+/** A root folder and the room on its disk. null = the server does not say. */
+export interface FolderSpace { path: string; accessible: boolean; free: number | null; total: number | null; low: boolean }
+/**
+ * GET /api/v3/rootfolder (+ GET /api/v3/diskspace) → the root folders with free and total space. Free space is the root
+ * folder's own `freeSpace`; the total is its `totalSpace` where the server gives one (Sonarr), else that of the disk
+ * the folder is on: the diskspace entry whose path is the longest beginning of the folder's path (Radarr).
+ */
+export function mapSpace(roots: unknown, disks: unknown): FolderSpace[] {
+  const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '')
+  const mounts = list(disks, 200).flatMap(d => { const path = text(d?.path, 500); return path ? [{ path: norm(path), free: num(d.freeSpace), total: num(d.totalSpace) }] : [] })
+    .sort((a, b) => b.path.length - a.path.length)
+  return list(roots, 100).flatMap((r): FolderSpace[] => {
+    const path = text(r?.path, 500)
+    if (!path) return []
+    const at = norm(path), disk = mounts.find(m => at === m.path || at.startsWith(`${m.path}/`))
+    const free = num(r.freeSpace) ?? disk?.free ?? null, size = num(r.totalSpace) || disk?.total || null
+    const total = size !== null && free !== null && size >= free ? size : null // a total smaller than what is free is not believed
+    return [{ path, accessible: r.accessible !== false, free, total, low: spaceLow(free, total) }]
   })
 }
 
@@ -171,9 +215,10 @@ export interface TitleStatus {
   /** Episodes with a file / episodes listed (a movie: 0 or 1 of 1). */
   have?: number
   total?: number
-  /** What have / total count: the whole series, one TVDB season, exactly this entry's episodes, or a movie. */
-  scope?: 'series' | 'season' | 'entry' | 'movie'
+  /** What have / total count: the whole series, the seasons asked for (`seasons`), one TVDB season, exactly this entry's episodes, or a movie. */
+  scope?: 'series' | 'seasons' | 'season' | 'entry' | 'movie'
   season?: number
+  seasons?: number[]
   /** Percent done (by size) of what is being downloaded for it, waiting or paused included; null = nothing is. */
   downloading?: number | null
   /** A download of it is stuck: failed, could not be imported, or marked with a warning by the server. */
@@ -194,15 +239,22 @@ const queued = (queue: QueueItem[], refId: number, season: number | null): Pick<
   }
 }
 
-/** A series' status; with `season` (an anime entry that is one TVDB season) the counts are that season's. Specials are not counted in a whole-series count. */
+/**
+ * A series' status; with `season` (an anime entry that is one TVDB season) the counts are that season's. Otherwise the
+ * seasons that were asked for are counted: those Sonarr watches for, and any other that has a file. When that is not
+ * every regular season the scope is 'seasons' (with their numbers); when none is, every regular season is counted.
+ * Specials are not counted in either.
+ */
 export function seriesStatus(series: SeriesInfo | undefined, queue: QueueItem[], season: number | null = null): TitleStatus {
   if (!series) return { service: 'sonarr', state: 'absent' }
   const one = season !== null ? series.seasons.find(s => s.season === season) : undefined
-  const counted = one ? [one] : series.seasons.filter(s => s.season > 0)
+  const regular = series.seasons.filter(s => s.season > 0), wanted = regular.filter(s => s.monitored || s.have > 0)
+  const part = !one && wanted.length > 0 && wanted.length < regular.length
+  const counted = one ? [one] : part ? wanted : regular
   return {
     service: 'sonarr', state: 'present', monitored: one ? series.monitored && one.monitored : series.monitored,
     have: counted.reduce((n, s) => n + s.have, 0), total: counted.reduce((n, s) => n + s.total, 0),
-    scope: one ? 'season' : 'series', ...(one ? { season: one.season } : {}),
+    scope: one ? 'season' : part ? 'seasons' : 'series', ...(one ? { season: one.season } : {}), ...(part ? { seasons: wanted.map(s => s.season) } : {}),
     ...queued(queue, series.id, one ? one.season : null),
   }
 }
@@ -316,8 +368,8 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
     return data
   }
 
-  /** `empty`: an answer without a body is fine (Jellyfin's 204s) · `raw`: the answer is text, returned as it is (subtitles). */
-  async function call(svc: Service, path: string, opts: { query?: Record<string, string | number | boolean>; body?: unknown; empty?: boolean; raw?: boolean } = {}): Promise<any> {
+  /** `method`: PUT / DELETE (default: GET, or POST with a body) · `empty`: an answer without a body is fine (Jellyfin's 204s, a delete) · `raw`: the answer is text, returned as it is (subtitles). */
+  async function call(svc: Service, path: string, opts: { query?: Record<string, string | number | boolean>; body?: unknown; method?: 'PUT' | 'DELETE'; empty?: boolean; raw?: boolean } = {}): Promise<any> {
     const c = deps.config()[svc], name = NAME[svc]
     if (!c?.url || !c.key) throw new ServerError('not-set', `${name} is not set up yet`)
     // Checked again on every request: the saved value is not trusted more than a typed one.
@@ -332,7 +384,7 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
     let res: Awaited<ReturnType<FetchLike>>
     try {
       // redirect 'error': a redirect is never followed, so the key cannot be carried to another address.
-      res = await deps.fetch(url.toString(), { method: opts.body === undefined ? 'GET' : 'POST', headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body), signal: AbortSignal.timeout((deps.timeoutMs ?? 10_000) * (opts.body === undefined ? 1 : 3)), redirect: 'error' }) // adding a title makes the server ask TheTVDB / TMDB itself: three times the limit
+      res = await deps.fetch(url.toString(), { method: opts.method ?? (opts.body === undefined ? 'GET' : 'POST'), headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body), signal: AbortSignal.timeout((deps.timeoutMs ?? 10_000) * (opts.body === undefined && !opts.method ? 1 : 3)), redirect: 'error' }) // adding a title makes the server ask TheTVDB / TMDB itself, a delete removes files: three times the limit
     } catch { throw unreachable() } // the original error is not passed on (it can quote the request)
     const drop = () => { res.body?.cancel?.().catch(() => {}) } // an answer that will not be read is not left downloading
     if (res.status >= 300 && res.status < 400) { drop(); throw new ServerError('not-app', `${name} answered with a redirect — check the address (http or https, port, URL base)`) }
@@ -373,17 +425,23 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
   }
 
   const fresh = (svc: Service, only = '') => { for (const k of [...cache.keys()]) if (k.startsWith(`${svc}:${only}`)) cache.delete(k) }
+  /** The root folders and the room on their disks (remembered for half a minute). The disk list is only needed for totals: without it the folders still answer. */
+  const space = (svc: 'sonarr' | 'radarr'): Promise<FolderSpace[]> => cached(`${svc}:space`, 30_000, async () => {
+    const [roots, disks] = await Promise.all([call(svc, '/api/v3/rootfolder'), call(svc, '/api/v3/diskspace').catch(() => [])])
+    return mapSpace(rows(roots, NAME[svc]), disks)
+  })
 
   return {
     test,
-    /** Root folders and quality profiles to choose from. */
+    /** Root folders (with the room on their disks) and quality profiles to choose from. */
     options: async (svc: 'sonarr' | 'radarr') => {
-      const [roots, profiles] = await Promise.all([call(svc, '/api/v3/rootfolder'), call(svc, '/api/v3/qualityprofile')])
+      const [roots, profiles] = await Promise.all([space(svc), call(svc, '/api/v3/qualityprofile')])
       return {
-        roots: rows(roots, NAME[svc]).slice(0, 100).flatMap(r => { const path = text(r?.path, 500); return path ? [{ path, accessible: r.accessible !== false, freeSpace: num(r.freeSpace) }] : [] }),
+        roots,
         profiles: rows(profiles, NAME[svc]).slice(0, 100).flatMap(p => { const id = int(p?.id, 1, MAX_ID), name = text(p?.name, 100); return id && name ? [{ id, name }] : [] }),
       }
     },
+    space,
     /** Every series in Sonarr, by TVDB id. */
     series: () => cached('sonarr:series', 60_000, async () =>
       new Map(rows(await call('sonarr', '/api/v3/series'), 'Sonarr').slice(0, 50_000).map(mapSeries).filter((s): s is SeriesInfo => !!s).map(s => [s.tvdbId, s]))),
@@ -394,19 +452,32 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
     /** ponytail: the first 200 downloads only; page through `totalRecords` if a queue ever gets longer. */
     queue: (svc: 'sonarr' | 'radarr') => cached(`${svc}:queue`, 10_000, async () =>
       mapQueue(await call(svc, '/api/v3/queue', { query: { page: 1, pageSize: 200, ...(svc === 'sonarr' ? { includeSeries: true, includeEpisode: true } : { includeMovie: true }) } }), svc)),
-    /**
-     * Add a series to Sonarr and start a search for its episodes. Sonarr wants its own lookup result back as the body,
-     * with where to put it filled in. The whole series is added (every season), also for an anime entry that is one season.
-     */
-    addSeries: async (tvdbId: number, o: { anime: boolean; root: string; profile: number }) => {
+    /** Sonarr's own description of a TVDB series (never remembered): what an add sends back, and the seasons to choose from. `id` is set when it is already in Sonarr. */
+    lookupSeries: async (tvdbId: number): Promise<any> => {
       const found = rows(await call('sonarr', '/api/v3/series/lookup', { query: { term: `tvdb:${tvdbId}` } }), 'Sonarr').find(s => s?.tvdbId === tvdbId)
       if (!found || !text(found.title, 300)) throw new ServerError('not-found', 'Sonarr could not find that series on TheTVDB')
+      return found
+    },
+    /**
+     * Add a series to Sonarr with only `seasons` watched for, and start a search for their episodes. Sonarr wants its
+     * own lookup result back as the body, with where to put it filled in.
+     * How only the chosen seasons are monitored (Sonarr source, EpisodeMonitoredService / RefreshEpisodeService):
+     * `addOptions.monitor: 'skip'` leaves the `seasons[].monitored` flags of the body as they are (every other value
+     * rewrites them), each episode is then monitored exactly when its season is, and `searchForMissingEpisodes`
+     * searches the monitored episodes that have aired. `monitorNewItems` says whether a season that appears later is
+     * monitored ('all') or not ('none'); episodes still to air in a chosen season arrive either way.
+     * ponytail: 'skip' and `monitorNewItems` are Sonarr v4; a v3 server refuses the request (its message is shown).
+     */
+    addSeries: async (found: any, o: { anime: boolean; root: string; profile: number; seasons: number[]; future: boolean }) => {
       if (int(found.id, 1, MAX_ID)) throw new ServerError('exists', 'That series is already in Sonarr')
+      const picked = new Set(o.seasons)
       // Whatever the answer (a slow add can run out of time and still have gone through), the remembered lists are dropped.
       const added = await call('sonarr', '/api/v3/series', { body: {
         ...found, qualityProfileId: o.profile, rootFolderPath: o.root, seriesType: o.anime ? 'anime' : 'standard', monitored: true, seasonFolder: true,
         languageProfileId: int(found.languageProfileId, 1, MAX_ID) ?? 1, // Sonarr v3 needs one; v4 ignores the field
-        addOptions: { monitor: 'all', searchForMissingEpisodes: true },
+        seasons: list(found.seasons, 500).filter(s => int(s?.seasonNumber, 0, 10_000) !== null).map(s => ({ ...s, monitored: picked.has(s.seasonNumber) })),
+        monitorNewItems: o.future ? 'all' : 'none',
+        addOptions: { monitor: 'skip', searchForMissingEpisodes: true, searchForCutoffUnmetEpisodes: false },
       } }).finally(() => fresh('sonarr'))
       return { title: text(added.title, 300) ?? text(found.title, 300)! }
     },
@@ -428,6 +499,8 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
     },
     /** A Jellyfin request and the short memory, for playback (electron/jellyfin-play.ts). */
     jf: (path: string, opts?: Parameters<typeof call>[2]) => call('jellyfin', path, opts),
+    /** A Sonarr / Radarr request that is never remembered (electron/server-space.ts: what is read right before something is changed or deleted). */
+    arr: (svc: 'sonarr' | 'radarr', path: string, opts?: Parameters<typeof call>[2]) => call(svc, path, opts),
     cached,
     /** Forget remembered answers: all, one service's, or one kind of one service ('queue'). */
     clear: (svc?: Service, only?: string) => svc ? fresh(svc, only) : cache.clear(),
@@ -467,7 +540,10 @@ export async function tvdbFor(row: any, src: TvdbSources): Promise<{ tvdb: numbe
   return { tvdb: map?.tvdb ?? known, map, failed }
 }
 /** The TVDB season saved for an anime row (null = none known, or the entry is not one season). */
-const savedSeason = (row: any): number | null => row?.media_type === 'tv' ? null : int(row?.tvdb_season, 0, 10_000)
+export const savedSeason = (row: any): number | null => row?.media_type === 'tv' ? null : int(row?.tvdb_season, 0, 10_000)
+/** Still coming out: as Senpai's row says, else as the server's own series status does ('continuing' / 'upcoming'). */
+export const isReleasing = (row: any, series: any): boolean =>
+  typeof row?.airing_status === 'string' && row.airing_status ? row.airing_status === 'RELEASING' || row.airing_status === 'NOT_YET_RELEASED' : series?.status === 'continuing' || series?.status === 'upcoming'
 
 // ---------------------------------------------------------------- config (database)
 
@@ -675,8 +751,10 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
     if (unknown.length) fillTvdb(unknown).catch(() => {})
     return out
   })
-  // Ask Sonarr / Radarr to add a title and search for it. The renderer asks the user first (title, folder, quality).
-  deps.handle('server:request', async (_e, id: unknown) => {
+  // Ask Sonarr / Radarr to add a title and search for it. The renderer asks the user first (title, folder, quality and,
+  // for a series, which seasons: `o.seasons`, and `o.future` = also what comes out later). Without `o.seasons` the
+  // seasons ticked by default are taken (seasonChoices); with none to take the request is refused, never widened.
+  deps.handle('server:request', async (_e, id: unknown, o: any) => {
     const row = rowOf(id)
     if (!row) return { ok: false as const, reason: 'not-found' as ServerFailure, message: 'No such title' }
     const movie = row.media_type === 'movie', anime = !movie && row.media_type !== 'tv'
@@ -685,17 +763,25 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
       if (!c) throw new ServerError('not-set', `${NAME[svc]} is not set up yet`)
       const root = anime ? c.rootAnime ?? c.root : c.root
       if (!root || !c.profile) throw new ServerError('not-set', `Pick a root folder and a quality profile for ${NAME[svc]} in Settings → Home server first`)
-      let title: string
+      let title: string, what = 'it'
       if (movie) {
         if (!row.tmdb_id) throw new ServerError('not-found', 'This movie has no TMDB id')
         title = (await api.addMovie(row.tmdb_id, { root, profile: c.profile })).title
       } else {
         if (anime && row.format === 'MOVIE') throw new ServerError('not-found', ANIME_MOVIE)
-        const { tvdb } = await tvdbFor(row, src)
+        const { tvdb, map } = await tvdbFor(row, src)
         if (!tvdb) throw new ServerError('not-found', unmatched(row).note!)
-        title = (await api.addSeries(tvdb, { anime, root, profile: c.profile })).title
+        const found = await api.lookupSeries(tvdb)
+        if (int(found.id, 1, MAX_ID)) throw new ServerError('exists', 'That series is already in Sonarr')
+        const choices = seasonChoices(found.seasons, anime, map ? map.season : savedSeason(row))
+        const seasons: number[] = o?.seasons === undefined ? choices.filter(s => s.ticked).map(s => s.season) : Array.isArray(o.seasons) ? [...new Set<number>(o.seasons.slice(0, 500))] : [NaN]
+        if (seasons.some(n => !choices.some(s => s.season === n))) throw new ServerError('rejected', 'That is not a season of this series')
+        if (!seasons.length) throw new ServerError('rejected', 'Pick the seasons to get first')
+        const future = isReleasing(row, found) && o?.future !== false
+        title = (await api.addSeries(found, { anime, root, profile: c.profile, seasons, future })).title
+        what = `season${seasons.length === 1 ? '' : 's'} ${seasons.sort((a, b) => a - b).map(n => n || 'specials').join(', ')}`
       }
-      return { ok: true as const, message: `${title} was added to ${NAME[svc]} — it is searching for ${movie ? 'it' : 'the episodes'} now` }
+      return { ok: true as const, message: `${title} was added to ${NAME[svc]} — it is searching for ${what} now` }
     } catch (e) {
       if (e instanceof ServerError && e.reason === 'exists') api.clear(svc) // Senpai's list was out of date
       return fail(e)
@@ -710,6 +796,6 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
     return { configured: svcs.length > 0, items: items.sort((a, b) => b.percent - a.percent), errors }
   })
   // What the playback handlers (electron/jellyfin-play.ts) share with these.
-  return { api, src, rowOf, fillTvdb, fail }
+  return { api, src, rowOf, fillTvdb, fail, notify, unmatched, ANIME_MOVIE }
 }
 export type ServerContext = ReturnType<typeof registerServerHandlers>

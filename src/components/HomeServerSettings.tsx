@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { serverConfigChanged } from '@/lib/server'
+import { fmtBytes, serverConfigChanged, spaceText } from '@/lib/server'
 import { tmdbHasKey } from '@/lib/media'
-import type { ElectronAPI, ServerConfigView, ServerName, ServerServiceView } from '@/types'
+import type { ElectronAPI, ServerCleanSettings, ServerCleanView, ServerConfigView, ServerName, ServerServiceView } from '@/types'
 
 const INFO: Record<ServerName, { name: string; example: string; does: string; key: string }> = {
   sonarr: { name: 'Sonarr', example: 'http://192.168.1.50:8989', does: 'TV shows and anime: keeps a list of what you want and gets the episodes.', key: 'In Sonarr: Settings → General → API Key.' },
@@ -98,7 +98,63 @@ export default function HomeServerSettings() {
       </section>
 
       {config && SERVICES.map(s => <ServiceCard key={s} service={s} view={config[s]} live={live[s]} onChange={c => changed(c, s)} onTest={() => check(s)} />)}
+      {(config?.sonarr || config?.radarr) && <AutoClean key={`${config.sonarr?.url}|${config.radarr?.url}`} />}
     </div>
+  )
+}
+
+const when = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString() }
+/** Removing watched titles from the server by itself. Off unless switched on here; what it would remove is shown either way. */
+function AutoClean() {
+  const [view, setView] = useState<ServerCleanView | null>(null)
+  const [days, setDays] = useState('')
+  useEffect(() => { window.api.server.clean().then(v => { setView(v); setDays(String(v.settings.days)) }).catch(() => {}) }, [])
+  if (!view) return null
+  const s = view.settings
+  const save = (patch: Partial<ServerCleanSettings>) => window.api.server.setClean({ ...s, ...patch }).then(v => { setView(v); setDays(String(v.settings.days)) }).catch(() => {})
+  return (
+    <section className="space-y-3 rounded-card border border-border bg-bg-1 p-4">
+      <div>
+        <h2 className="font-display text-base font-semibold text-text-1">Disk space</h2>
+        <p className="text-xs text-text-3">
+          How big the files are (quality, size limits) is set in Sonarr / Radarr. Senpai can make room by deleting what you have finished watching — from the server only, never from your list.
+        </p>
+      </div>
+      <label className="flex items-center gap-2 text-sm text-text-1">
+        <input type="checkbox" checked={s.on} onChange={e => save({ on: e.target.checked })} className="h-4 w-4 accent-accent" />
+        Remove watched titles from the server automatically
+      </label>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-text-2">
+        <label className="flex items-center gap-2">after
+          <input type="number" min={1} max={3650} value={days} onChange={e => setDays(e.target.value)}
+            onBlur={() => { const n = Math.round(Number(days)); if (n >= 1 && n <= 3650) save({ days: n }); else setDays(String(s.days)) }} className={`${input} w-20`} />
+          days
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={s.keepScored} onChange={e => save({ keepScored: e.target.checked })} className="h-4 w-4 accent-accent" />
+          Keep titles I scored {view.keepScore} or higher
+        </label>
+      </div>
+      <p className="text-xs text-text-3">
+        Removed: a movie you completed, and a season of which you watched every episode, once the last watch is that many days old. Never: the latest season of a show that has not ended,
+        anything still downloading, anything Senpai is not sure it matched, and never more than {view.batch} per day. The files are deleted for good.
+      </p>
+      <div className="space-y-1 border-t border-border pt-3 text-xs">
+        <p className="font-semibold text-text-2">{s.on ? 'Next to be removed:' : 'Would remove now:'}</p>
+        {view.preview.length
+          ? <ul className="space-y-0.5 text-text-2">{view.preview.map((p, i) => <li key={i}>{p.title} — {p.what}{p.size ? `, ${fmtBytes(p.size)}` : ''} <span className="text-text-3">(last watched {when(p.watchedAt)})</span></li>)}</ul>
+          : <p className="text-text-3">Nothing.</p>}
+        {view.more > 0 && <p className="text-text-3">…and {view.more} more on later days.</p>}
+      </div>
+      {view.log.length > 0 && (
+        <div className="space-y-1 border-t border-border pt-3 text-xs">
+          <p className="font-semibold text-text-2">Removed so far (last {view.log.length}):</p>
+          <ul className="max-h-40 space-y-0.5 overflow-y-auto text-text-2">
+            {view.log.map((l, i) => <li key={i}><span className="font-mono text-text-3">{when(l.at)}</span> {l.title} — {l.what}{l.size ? `, ${fmtBytes(l.size)}` : ''}</li>)}
+          </ul>
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -240,6 +296,16 @@ function ServiceCard({ service, view, live, onChange, onTest }: {
               </select>
             </label>
           </div>
+          {/* The room left on each folder's disk: a request never waits for it, it only warns. */}
+          {options && options.roots.length > 0 && (
+            <ul className="space-y-0.5 text-xs">
+              {options.roots.map(r => (
+                <li key={r.path} className={r.low ? 'font-semibold text-status-onhold' : 'text-text-3'}>
+                  <span className="font-mono">{r.path}</span> — {spaceText(r)}{r.low ? ' — running out of room' : ''}
+                </li>
+              ))}
+            </ul>
+          )}
           {!options && !optionsError && <p className="text-xs text-text-3" role="status">Asking {info.name} for its folders and quality profiles…</p>}
           {optionsError && <p className="text-xs text-status-dropped" role="alert">{optionsError}</p>}
           {options && !options.roots.length && <p className="text-xs text-status-onhold">{info.name} has no root folder yet — add one in {info.name} (Settings → Media Management) first.</p>}

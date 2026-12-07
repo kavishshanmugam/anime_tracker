@@ -107,7 +107,13 @@ contextBridge.exposeInMainWorld('api', {
     options: (service: string) => ipcRenderer.invoke('server:options', service),
     status: (animeId: number) => ipcRenderer.invoke('server:status', animeId),
     statuses: (animeIds: number[]) => ipcRenderer.invoke('server:statuses', animeIds),
-    request: (animeId: number) => ipcRenderer.invoke('server:request', animeId),
+    request: (animeId: number, options?: unknown) => ipcRenderer.invoke('server:request', animeId, options),
+    plan: (animeId: number) => ipcRenderer.invoke('server:plan', animeId),
+    moreSeasons: (animeId: number, seasons: number[]) => ipcRenderer.invoke('server:moreSeasons', animeId, seasons),
+    removePlan: (animeId: number) => ipcRenderer.invoke('server:removePlan', animeId),
+    remove: (animeId: number, scope: string, season?: number) => ipcRenderer.invoke('server:remove', animeId, scope, season),
+    clean: () => ipcRenderer.invoke('server:clean'),
+    setClean: (settings: unknown) => ipcRenderer.invoke('server:setClean', settings),
     queue: (fresh?: boolean) => ipcRenderer.invoke('server:queue', fresh),
     onChanged: (callback: () => void) => {
       const fn = () => callback()

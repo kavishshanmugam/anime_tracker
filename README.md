@@ -176,8 +176,9 @@ if Windows is set to use a proxy, requests go through it like any other app's.
 
 - On a title's page, a **Home server** line: not on the server / on the server, how many episodes are downloaded,
   whether Sonarr / Radarr is monitoring it, and the progress of anything downloading. Downloaded episodes are
-  marked on the episode cards. **Get this** adds the title to Sonarr / Radarr (after showing you the folder and
-  quality) and starts a search. Removing titles or files from the server is not something Senpai does.
+  marked on the episode cards. **Get this** adds the title to Sonarr / Radarr and starts a search, after showing
+  you the folder, the quality, the room left on the server and — for a series — the seasons to get.
+  **Get more seasons** and **Remove from server** are on the same line once the title is there (see *Disk space*).
 - In **My List**, a small badge on titles that are on the server (*On server*, *On server 5/12*, *Downloading 40%*,
   *Requested*). *Downloading* counts only what is still on its way; a download that failed or could not be imported
   shows as *needs attention* (details on the Downloads page).
@@ -189,7 +190,9 @@ if Windows is set to use a proxy, requests go through it like any other app's.
 id, which TMDB provides. Anime by the TheTVDB id from ani.zip (the service the episode lists already come from).
 AniList lists every season of an anime as its own entry while Sonarr has one series with seasons, so:
 
-- requesting an anime adds the **whole series** (all seasons) to Sonarr;
+- requesting an anime adds the series to Sonarr with **only that entry's season** ticked (you can tick more); when
+  Senpai cannot tell which season the entry is, nothing is ticked and you pick;
+- a series of which only some seasons were asked for counts those seasons' episodes (the tooltip says which);
 - an anime's page counts that entry's own episodes. My List counts the entry's TheTVDB season, which is the same
   thing when the entry is one whole season; an entry that is part of a season or spans several shows the season's
   or the whole series' count there (the badge's tooltip says which);
@@ -198,6 +201,42 @@ AniList lists every season of an anime as its own entry while Sonarr has one ser
 - an anime without a TheTVDB mapping, and anime **movies**, show *Not matched* and cannot be requested from Senpai yet;
   when ani.zip or TMDB cannot be asked, the line says so instead and it is tried again;
 - for TV shows, episode ticks rely on TMDB and TheTVDB numbering a show's seasons the same way, which is usual but not guaranteed.
+
+### Disk space
+
+How big the files are — quality profile, size limits — is set in Sonarr / Radarr, not in Senpai. What Senpai does:
+
+- **Free space.** Settings → Home server lists each folder with the room left on its disk, and *Get this* shows it
+  for the folder the title would go to. Under 20 GB or under 10 % it is shown as a warning; when the server does
+  not say, it reads *space unknown*. It never stops a request.
+- **Seasons.** *Get this* for a series lists its seasons with checkboxes. A TV show starts with every regular season
+  ticked (specials not); an anime entry with its own season only. Only ticked seasons are watched for and searched.
+  *Also get new episodes as they air* appears for titles still coming out: off means seasons that start later are
+  not picked up (episodes still to come in a ticked season arrive either way). Nothing downloads by itself other
+  than what you ticked and, with that box on, new episodes. Choosing seasons needs **Sonarr v4 or newer**.
+- **Get more seasons** — for a series already on the server: tick the seasons to add; Sonarr starts watching for
+  them and searches each.
+- **Remove from server** — on the title's page. It asks the server what is there and shows the number of files and
+  their size before anything happens; the delete button is never the preselected one. A movie is deleted in Radarr
+  with its file. A TV show: one season (its files are deleted and Sonarr stops watching for it) or the whole show.
+  An anime entry: its own season; the whole series is a separate choice that names the other entries of your list
+  whose files would go too. It cannot be undone. Your list, progress and history are never touched.
+- **Remove watched titles automatically** — Settings → Home server → Disk space. **Off by default.** When on, about
+  once a day while Senpai is open (never more often than every 24 hours), it deletes from the server:
+  - a **movie** whose entry is Completed and whose last watch is at least N days old (default 14);
+  - a **season** of which every episode has been watched in Senpai, the newest of those watches at least N days old.
+
+  It never removes: a title that is not in your list or is not Watching / Completed; a title you scored 8 or higher
+  (unless you untick that); anything with a download in the queue; the **latest season of a TV show** that is not
+  finished or cancelled; an **anime entry that has not finished airing**, or whose season is not known, or whose
+  season on the server holds a different number of episodes than the entry (it may be shared with another entry);
+  any season Senpai and the server count differently; a whole series at once; and never more than **5 things per
+  run**. If a server does not answer, nothing is removed that time. Every removal is listed under the switch, and
+  *Would remove now* shows what the next run would take — also while the switch is off, so you can check first.
+  These settings are not part of a backup file: restoring a backup never switches removing on.
+
+Not tried against a real Sonarr / Radarr: the requests follow their published API (v3) and source, and the name of
+the per-season search command (`SeasonSearch`) follows Sonarr's naming convention.
 
 ### Watching your own files
 

@@ -240,7 +240,7 @@ async function client() {
     assert.deepEqual(map.get(60), { id: 50, tvdbId: 60, title: 'proto', monitored: false, seasons: [] })
     const odd = map.get(61)!
     assert.equal(odd.title.length, 300); assert.equal(odd.monitored, false)
-    assert.deepEqual(odd.seasons, [{ season: 1, monitored: false, have: 0, total: 0 }, { season: 2, monitored: false, have: 7, total: 7 }]) // never more files than episodes
+    assert.deepEqual(odd.seasons, [{ season: 1, monitored: false, have: 0, total: 0, size: 0 }, { season: 2, monitored: false, have: 7, total: 7, size: 0 }]) // never more files than episodes
     assert.equal(({} as any).monitored, undefined) // Object.prototype untouched
     for (const j of junk.slice(0, 10)) { assert.equal(mapSeries(j), null); assert.equal(mapMovieItem(j), null) }
     assert.deepEqual(mapEpisodes('x'), []); assert.deepEqual(mapEpisodes([null, { seasonNumber: 1 }, { seasonNumber: 1, episodeNumber: 2, hasFile: 'true' }]), [{ season: 1, episode: 2, hasFile: false }])
@@ -267,7 +267,7 @@ async function client() {
     }
     const { api } = make(routes)
     const msgs = [await message(api.test('sonarr')), await message(api.series()), await message(api.movies()), await message(api.queue('sonarr')), await message(api.episodes(1)),
-      await message(api.addSeries(371980, { anime: false, root: '/tv', profile: 4 }))]
+      await message(api.addSeries(LOOKUP, { anime: false, root: '/tv', profile: 4, seasons: [1], future: true }))]
     for (const m of msgs) { assert.ok(m.length > 0); assert.ok(!m.includes(KEY), m) }
     assert.match(msgs[5], /Invalid request with key \*\*\* for \/tv/)
   })
@@ -283,7 +283,8 @@ async function client() {
   })
   await test('root folders and quality profiles to pick from', async () => {
     assert.deepEqual(await make(FULL).api.options('sonarr'), {
-      roots: [{ path: '/tv', accessible: true, freeSpace: 5e11 }, { path: '/anime', accessible: true, freeSpace: 5e11 }],
+      // No disk list in this stub (404): the folders still answer, without a total. The space mapping has its own tests (test:space).
+      roots: [{ path: '/tv', accessible: true, free: 5e11, total: null, low: false }, { path: '/anime', accessible: true, free: 5e11, total: null, low: false }],
       profiles: [{ id: 1, name: 'Any' }, { id: 4, name: 'HD-1080p' }],
     })
   })
@@ -325,15 +326,18 @@ async function client() {
   })
 
   console.log('\n[Requests]')
+  /** Look the series up, then add it with season 1 (what the request handler does with the user's choice). */
+  const add = async (api: ReturnType<typeof make>['api'], tvdb: number, o: { anime: boolean; root: string; profile: number }) => api.addSeries(await api.lookupSeries(tvdb), { ...o, seasons: [1], future: true })
   await test('add a series: looked up by TVDB id first, then posted back with folder, quality, type and "search now"', async () => {
     const { api, calls } = make({ ...FULL, 'GET /api/v3/series/lookup': [{ ...LOOKUP, tvdbId: 1, title: 'Another' }, LOOKUP], 'POST /api/v3/series': ({ body }: any) => ({ ...body, id: 14 }) })
     await api.series()
-    assert.deepEqual(await api.addSeries(371980, { anime: false, root: '/tv', profile: 4 }), { title: 'Severance' })
+    assert.deepEqual(await add(api, 371980, { anime: false, root: '/tv', profile: 4 }), { title: 'Severance' })
     const [, lookup, post] = calls
     assert.equal(lookup.url, 'http://192.168.1.50:8989/api/v3/series/lookup?term=tvdb%3A371980')
     assert.equal(post.key, 'POST /api/v3/series')
     assert.equal(post.headers['Content-Type'], 'application/json')
-    assert.deepEqual(post.body, { ...LOOKUP, qualityProfileId: 4, rootFolderPath: '/tv', seriesType: 'standard', monitored: true, seasonFolder: true, languageProfileId: 1, addOptions: { monitor: 'all', searchForMissingEpisodes: true } })
+    // Only the chosen seasons: 'skip' keeps the season flags as sent (the season choice has its own tests, test:space).
+    assert.deepEqual(post.body, { ...LOOKUP, qualityProfileId: 4, rootFolderPath: '/tv', seriesType: 'standard', monitored: true, seasonFolder: true, languageProfileId: 1, seasons: [{ seasonNumber: 1, monitored: true }], monitorNewItems: 'all', addOptions: { monitor: 'skip', searchForMissingEpisodes: true, searchForCutoffUnmetEpisodes: false } })
     await api.series()
     assert.equal(calls.length, 4) // the remembered series list was dropped: the new show is seen at once
   })
@@ -341,14 +345,14 @@ async function client() {
     const slow = make({ ...FULL, 'GET /api/v3/series/lookup': [LOOKUP], 'POST /api/v3/series': 'hang' }, CFG, { timeoutMs: 40 })
     await slow.api.series()
     const t = Date.now()
-    assert.equal(await reason(slow.api.addSeries(371980, { anime: false, root: '/tv', profile: 4 })), 'unreachable')
+    assert.equal(await reason(add(slow.api, 371980, { anime: false, root: '/tv', profile: 4 })), 'unreachable')
     assert.ok(Date.now() - t >= 100, `gave up after ${Date.now() - t} ms`)
     await slow.api.series()
     assert.equal(slow.calls.filter(c => c.key === 'GET /api/v3/series').length, 2)
   })
   await test('an anime goes in as series type "anime"', async () => {
     const { api, calls } = make({ 'GET /api/v3/series/lookup': [{ ...LOOKUP, tvdbId: 377543, title: 'Jujutsu Kaisen' }], 'POST /api/v3/series': ({ body }: any) => ({ ...body, id: 15 }) })
-    await api.addSeries(377543, { anime: true, root: '/anime', profile: 4 })
+    await add(api, 377543, { anime: true, root: '/anime', profile: 4 })
     assert.deepEqual([calls[1].body.seriesType, calls[1].body.rootFolderPath, calls[1].body.tvdbId], ['anime', '/anime', 377543])
   })
   await test('add a movie: looked up by TMDB id, posted with folder, quality and "search now"', async () => {
@@ -359,17 +363,17 @@ async function client() {
   })
   await test('already on the server: nothing is posted when the lookup says so, and the server\'s own "exists" answer reads the same', async () => {
     const have = make({ 'GET /api/v3/series/lookup': [{ ...LOOKUP, id: 13 }], 'GET /api/v3/movie/lookup/tmdb': { ...MOVIE_LOOKUP, id: 4 } })
-    assert.equal(await reason(have.api.addSeries(371980, { anime: false, root: '/tv', profile: 4 })), 'exists')
+    assert.equal(await reason(add(have.api, 371980, { anime: false, root: '/tv', profile: 4 })), 'exists')
     assert.equal(await reason(have.api.addMovie(693134, { root: '/movies', profile: 6 })), 'exists')
     assert.equal(have.calls.filter(c => c.method === 'POST').length, 0)
     const raced = make({ 'GET /api/v3/series/lookup': [LOOKUP], 'POST /api/v3/series': new Response(JSON.stringify([{ propertyName: 'TvdbId', errorMessage: 'This series has already been added', attemptedValue: 371980, severity: 'error', errorCode: 'SeriesExistsValidator' }]), { status: 400 }) })
-    assert.equal(await reason(raced.api.addSeries(371980, { anime: false, root: '/tv', profile: 4 })), 'exists')
+    assert.equal(await reason(add(raced.api, 371980, { anime: false, root: '/tv', profile: 4 })), 'exists')
   })
   await test('a refused request shows the server\'s own message; an unknown id is "not found"', async () => {
     const bad = make({ 'GET /api/v3/series/lookup': [LOOKUP], 'POST /api/v3/series': new Response(JSON.stringify([{ propertyName: 'RootFolderPath', errorMessage: "Root folder '/tv' does not exist", errorCode: 'PathExistsValidator' }, { propertyName: 'QualityProfileId', errorMessage: 'Quality Profile does not exist' }]), { status: 400 }) })
-    assert.equal(await message(bad.api.addSeries(371980, { anime: false, root: '/tv', profile: 4 })), "Root folder '/tv' does not exist · Quality Profile does not exist")
-    assert.equal(await reason(make({ 'GET /api/v3/series/lookup': [] }).api.addSeries(5, { anime: false, root: '/tv', profile: 4 })), 'not-found')
-    assert.equal(await reason(make({ 'GET /api/v3/series/lookup': [{ ...LOOKUP, tvdbId: 6 }] }).api.addSeries(5, { anime: false, root: '/tv', profile: 4 })), 'not-found') // never the wrong show
+    assert.equal(await message(add(bad.api, 371980, { anime: false, root: '/tv', profile: 4 })), "Root folder '/tv' does not exist · Quality Profile does not exist")
+    assert.equal(await reason(add(make({ 'GET /api/v3/series/lookup': [] }).api, 5, { anime: false, root: '/tv', profile: 4 })), 'not-found')
+    assert.equal(await reason(add(make({ 'GET /api/v3/series/lookup': [{ ...LOOKUP, tvdbId: 6 }] }).api, 5, { anime: false, root: '/tv', profile: 4 })), 'not-found') // never the wrong show
     assert.equal(await reason(make({ 'GET /api/v3/movie/lookup/tmdb': 404 }).api.addMovie(5, { root: '/m', profile: 1 })), 'not-found')
     assert.equal(await reason(make({ 'GET /api/v3/movie/lookup/tmdb': MOVIE_LOOKUP, 'POST /api/v3/movie': new Response('{"message":"boom"}', { status: 422 }) }).api.addMovie(693134, { root: '/m', profile: 1 })), 'rejected')
     assert.deepEqual(validationMessage('nope'), { message: null, exists: false })
@@ -727,7 +731,7 @@ async function database() {
     const have = await ipc('server:request', 1)
     assert.deepEqual([have.ok, have.reason], [false, 'exists'])
     const ok = await ipc('server:request', tv)
-    assert.deepEqual([ok.ok, ok.message], [true, 'Severance was added to Sonarr — it is searching for the episodes now'])
+    assert.deepEqual([ok.ok, ok.message], [true, 'Severance was added to Sonarr — it is searching for season 1 now'])
     const post = stub.calls.filter(c => c.method === 'POST')
     assert.equal(post.length, 1)
     assert.deepEqual([post[0].body.tvdbId, post[0].body.rootFolderPath, post[0].body.qualityProfileId, post[0].body.seriesType], [371980, '/tv', 4, 'standard'])

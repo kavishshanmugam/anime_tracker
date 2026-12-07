@@ -8,6 +8,7 @@ import { initUpdater } from './updater'
 import { registerTmdbHandlers } from './tmdb'
 import { loadConfig, registerServerHandlers } from './home-server'
 import { registerPlayHandlers, streamHeaders } from './jellyfin-play'
+import { registerSpaceHandlers } from './server-space'
 
 const isDev = !app.isPackaged
 
@@ -185,6 +186,12 @@ app.whenReady().then(async () => {
   registerAccountHandlers(backupDb)
   const servers = registerServerHandlers(registerTmdbHandlers(), () => mainWindow?.webContents.send('server:changed'))
   registerPlayHandlers(servers, { handle: (channel, fn) => ipcMain.handle(channel, fn), openExternal: url => shell.openExternal(url) })
+  // Removing watched titles from the home server by itself: asked a little after start and then every hour while the
+  // app is open. runClean does nothing (and asks nothing) unless it is switched on in Settings, a server is set up
+  // and its last run (saved) was a day or more ago.
+  const { runClean } = registerSpaceHandlers(servers, { handle: (channel, fn) => ipcMain.handle(channel, fn) })
+  setTimeout(() => { runClean().catch(() => {}) }, 2 * 60_000)
+  setInterval(() => { runClean().catch(() => {}) }, 3_600_000)
   // Playing from Jellyfin: the app window's <video> asks for key-less stream addresses, and the key is added here, as a
   // header, only to a media request of that window for a video stream on exactly the saved Jellyfin address
   // (streamHeaders: the whole rule, with its tests). The player webviews live in their own session and never pass through this.
