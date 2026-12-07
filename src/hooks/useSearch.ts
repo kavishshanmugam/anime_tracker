@@ -1,12 +1,14 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import type { Anime } from '@/types'
 import { searchAnime, mapAniListToAnime } from '@/lib/anilist'
+import { tmdbHasKey } from '@/lib/media'
 
 export function useSearch() {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<Anime[]>([])
   const [loading, setLoading] = useState(false)
   const debounceRef = useRef<ReturnType<typeof setTimeout>>()
+  const reqRef = useRef(0)
 
   const search = useCallback(async (q: string) => {
     if (!q.trim()) {
@@ -16,25 +18,20 @@ export function useSearch() {
     }
 
     setLoading(true)
+    const id = ++reqRef.current // an older query's answer never replaces a newer one's
     try {
-      // Local DB search first
-      const local: Anime[] = window.api ? await window.api.db.search(q) : []
-
-      // AniList search
-      let remote: Anime[] = []
-      try {
-        const anilistResults = await searchAnime(q)
-        remote = anilistResults.map(m => ({
+      // Local DB, AniList and TMDB side by side; a source that fails just contributes nothing.
+      const [local, remote, tmdb] = await Promise.all([
+        window.api ? window.api.db.search(q) as Promise<Anime[]> : [],
+        searchAnime(q).then(list => list.map((m): Anime => ({
           id: 0, // ponytail: id=0 signals unsaved; consumer should upsert before using
           ...mapAniListToAnime(m),
           updated_at: new Date().toISOString(),
-        }))
-      } catch {
-        // AniList unavailable, local results only
-      }
-
-      // Movies and TV shows from TMDB (nothing without a key, or when TMDB is unreachable)
-      const tmdb: Anime[] = await window.api?.tmdb.search(q).then(r => r.ok ? r.items.slice(0, 8) : []).catch(() => []) ?? []
+        })), (): Anime[] => []),
+        // Movies and TV shows: not asked at all without a key.
+        tmdbHasKey().then(has => has ? window.api.tmdb.search(q).then(r => r.ok ? r.items.slice(0, 8) : []) : []).catch((): Anime[] => []),
+      ])
+      if (id !== reqRef.current) return
 
       // Deduplicate: prefer local entries (they have real IDs)
       const seen = new Set(local.map(a => a.anilist_id).filter(Boolean))
@@ -47,15 +44,16 @@ export function useSearch() {
 
       setResults(deduped)
     } catch {
-      setResults([])
+      if (id === reqRef.current) setResults([])
     } finally {
-      setLoading(false)
+      if (id === reqRef.current) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current)
     if (!query.trim()) {
+      reqRef.current++ // a search still on its way is for a query that is gone
       setResults([])
       setLoading(false)
       return

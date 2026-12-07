@@ -60,6 +60,10 @@ Senpai installs to `%LOCALAPPDATA%\Programs\Senpai\` (per-user, no admin).
 2. Close Senpai.
 3. Run the new `Senpai Setup X.X.X.exe`. It installs over the old version and **keeps your library, settings and sources**.
 
+Going back to an older version is not supported once you have added movies or TV shows: older versions do not know
+about them and would treat those rows as anime. A JSON backup does not carry your AniList / MyAnimeList sign-in or your
+TMDB key (they are encrypted for the PC they were saved on) — sign in and paste the key again after importing on another PC.
+
 Senpai can also fetch the new installer itself (Settings → About → Check now). For that to work, the GitHub repository
 must be public and each version published as a normal release (not a draft or pre-release) tagged with the version from
 `package.json` (e.g. `v0.2.0`), with exactly one installer `.exe` attached. The installer is not code-signed: Senpai only

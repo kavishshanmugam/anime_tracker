@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import CommandPalette from './CommandPalette'
 import { useNotifications } from '@/hooks/useNotifications'
-import { syncAiringSchedules } from '@/lib/sync'
+import { syncAiringSchedules, syncTmdbTitles } from '@/lib/sync'
 import { dubChanges } from '@/lib/dubs'
 import { loadProfile, useProfile } from '@/hooks/useProfile'
 import { Avatar } from './ProfileSettings'
@@ -62,6 +62,8 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
     if (syncStarted) return
     syncStarted = true
     const run = async () => {
+      // Movies / TV (TMDB) alongside, not after, the anime sync.
+      syncTmdbTitles().then(async notifs => { if (notifs.length && (await loadProfile()).notify.episodes) for (const n of notifs) addNotification(n) }).catch(() => {})
       try {
         const { notifications: notifs } = await syncAiringSchedules()
         const { notify } = await loadProfile() // Settings → Profile → Notifications

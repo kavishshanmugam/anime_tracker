@@ -62,10 +62,17 @@ const year = (d: string | null) => d ? Number(d.slice(0, 4)) : null
 /** Today as the user's local 'YYYY-MM-DD'. */
 export const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 /**
- * TMDB gives a date, not a time.
- * ponytail: the calendar and "has it aired" use noon local time on that date; add real air times if a source for them turns up.
+ * TMDB's dates are the origin country's calendar dates, with no time or zone. Compared with the user's local day they
+ * run early for anyone ahead of that country (a US Sunday-night episode is "out" all Sunday in Melbourne, a day before
+ * it airs), so an episode / movie counts as out only from this many days after its listed date. Everything that asks
+ * "is it out" goes through outDay: airedCount, scheduleRows (via airingAt), a movie's status fallback, notifications.
+ * ponytail: one day late for viewers in the origin country; add real air times if a source for them turns up.
  */
-export const airingAt = (d: string): string => { const [y, m, dd] = d.split('-').map(Number); return new Date(y, m - 1, dd, 12).toISOString() }
+export const OUT_AFTER_DAYS = 1
+/** The local day from which a title with this listed date counts as out. */
+export const outDay = (d: string): string => { const [y, m, dd] = d.split('-').map(Number); return localDay(new Date(y, m - 1, dd + OUT_AFTER_DAYS)) }
+/** Schedule time for a listed date: noon local time on its outDay (TMDB gives no time). */
+export const airingAt = (d: string): string => { const [y, m, dd] = outDay(d).split('-').map(Number); return new Date(y, m - 1, dd, 12).toISOString() }
 
 // ---------------------------------------------------------------- mapping
 
@@ -91,7 +98,7 @@ export function mapMovie(raw: any, today = localDay()): { row: TmdbRow; release:
     row: {
       ...b, media_type: 'movie', episodes_total: 1, format: 'MOVIE',
       // Statuses seen: Rumored, Planned, In Production, Post Production, Released, Canceled.
-      airing_status: status === 'Released' || (!status && !!release && release <= today) ? 'FINISHED' : status === 'Canceled' ? 'CANCELLED' : 'NOT_YET_RELEASED',
+      airing_status: status === 'Released' || (!status && !!release && outDay(release) <= today) ? 'FINISHED' : status === 'Canceled' ? 'CANCELLED' : 'NOT_YET_RELEASED',
       season_year: year(release), studio: names(raw.production_companies)[0] ?? null,
       genres: g.length ? JSON.stringify(g) : null, duration: int(raw.runtime, 1, 1000),
     },
@@ -176,11 +183,11 @@ export const seasonEpisodeOf = (flat: FlatEpisode[], n: number): { season: numbe
 }
 /** Absolute number of the latest episode that is out (0 = none). Episodes without a date count as not out. */
 export const airedCount = (flat: FlatEpisode[], today = localDay()): number =>
-  flat.reduce((n, e) => e.air && e.air <= today ? e.number : n, 0)
+  flat.reduce((n, e) => e.air && outDay(e.air) <= today ? e.number : n, 0)
 /** Airing-schedule rows for a show: the latest episode that is out, and every dated one still to come. */
 export function scheduleRows(flat: FlatEpisode[], today = localDay(), max = 200): { episode: number; airing_at: string }[] {
   const last = flat[airedCount(flat, today) - 1]
-  return [...(last ? [last] : []), ...flat.filter(e => e.air && e.air > today)].slice(0, max).map(e => ({ episode: e.number, airing_at: airingAt(e.air!) }))
+  return [...(last ? [last] : []), ...flat.filter(e => e.air && outDay(e.air) > today)].slice(0, max).map(e => ({ episode: e.number, airing_at: airingAt(e.air!) }))
 }
 
 // ---------------------------------------------------------------- client
@@ -263,7 +270,16 @@ const seasonsKey = (tmdbId: number) => `tmdb_tv_${tmdbId}`
 export function loadSeasons(tmdbId: number): SeasonData[] {
   try {
     const v = JSON.parse(getAppState(seasonsKey(tmdbId)) ?? 'null')
-    return Array.isArray(v?.seasons) ? v.seasons.filter((s: any) => Number.isInteger(s?.season) && Array.isArray(s?.episodes)) : []
+    // Checked again on the way out: this text can come from an imported backup file, not only from saveTitle.
+    return (Array.isArray(v?.seasons) ? v.seasons.slice(0, MAX_SEASONS) : []).flatMap((s: any): SeasonData[] => {
+      const season = int(s?.season, 0, 10_000)
+      if (season === null || !Array.isArray(s.episodes)) return []
+      return [{ season, episodes: s.episodes.slice(0, MAX_EPISODES_PER_SEASON).flatMap((e: any): SeasonEpisode[] => {
+        const episode = int(e?.episode, 0, 100_000)
+        return episode === null ? [] : [{ episode, name: text(e.name, 300), air: day(e.air), runtime: int(e.runtime, 1, 1000),
+          still: typeof e.still === 'string' && e.still.startsWith(IMAGES + 'w300/') ? image(e.still.slice((IMAGES + 'w300').length), 'w300') : null }]
+      }) }]
+    })
   } catch { return [] }
 }
 
@@ -289,7 +305,9 @@ export async function saveTitle(api: Tmdb, type: TmdbType, tmdbId: number, today
   for (let i = 0; i < seasons.length; i += 4) {
     data.push(...await Promise.all(seasons.slice(i, i + 4).map(async s => {
       const have = cached.get(s.season)
+      // Also stale: any episode still undated or not yet out when cached — its date, name and still can change until it airs.
       const stale = !have || have.episodes.length !== s.count || (s.season === latest && row.airing_status !== 'FINISHED' && row.airing_status !== 'CANCELLED')
+        || have.episodes.some(e => !e.air || outDay(e.air) > today)
       if (!stale) return have
       try { return await api.season(tmdbId, s.season) } catch (e) { if (have) return have; throw e }
     })))
@@ -336,10 +354,11 @@ export async function syncLibrary(api: Tmdb, today = localDay()): Promise<{ sync
         // ponytail: the release date is read back from nowhere — a movie only notifies on the sync that sees it turn Released.
         if (r.airing_status === 'NOT_YET_RELEASED' && getAnimeRow(r.id)?.airing_status === 'FINISHED') notifications.push({ title: 'Now released', body: `${r.title} is out`, animeId: r.id })
       } else for (const e of flattenSeasons(loadSeasons(r.tmdb_id))) {
-        if (e.air === today && e.number > (r.progress ?? 0)) notifications.push({ title: 'New Episode', body: `${r.title} S${String(e.season).padStart(2, '0')}E${String(e.episode).padStart(2, '0')} airs today`, animeId: r.id })
+        if (e.air && outDay(e.air) === today && e.number > (r.progress ?? 0)) notifications.push({ title: 'New Episode', body: `${r.title} S${String(e.season).padStart(2, '0')}E${String(e.episode).padStart(2, '0')} is out`, animeId: r.id })
       }
     } catch (e) {
-      if (e instanceof TmdbError && (e.reason === 'no-key' || e.reason === 'bad-key' || e.reason === 'rate-limit')) break // the rest would fail the same way
+      // No key, a rejected key, rate limiting, no connection: the rest would fail the same way. Only a problem with this one title goes on to the next.
+      if (!(e instanceof TmdbError) || (e.reason !== 'not-found' && e.reason !== 'bad-response')) break
     }
   }
   return { synced, notifications }

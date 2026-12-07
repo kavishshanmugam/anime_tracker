@@ -63,6 +63,7 @@ function TmdbBrowse({ type, q, compact }: { type: 'movie' | 'tv' | ''; q: string
   const [hasNext, setHasNext] = useState(false)
   const [loading, setLoading] = useState(true)
   const [problem, setProblem] = useState<TmdbFail | null>(null)
+  const [moreFailed, setMoreFailed] = useState<string | null>(null)
   const req = useRef(0)
   const keyOf = (m: Anime) => `${m.media_type}-${m.tmdb_id}`
 
@@ -73,8 +74,9 @@ function TmdbBrowse({ type, q, compact }: { type: 'movie' | 'tv' | ''; q: string
       .catch(() => ({ ok: false as const, reason: 'network' as const, message: 'Could not reach TMDB' }))
     if (id !== req.current) return
     setLoading(false)
-    if (!r.ok) { setProblem(r); if (p === 1) setItems([]); return }
-    setProblem(null)
+    // Only a failed first page replaces the grid; a failed "Load more" keeps what is loaded and offers a retry.
+    if (!r.ok) { if (p === 1) { setProblem(r); setItems([]) } else setMoreFailed(r.message); return }
+    setProblem(null); setMoreFailed(null)
     // TMDB can repeat a title on the next page: keep the first.
     setItems(prev => { const all = p === 1 ? r.items : [...prev, ...r.items]; return all.filter((m, i) => all.findIndex(x => keyOf(x) === keyOf(m)) === i) })
     setHasNext(r.hasNext)
@@ -124,10 +126,11 @@ function TmdbBrowse({ type, q, compact }: { type: 'movie' | 'tv' | ''; q: string
               ))}
             </div>
             {!compact && hasNext && (
-              <div className="mt-8 flex justify-center">
+              <div className="mt-8 flex flex-col items-center gap-2">
+                {moreFailed && !loading && <p className="text-sm text-text-3">{moreFailed}</p>}
                 <button onClick={() => load(page + 1)} disabled={loading}
                   className="rounded-[4px] border border-border px-6 py-2.5 text-sm font-bold uppercase tracking-wide text-text-2 hover:bg-bg-1 disabled:opacity-50">
-                  {loading ? 'Loading…' : 'Load more'}
+                  {loading ? 'Loading…' : moreFailed ? 'Try again' : 'Load more'}
                 </button>
               </div>
             )}

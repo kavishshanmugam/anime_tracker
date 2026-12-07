@@ -49,12 +49,15 @@ const CHALLENGE = /just a moment|checking your browser|attention required|verify
 export default function Watch() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const [kind, setKind] = useState<'loading' | 'anime' | 'other' | 'error'>(window.api ? 'loading' : 'anime')
+  // The answer is kept with the id it is for: after a route change the old answer never mounts the player for the new id.
+  const [checked, setChecked] = useState<{ id?: string; kind: 'anime' | 'other' | 'error' } | null>(null)
   useEffect(() => {
     if (!window.api) return
-    setKind('loading')
-    window.api.db.getAnime(Number(id)).then(a => setKind(isAnime(a) ? 'anime' : 'other'), () => setKind('error'))
+    let live = true
+    window.api.db.getAnime(Number(id)).then(a => { if (live) setChecked({ id, kind: isAnime(a) ? 'anime' : 'other' }) }, () => { if (live) setChecked({ id, kind: 'error' }) })
+    return () => { live = false }
   }, [id])
+  const kind = !window.api ? 'anime' : checked?.id === id ? checked!.kind : 'loading'
   if (kind === 'anime') return <WatchPlayer />
   return (
     <div data-theme="dark" className="flex h-screen flex-col items-center justify-center gap-4 bg-bg-0 text-text-2">

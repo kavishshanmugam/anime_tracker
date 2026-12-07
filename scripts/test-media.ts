@@ -8,11 +8,12 @@ import initSqlJs from 'sql.js'
 import { autoStatus } from '../electron/auto-status'
 import { getAllEntryAnimeIds, getSyncEntries, initDatabase, registerAllHandlers } from '../electron/database'
 import { mergePlan, type RemoteEntry } from '../electron/sync-merge'
-import { isAnime, mediaTypeOf, parseMediaFilter, seasonEpisode } from '../src/lib/media'
+import { completionTotal, isAnime, mediaTypeOf, parseMediaFilter, seasonEpisode } from '../src/lib/media'
 import { animeLookupOrder, parseAnimeParam, tmdbPath, watchPath } from '../src/lib/watch'
-import { computeUpNext } from '../src/lib/upnext'
+import { computeUpNext, latestAired } from '../src/lib/upnext'
+import { progressAfterWatching } from '../src/lib/progress'
 import {
-  TmdbError, absoluteOf, airedCount, airingAt, createTmdb, day, ensureTitle, flattenSeasons, image, loadSeasons, mapListItem, mapMovie, mapSeason, mapTv,
+  OUT_AFTER_DAYS, outDay, TmdbError, absoluteOf, airedCount, airingAt, createTmdb, day, ensureTitle, flattenSeasons, image, loadSeasons, mapListItem, mapMovie, mapSeason, mapTv,
   saveTitle, scheduleRows, seasonCounts, seasonEpisodeOf, syncLibrary,
 } from '../electron/tmdb'
 
@@ -89,10 +90,36 @@ async function main() {
     assert.equal(anime(movie).title, 'The Matrix (1999)')
     assert.equal(call('db:getAllAnime').filter((r: any) => r.tmdb_id === 603).length, 2)
   })
-  test('the database itself refuses a second row with the same (type, TMDB id)', () => {
-    // INSERT OR REPLACE (import) keeps one row per (type, id): the unique index is what makes it replace.
+  test('import keeps one row per (type, TMDB id): a title that is already here is updated under its own id', () => {
     call('db:importData', JSON.stringify({ anime: [{ id: 9001, media_type: 'movie', tmdb_id: 777, title: 'A' }, { id: 9002, media_type: 'movie', tmdb_id: 777, title: 'B' }] }))
-    assert.deepEqual(call('db:getAllAnime').filter((r: any) => r.tmdb_id === 777).map((r: any) => r.title), ['B'])
+    assert.deepEqual(call('db:getAllAnime').filter((r: any) => r.tmdb_id === 777).map((r: any) => [r.id, r.title]), [[9001, 'B']])
+  })
+  test('import: a title saved here under another id keeps its row, entry, events and schedule; the imported ones follow it', () => {
+    const local = call('db:upsertAnime', { media_type: 'tv', tmdb_id: 4242, title: 'Local copy', episodes_total: 8 })
+    call('db:upsertLibraryEntry', { anime_id: local, my_status: 'watching', progress: 2, notes: 'mine' })
+    call('db:addWatchEvent', { anime_id: local, episode: 2 })
+    call('db:upsertAiringSchedule', { anime_id: local, episode: 3, airing_at: '2026-12-20T01:00:00.000Z' })
+    const other = call('db:getAllAnime').length
+    call('db:importData', JSON.stringify({
+      anime: [{ id: 31337, media_type: 'tv', tmdb_id: 4242, title: 'From the backup', episodes_total: 8 }],
+      library_entry: [{ anime_id: 31337, my_status: 'watching', progress: 5 }],
+      watch_event: [{ anime_id: 31337, episode: 5, watched_at: '2026-12-01T00:00:00.000Z', source: 'manual' }],
+      airing_schedule: [{ anime_id: 31337, episode: 6, airing_at: '2026-12-27T01:00:00.000Z' }],
+    }))
+    assert.equal(call('db:getAllAnime').length, other) // no second row, none lost
+    assert.equal(anime(31337), null)
+    assert.equal(anime(local).title, 'From the backup')
+    assert.equal(entry(local).progress, 5)
+    assert.deepEqual(call('db:getWatchEvents', local).map((e: any) => e.episode).sort(), [2, 5])
+    assert.deepEqual(call('db:getAiringSchedule', '1900-01-01', '2200-01-01').filter((r: any) => r.anime_id === local).map((r: any) => r.episode), [3, 6])
+    assert.equal(call('db:getAiringSchedule', '1900-01-01', '2200-01-01').some((r: any) => r.anime_id === 31337), false)
+    call('db:deleteLibraryEntry', local)
+  })
+  test('import leaves this machine\'s sign-in tokens and TMDB key alone', () => {
+    call('db:setAppState', 'accounts', 'local-accounts'); call('db:setAppState', 'tmdb', 'local-key')
+    call('db:importData', JSON.stringify({ app_state: [{ key: 'accounts', value: 'theirs' }, { key: 'tmdb', value: 'theirs' }, { key: 'profile_test', value: 'kept' }, null, 'junk'] }))
+    assert.deepEqual([call('db:getAppState', 'accounts'), call('db:getAppState', 'tmdb'), call('db:getAppState', 'profile_test')], ['local-accounts', 'local-key', 'kept'])
+    call('db:setAppState', 'accounts', '{}'); call('db:setAppState', 'tmdb', '{}')
   })
   test('an AniList / MAL id equal to a TMDB id is a different show', () => {
     const a = call('db:upsertAnime', { anilist_id: 603, mal_id: 603, title: 'Anime 603' })
@@ -394,19 +421,28 @@ function tmdbPure() {
     assert.equal(absoluteOf(f, 3, 2), 5); assert.equal(absoluteOf(f, 1, 3), null); assert.deepEqual(seasonEpisodeOf(f, 6), { season: 5, episode: 0 })
     assert.deepEqual(flattenSeasons([]), [])
   })
-  test('how many episodes are out: by date; undated and future ones are not', () => {
+  test('how many episodes are out: from the day after the listed date; undated and future ones are not', () => {
+    assert.equal(OUT_AFTER_DAYS, 1)
+    assert.deepEqual([outDay('2026-12-14'), outDay('2026-12-31'), outDay('2024-02-28')], ['2026-12-15', '2027-01-01', '2024-02-29'])
     assert.equal(airedCount(flat, TODAY), 4)
-    assert.equal(airedCount(flat, '2026-12-14'), 5) // out on its air date
+    assert.equal(airedCount(flat, '2026-12-14'), 4) // the listed date is the origin country's: not out yet for someone ahead of it
+    assert.equal(airedCount(flat, '2026-12-15'), 5)
+    assert.equal(airedCount(flat, '2011-04-17'), 0)
+    assert.equal(airedCount(flat, '2011-04-18'), 1)
+    const st = (release_date: string) => mapMovie({ ...MOVIE, status: undefined, release_date }, TODAY)!.row.airing_status
+    assert.deepEqual([st(TODAY), st('2026-12-06')], ['NOT_YET_RELEASED', 'FINISHED']) // the same rule for a movie without a status
     assert.equal(airedCount(flat, '2030-01-01'), 5) // the undated one never counts
     assert.equal(airedCount(flat, '2011-04-20'), 1)
     assert.equal(airedCount(flat, '2000-01-01'), 0)
     assert.equal(airedCount([], TODAY), 0)
   })
-  test('schedule rows: the latest episode that is out and each dated one to come, at noon local time', () => {
+  test('schedule rows: the latest episode that is out and each dated one to come, at noon local time on the day it counts as out', () => {
     const rows = scheduleRows(flat, TODAY)
     assert.deepEqual(rows.map(r => r.episode), [4, 5])
-    assert.equal(rows[1].airing_at, new Date(2026, 11, 14, 12).toISOString())
-    assert.equal(new Date(airingAt('2026-12-14')).getDate(), 14)
+    assert.equal(rows[1].airing_at, new Date(2026, 11, 15, 12).toISOString())
+    assert.equal(new Date(airingAt('2026-12-14')).getDate(), 15)
+    assert.deepEqual(scheduleRows(flat, '2026-12-14').map(r => r.episode), [4, 5]) // episode 5 is still "to come" on its listed date
+    assert.deepEqual(scheduleRows(flat, '2026-12-15').map(r => r.episode), [5])
     assert.deepEqual(scheduleRows(flat, '2000-01-01').map(r => r.episode), [1, 2, 3, 4, 5])
     assert.deepEqual(scheduleRows([], TODAY), [])
   })
@@ -611,16 +647,94 @@ async function tmdbDatabase(call: (name: string, ...args: any[]) => any) {
     assert.equal((await syncLibrary(api, TODAY)).synced, 0) // the show was refreshed a moment ago, the movie is released
     assert.equal(s.calls.length, before)
     age(tvId); age(movieId)
-    routes['/tv/1399/season/2'] = { ...SEASON2, episodes: [episode(2, 4, '2026-11-30'), episode(2, 5, TODAY), episode(2, 6, '2026-12-28')] }
+    // Listed for yesterday = out today (OUT_AFTER_DAYS); one listed for today is not announced yet.
+    routes['/tv/1399/season/2'] = { ...SEASON2, episodes: [episode(2, 4, '2026-11-30'), episode(2, 5, '2026-12-06'), episode(2, 6, TODAY)] }
     const r = await syncLibrary(api, TODAY)
     assert.equal(r.synced, 1)
     assert.deepEqual(s.calls.slice(before).map(c => c.path), ['/tv/1399', '/tv/1399/season/2'])
-    assert.deepEqual(r.notifications, [{ title: 'New Episode', body: 'Game of Thrones S02E05 airs today', animeId: tvId }])
+    assert.deepEqual(r.notifications, [{ title: 'New Episode', body: 'Game of Thrones S02E05 is out', animeId: tvId }])
   })
   await run('library sync stops quietly when the key is rejected', async () => {
     age(tvId); api.clear(); routes['/tv/1399'] = 401
     assert.deepEqual(await syncLibrary(api, TODAY), { synced: 0, notifications: [] })
     routes['/tv/1399'] = TV
+  })
+
+  // A second show: season 1 aired long ago but one of its episodes never got a date; season 2 is announced, undated.
+  const HIATUS = { ...TV, id: 88, name: 'Long Break', last_episode_to_air: episode(1, 2, '2011-04-24'), next_episode_to_air: null }
+  routes['/tv/88'] = HIATUS
+  routes['/tv/88/season/1'] = { episodes: [episode(1, 1, '2011-04-17'), episode(1, 2, '2011-04-24'), episode(1, 3, null)] }
+  routes['/tv/88/season/2'] = { episodes: [episode(2, 1, null), episode(2, 2, null), episode(2, 3, null)] }
+  let hiatusId = 0
+  await run('a cached season with an undated or not yet aired episode is asked for again, even when it is not the latest season', async () => {
+    hiatusId = await saveTitle(api, 'tv', 88, TODAY)
+    api.clear()
+    const before = s.calls.length
+    await saveTitle(api, 'tv', 88, TODAY)
+    assert.deepEqual(s.calls.slice(before).map(c => c.path).sort(), ['/tv/88', '/tv/88/season/1', '/tv/88/season/2'])
+    // …while a season whose episodes have all aired is not (the first show's season 1).
+    api.clear(); const b2 = s.calls.length
+    await saveTitle(api, 'tv', 1399, TODAY)
+    assert.equal(s.calls.slice(b2).some(c => c.path === '/tv/1399/season/1'), false)
+  })
+  await run('Up Next with the window Home loads (400 days back, 120 ahead): a running show whose last episode is older than that offers nothing unaired', async () => {
+    const now = Date.parse(airingAt(TODAY))
+    call('db:upsertLibraryEntry', { anime_id: hiatusId, my_status: 'watching', progress: 2 })
+    const row = call('db:getAnime', hiatusId)
+    assert.deepEqual([row.airing_status, row.episodes_total], ['RELEASING', 6])
+    const rows = call('db:getAiringSchedule', new Date(now - 400 * 86_400_000).toISOString(), new Date(now + 120 * 86_400_000).toISOString())
+    assert.equal(rows.some((r: any) => r.anime_id === hiatusId), false) // its one row (2011) is outside the window
+    const lib = call('db:getLibrary')
+    const up = computeUpNext(lib, rows, now)
+    assert.equal(up.ready.some(r => r.anime.id === hiatusId), false) // before: episode 3 of 6 "ready", none of 3–6 has aired
+    assert.equal(up.waiting.some(w => w.anime.id === hiatusId), true)
+    // The first show, same window: its latest aired row is inside it, so it is still offered.
+    call('db:upsertLibraryEntry', { anime_id: tvId, my_status: 'watching', progress: 2 })
+    assert.deepEqual(computeUpNext(call('db:getLibrary'), rows, now).ready.filter(r => r.anime.id === tvId).map(r => r.nextEp), [3])
+    // Anime is unchanged: airing with no schedule rows still means "everything listed is out".
+    const a = { id: 1, title: 'A', episodes_total: 12, airing_status: 'RELEASING', media_type: 'anime' } as any
+    assert.equal(latestAired(a, [], now), 12)
+    assert.equal(latestAired({ ...a, media_type: undefined }, [], now), 12)
+    assert.equal(latestAired({ ...a, media_type: 'tv' }, [], now), 0)
+    assert.equal(latestAired({ ...a, media_type: 'tv', airing_status: 'FINISHED' }, [], now), 12)
+  })
+  await run('marking the last listed episode of a running movie / TV row does not complete it (Home, My List and the title page share the rule)', async () => {
+    const running = { media_type: 'tv', airing_status: 'RELEASING', episodes_total: 6 }
+    assert.equal(completionTotal(running), null)
+    assert.equal(completionTotal({ ...running, airing_status: 'FINISHED' }), 6)
+    assert.equal(completionTotal({ media_type: 'movie', airing_status: 'FINISHED', episodes_total: 1 }), 1)
+    assert.equal(completionTotal({ media_type: 'anime', airing_status: 'RELEASING', episodes_total: 12 }), 12) // anime keeps its own behaviour
+    assert.equal(completionTotal({ airing_status: 'RELEASING', episodes_total: 12 }), 12)
+    const entry = { my_status: 'watching' as const, progress: 5, started_at: '2026-01-01', finished_at: null }
+    const mark = (a: any) => progressAfterWatching({ entry, episode: 6, episodesTotal: completionTotal(a) })!
+    assert.deepEqual([mark(running).progress, mark(running).my_status], [6, undefined])
+    assert.equal(mark({ ...running, airing_status: 'FINISHED' }).my_status, 'completed')
+  })
+  await run('library sync stops at the first network failure instead of trying every title', async () => {
+    age(tvId); age(hiatusId); api.clear()
+    routes['/tv/1399'] = 500; routes['/tv/88'] = 500
+    const before = s.calls.length
+    assert.deepEqual(await syncLibrary(api, TODAY), { synced: 0, notifications: [] })
+    assert.equal(s.calls.length, before + 1)
+    routes['/tv/1399'] = TV; routes['/tv/88'] = HIATUS
+  })
+  await run('cached season data is checked again when it is read (it can come from an imported file)', async () => {
+    call('db:setAppState', 'tmdb_tv_555', JSON.stringify({ at: 1, seasons: [
+      { season: 1, episodes: [
+        { episode: 1, name: 'ok', air: '2020-01-01', still: 'https://image.tmdb.org/t/p/w300/abc.jpg', runtime: 50 },
+        { episode: 2, name: { html: '<img>' }, air: 'soon', still: 'https://evil.example/x.jpg', runtime: -1 },
+        { episode: 3, name: 'x'.repeat(5000), air: null, still: 'https://image.tmdb.org/t/p/w300/../../x.jpg', runtime: null },
+        { episode: 'four' }, null,
+      ] },
+      { season: 'two', episodes: [] }, { season: 3, episodes: 'none' }, null,
+    ] }))
+    const got = loadSeasons(555)
+    assert.equal(got.length, 1)
+    assert.deepEqual(got[0].episodes[0], { episode: 1, name: 'ok', air: '2020-01-01', still: 'https://image.tmdb.org/t/p/w300/abc.jpg', runtime: 50 })
+    assert.deepEqual(got[0].episodes[1], { episode: 2, name: null, air: null, still: null, runtime: null })
+    assert.deepEqual([got[0].episodes[2].name!.length, got[0].episodes[2].still], [300, null])
+    assert.equal(got[0].episodes.length, 3)
+    call('db:setAppState', 'tmdb_tv_555', 'not json'); assert.deepEqual(loadSeasons(555), [])
   })
 }
 

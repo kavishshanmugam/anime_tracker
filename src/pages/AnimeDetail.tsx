@@ -21,7 +21,7 @@ import { anilistPath, watchPath, stripHtml } from '@/lib/watch'
 import { displayTitle } from '@/lib/title'
 import { announceCompleted } from '@/components/FinishedModal'
 import { getShowExtras, type ShowExtras } from '@/lib/discovery'
-import { MEDIA_LABEL, PLAYBACK_LATER, isAnime, mediaTypeOf, seasonEpisode } from '@/lib/media'
+import { MEDIA_LABEL, PLAYBACK_LATER, completionTotal, isAnime, mediaTypeOf, seasonEpisode } from '@/lib/media'
 import TmdbSetup from '@/components/TmdbSetup'
 
 const STREAMING_SITES = ['Crunchyroll', 'Funimation', 'Netflix', 'Hulu', 'Amazon', 'Disney Plus', 'HIDIVE', 'VRV', 'Bilibili', 'iQIYI', 'Wakanim', 'AnimeLab']
@@ -243,8 +243,9 @@ export default function AnimeDetail() {
     if (!anime) return
     const target = Math.max(0, ep)
     const day = dayKey(new Date())
-    // A TV show that is still running is not finished by reaching its latest episode (same rule as the +1 button).
-    const finished = !!anime.episodes_total && target >= anime.episodes_total && !(tmdb && anime.airing_status === 'RELEASING')
+    // A TV show that is still running is not finished by reaching its latest episode (completionTotal: the rule Home and My List use too).
+    const doneAt = completionTotal(anime)
+    const finished = !!doneAt && target >= doneAt
     const updates: any = { progress: target, last_watched_at: new Date().toISOString() }
     if (!entry?.started_at && target > 0) updates.started_at = day
     if (finished) { updates.my_status = 'completed'; updates.finished_at = day }
@@ -326,6 +327,8 @@ export default function AnimeDetail() {
   const metaAired = airedFromMeta(epMeta)
   const scheduleAired = latestAired({ ...anime, entry: entry ?? undefined } as any, schedule, Date.now())
   const aired = anime.airing_status === 'NOT_YET_RELEASED' ? 0
+    // A TV show's own episode list has every air date; the schedule window can miss its one past row.
+    : tmdb && anime.airing_status === 'RELEASING' ? metaAired ?? 0
     : anime.airing_status === 'RELEASING' ? Math.min(metaAired ?? Infinity, Number.isFinite(scheduleAired) ? scheduleAired : Infinity)
     : (total || metaAired || 0)
   const airedCount = Number.isFinite(aired) ? aired : (metaAired ?? total)

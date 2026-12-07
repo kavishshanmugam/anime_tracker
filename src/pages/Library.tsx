@@ -18,7 +18,7 @@ import { announceCompleted } from '@/components/FinishedModal'
 import { watchPath } from '@/lib/watch'
 import { progressAfterWatching } from '@/lib/progress'
 import { useProfile } from '@/hooks/useProfile'
-import { MEDIA_LABEL, MEDIA_TABS, PLAYBACK_LATER, isAnime, mediaTypeOf, parseMediaFilter, type MediaFilter } from '@/lib/media'
+import { MEDIA_LABEL, MEDIA_TABS, PLAYBACK_LATER, completionTotal, isAnime, mediaTypeOf, parseMediaFilter, type MediaFilter } from '@/lib/media'
 import FilterPanel, { FilterChips } from '@/components/FilterPanel'
 import TagEditor, { TagManager } from '@/components/TagEditor'
 import { LIBRARY_SORTS, NO_FILTERS, activeFilterCount, matchesFilters, parseFilters, bulkPatch, canonicalTag, cleanTag, parseTags, pruneFilters, sortLibrary, tagCounts,
@@ -180,9 +180,7 @@ export default function Library() {
 
   /** +1 episode straight from the list (finishing the last one completes the show). */
   const handlePlusOne = async (anime: Anime & { entry: any }) => {
-    const patch = progressAfterWatching({ entry: anime.entry, episode: (anime.entry.progress ?? 0) + 1,
-      // A TV show that is still running is not finished by reaching its latest episode.
-      episodesTotal: !isAnime(anime) && anime.airing_status === 'RELEASING' ? null : anime.episodes_total })
+    const patch = progressAfterWatching({ entry: anime.entry, episode: (anime.entry.progress ?? 0) + 1, episodesTotal: completionTotal(anime) })
     if (!patch) return
     await updateEntry(anime.id, patch)
     if (patch.my_status === 'completed') announceCompleted(anime.id)

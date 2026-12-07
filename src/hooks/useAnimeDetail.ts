@@ -14,10 +14,14 @@ export function useAnimeDetail(param: string | undefined) {
   /** Why a TMDB title could not be opened (no API key yet, TMDB unreachable, …); null otherwise. */
   const [problem, setProblem] = useState<TmdbFail | null>(null)
   const franchiseScanned = useRef(false)
+  const reqRef = useRef(0)
 
   const refresh = useCallback(async () => {
     if (!window.api) { setLoading(false); return }
     setLoading(true)
+    // A slow lookup (a TMDB fetch) must not fill the page after the user has moved on to another title.
+    const req = ++reqRef.current
+    const stale = () => req !== reqRef.current
     try {
       // `al-<n>` resolves by AniList id only; a plain number is a local row first (see animeLookupOrder).
       let a: Anime | null = null
@@ -43,6 +47,7 @@ export function useAnimeDetail(param: string | undefined) {
         if (a) break
       }
 
+      if (stale()) return
       setAnime(a)
       setProblem(a ? null : why)
 
@@ -51,6 +56,7 @@ export function useAnimeDetail(param: string | undefined) {
           window.api.db.getLibraryEntry(a.id),
           window.api.db.getWatchEvents(a.id),
         ])
+        if (stale()) return
         setEntry(e)
         setEvents(ev)
 
@@ -63,7 +69,7 @@ export function useAnimeDetail(param: string | undefined) {
     } catch (e) {
       console.error('Failed to load anime detail:', e)
     } finally {
-      setLoading(false)
+      if (!stale()) setLoading(false)
     }
   }, [param])
 

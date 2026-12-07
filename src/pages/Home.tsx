@@ -10,6 +10,7 @@ import { getRecommendations, getSeasonAnime, getTrendingAnime } from '@/lib/anil
 import { getBecauseShelves, getPersonalRecommendations, pickRandom, pickSources, type BecauseShelf, type Recommendation } from '@/lib/recommend'
 import { getEpisodeMeta, type EpisodeMeta } from '@/lib/episodes'
 import { anilistPath, ensureLocal, watchPath } from '@/lib/watch'
+import { completionTotal } from '@/lib/media'
 import { computeUpNext, nextAiringByAnime, timeUntil, type ScheduleRow } from '@/lib/upnext'
 import { useDubs } from '@/hooks/useDubs'
 import { progressAfterWatching } from '@/lib/progress'
@@ -161,7 +162,7 @@ export default function Home() {
 
   const markNext = async (item: AnimeWithEntry) => {
     const next = (item.entry?.progress ?? 0) + 1
-    const updates = progressAfterWatching({ entry: item.entry ?? null, episode: next, episodesTotal: item.episodes_total }) ?? {}
+    const updates = progressAfterWatching({ entry: item.entry ?? null, episode: next, episodesTotal: completionTotal(item) }) ?? {}
     try {
       await updateEntry(item.id, updates)
       await window.api?.db.addWatchEvent({ anime_id: item.id, episode: next, source: 'manual', watched_at: new Date().toISOString() })
@@ -258,7 +259,7 @@ export default function Home() {
               const e = item.anime
               const next = item.nextEp
               const meta = e.anilist_id ? epMeta[e.anilist_id]?.get(next) : undefined
-              const final = e.episodes_total != null && next === e.episodes_total
+              const final = completionTotal(e) != null && next === e.episodes_total // not for a movie / TV row that is still running
               const upcoming = nextAiring.get(e.id) // airing show you're behind on: when the one after the aired ones lands
               const badge = item.isNew
                 ? <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">New episode</span>

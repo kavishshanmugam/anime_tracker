@@ -600,6 +600,11 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
       tableColumns[table] = new Set(info.map((r: any) => r.name))
     }
 
+    const SECRET_STATE = ['accounts', 'tmdb']
+    const ANIME_REFS = ['anime_id', 'root_anime_id', 'related_anime_id']
+    /** Imported anime id → the local id that title already has ('anime' is imported first). */
+    const idMap = new Map<number, number>()
+
     db.run('BEGIN TRANSACTION')
     try {
       for (const table of tables) {
@@ -607,12 +612,24 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
         if (!Array.isArray(rows) || !rows.length) continue
         const validCols = tableColumns[table]
 
-        for (const row of rows) {
+        for (let row of rows) {
+          if (!row || typeof row !== 'object') continue
+          // Sign-in tokens and the TMDB key are encrypted for the machine that wrote them: importing them would silently break both.
+          if (table === 'app_state' && SECRET_STATE.includes(row.key)) continue
+          if (table === 'anime') {
+            // A movie / TV title that is already here under another id keeps its local id: replacing it by the unique
+            // (media_type, tmdb_id) index would delete the local row and orphan its entry, events and schedule.
+            const have = (row.media_type === 'tv' || row.media_type === 'movie') && Number.isInteger(row.tmdb_id) ? findTmdbRow(row.media_type, row.tmdb_id) : null
+            if (have && have.id !== row.id) { if (row.id != null) idMap.set(row.id, have.id); row = { ...row, id: have.id } }
+          }
           const cols = Object.keys(row).filter(c => validCols.has(c))
           if (!cols.length) continue
           const placeholders = cols.map(() => '?')
-          // A row's type decides which screens and which sync it belongs to: an unknown value becomes the default.
-          const vals = cols.map(c => table === 'anime' && c === 'media_type' && !MEDIA_TYPES.includes(row[c]) ? 'anime' : row[c])
+          const vals = cols.map(c =>
+            // A row's type decides which screens and which sync it belongs to: an unknown value becomes the default.
+            table === 'anime' ? (c === 'media_type' && !MEDIA_TYPES.includes(row[c]) ? 'anime' : row[c])
+            // Rows of the other tables follow their title to its local id.
+            : ANIME_REFS.includes(c) ? idMap.get(row[c]) ?? row[c] : row[c])
           db.run(
             `INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${placeholders.join(', ')})`,
             vals

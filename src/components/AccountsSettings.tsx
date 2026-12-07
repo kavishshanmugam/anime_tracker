@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useToast } from '@/hooks/useToast'
 import { useLibrary } from '@/hooks/useLibrary'
 import { enrichBareEntries } from '@/lib/sync'
+import { tmdbKeyChanged } from '@/lib/media'
 import type { AccountsStatus, AccountView, PullPreview } from '@/types'
 
 const INFO = {
@@ -186,6 +187,7 @@ function TmdbCard() {
     try {
       const r = await window.api.tmdb.setKey(value)
       setHasKey(r.hasKey)
+      tmdbKeyChanged() // search asks again whether a key is set
       if (r.ok) setKey('')
       toast(r.message)
     } catch { toast('Could not save the TMDB key') } finally { setBusy(false) }

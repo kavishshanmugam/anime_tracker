@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { SkeletonText } from '@/components/Skeleton'
-import { syncAiringSchedules } from '@/lib/sync'
+import { syncAiringSchedules, syncTmdbTitles } from '@/lib/sync'
 import type { Anime, AiringScheduleItem } from '@/types'
 import { displayTitle } from '@/lib/title'
 import { getPopularAiring, type PopularAiring } from '@/lib/anilist'
@@ -79,12 +79,17 @@ export default function Calendar() {
       .finally(() => setLoading(false))
   }, [start, end])
 
+  // Anime (AniList) and movies / TV (TMDB) sync side by side; the calendar is re-read as each one finishes.
+  const syncAll = () => {
+    syncTmdbTitles().finally(fetchSchedule)
+    syncAiringSchedules().finally(() => { fetchSchedule(); setSyncing(false) })
+  }
   useEffect(() => {
     if (syncedOnce.current) { fetchSchedule(); return }
     syncedOnce.current = true
     setSyncing(true)
-    syncAiringSchedules().finally(() => { fetchSchedule(); setSyncing(false) })
-  }, [fetchSchedule])
+    syncAll()
+  }, [fetchSchedule]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Popular shows airing in the visible range (so the calendar is useful even when nothing of yours is airing).
   useEffect(() => {
@@ -156,7 +161,7 @@ export default function Calendar() {
           <button onClick={() => step(-1)} className={btn}>&larr;</button>
           <button onClick={() => setAnchor(new Date())} className={btn}>Today</button>
           <button onClick={() => step(1)} className={btn}>&rarr;</button>
-          <button onClick={() => { setSyncing(true); syncAiringSchedules().finally(() => { fetchSchedule(); setSyncing(false) }) }}
+          <button onClick={() => { setSyncing(true); syncAll() }}
             disabled={syncing} className={`${btn} disabled:opacity-50`}>{syncing ? 'Syncing…' : 'Sync'}</button>
         </div>
       </div>

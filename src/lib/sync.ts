@@ -16,7 +16,7 @@ export async function syncAiringSchedules(
 ): Promise<{ synced: number; notifications: SyncNotification[] }> {
   if (!window.api) return { synced: 0, notifications: [] }
 
-  // Anime only: movies and TV shows get their dates from TMDB (see the end of this function).
+  // Anime only: movies and TV shows get their dates from TMDB (syncTmdbTitles below).
   const library = (await window.api.db.getLibrary()).filter(isAnime)
   // Airing / upcoming shows, anything you're watching, and watchlist shows that haven't finished airing.
   const airing = library.filter(e =>
@@ -108,14 +108,20 @@ export async function syncAiringSchedules(
     onProgress?.(synced, airing.length)
   }
   window.api.db.setAppState('ptw_alerts', JSON.stringify(ptwSent)).catch(() => {})
-  // Movies and TV shows: the main process refreshes them from TMDB (nothing happens without a key).
-  try {
-    const t = await window.api.tmdb.sync()
-    synced += t.synced
-    for (const n of t.notifications) notifications.push({ type: 'new_episode', ...n })
-  } catch { /* TMDB unreachable: anime dates are synced all the same */ }
   window.dispatchEvent(new CustomEvent('senpai:synced'))
   return { synced, notifications }
+}
+
+/**
+ * Movies and TV shows: the main process refreshes library titles from TMDB (nothing happens without a key).
+ * Separate from syncAiringSchedules so neither waits for the other; announces `senpai:synced` itself when something changed.
+ */
+export async function syncTmdbTitles(): Promise<SyncNotification[]> {
+  try {
+    const t = await window.api.tmdb.sync()
+    if (t.synced) window.dispatchEvent(new CustomEvent('senpai:synced'))
+    return t.notifications.map(n => ({ type: 'new_episode' as const, ...n }))
+  } catch { return [] }
 }
 
 // ponytail: detect sequels/spin-offs from an anime's relations and write to franchise_watch
