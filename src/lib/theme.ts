@@ -24,6 +24,37 @@ export const PALETTES: Record<Theme, Record<string, string>> = {
   },
 }
 
+export const ACCENT_KEY = 'accent'
+
+/** Accent choices besides the default purple: [accent, hover] per theme. tailwind.config.ts emits them as
+ *  [data-accent="<name>"] rules; scripts/test-theme.ts checks every pair for contrast.
+ *  ponytail: fixed presets, not a free colour picker - an arbitrary colour can't be guaranteed readable. */
+export const ACCENTS: Record<string, Record<Theme, [string, string]>> = {
+  blue: { dark: ['#4A90E8', '#6FA8EE'], light: ['#1D5FD1', '#174EB0'] },
+  teal: { dark: ['#1C9E92', '#34B5A9'], light: ['#0B7A70', '#096459'] },
+  green: { dark: ['#2FA36B', '#4BB884'], light: ['#18794E', '#136340'] },
+  orange: { dark: ['#D9742A', '#E38D4E'], light: ['#AD4C0A', '#8F3F08'] },
+  pink: { dark: ['#E0589F', '#E87AB4'], light: ['#C2297E', '#A3216A'] },
+  red: { dark: ['#E5605B', '#EC807C'], light: ['#C5302D', '#A62624'] },
+}
+
+/** Stored accent name; anything unknown is the default purple. */
+export const parseAccent = (v: unknown): string => (typeof v === 'string' && Object.prototype.hasOwnProperty.call(ACCENTS, v) ? v : 'purple')
+
+export function getAccent(): string {
+  try { return parseAccent(localStorage.getItem(ACCENT_KEY)) } catch { return 'purple' }
+}
+
+export function applyAccent(name: string = getAccent()) {
+  if (name === 'purple') delete document.documentElement.dataset.accent
+  else document.documentElement.dataset.accent = name
+}
+
+export function setAccent(name: string) {
+  try { localStorage.setItem(ACCENT_KEY, name) } catch { /* private mode */ }
+  applyAccent(parseAccent(name))
+}
+
 /** Anything unreadable → dark (the default, so existing installs look the same). */
 export const parseTheme = (v: unknown): ThemePref => (v === 'light' || v === 'system' ? v : 'dark')
 
@@ -63,5 +94,6 @@ export function setThemePref(pref: ThemePref) {
 /** Called once at start-up (main.tsx). */
 export function initTheme() {
   applyTheme()
+  applyAccent()
   systemLight().addEventListener('change', () => applyTheme()) // 'system' follows the OS live
 }

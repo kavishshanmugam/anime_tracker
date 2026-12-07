@@ -25,7 +25,7 @@ A local-first desktop app that tracks your anime watching, syncs airing schedule
 - **Tags, filters and bulk edit** — your own tags on any show (a custom list is a tag), My List filters for genre, format, year, score, studio, Sub/Dub, airing and tag, and select-many to set status, score or a tag or remove shows in one go
 - **Discovery** — "Because you watched …" rows and "Surprise me" (a random pick from your watchlist, optionally short shows only) on Home, trailers, a Characters & Staff tab with voice actors, studio and staff pages, a countdown to the next episode, and a Dub filter on the calendar
 - **Year in review and streaks** — Stats shows your current and longest watch streak and top studios; "Year in review" sums up a year (episodes, hours, top genres and studios, busiest day, most-binged show). Episode figures only count what you watched or marked in Senpai — imported lists have no per-episode history
-- **Light theme** — Settings → Profile → Theme: Dark, Light or System. The player, banners and artwork stay dark
+- **Light theme** — Settings → Profile → Theme: Dark, Light or System, plus a choice of seven accent colours. The player, banners and artwork stay dark
 - **Update check** — Senpai checks GitHub for a newer release shortly after start-up and from Settings → About; it downloads the installer only when you ask and always asks again before running it
 - **Command palette** — Ctrl+K to search and jump to any show, or run an action: go to a page, continue watching, Surprise me, sync accounts, export a backup
 - **Data export/import** — Full JSON backup and restore

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useLibrary } from '@/hooks/useLibrary'
 import { useToast } from '@/hooks/useToast'
 import { AVATAR_COLORS, saveProfile, useProfile, type Profile } from '@/hooks/useProfile'
-import { getThemePref, setThemePref, type ThemePref } from '@/lib/theme'
+import { ACCENTS, PALETTES, getAccent, getThemePref, setAccent, setThemePref, type ThemePref } from '@/lib/theme'
 
 export function Avatar({ profile, size = 32 }: { profile: Profile; size?: number }) {
   const style = { width: size, height: size, fontSize: Math.round(size * 0.42) }
@@ -49,6 +49,7 @@ export default function ProfileSettings() {
   const navigate = useNavigate()
   const fileRef = useRef<HTMLInputElement>(null)
   const [theme, setTheme] = useState(getThemePref)
+  const [accent, setAccentState] = useState(getAccent)
   const pickTheme = (t: ThemePref) => { setTheme(t); setThemePref(t) }
 
   const stats = useMemo(() => {
@@ -122,6 +123,16 @@ export default function ProfileSettings() {
         <button className={seg(theme === 'light')} onClick={() => pickTheme('light')}>Light</button>
         <button className={seg(theme === 'system')} onClick={() => pickTheme('system')}>System</button>
       </Row>
+      <div className="flex items-center justify-between gap-4">
+        <div><p className="text-sm text-text-1">Accent colour</p><p className="text-xs text-text-3">The colour of buttons, links, the active tab and progress bars.</p></div>
+        <div className="flex shrink-0 gap-2 p-1">
+        {[['purple', PALETTES.dark.accent] as const, ...Object.entries(ACCENTS).map(([n, a]) => [n, a.dark[0]] as const)].map(([name, hex]) => (
+          <button key={name} title={name[0].toUpperCase() + name.slice(1)} aria-label={`${name} accent`} aria-pressed={accent === name}
+            onClick={() => { setAccentState(name); setAccent(name) }} style={{ backgroundColor: hex }}
+            className={`h-7 w-7 rounded-full ring-offset-2 ring-offset-bg-0 ${accent === name ? 'ring-2 ring-text-1' : ''}`} />
+        ))}
+      </div>
+      </div>
     </section>
 
     <section className="space-y-3">

@@ -1,6 +1,6 @@
 // Tests for the theme: stored-value parsing, 'system' resolution, and palette contrast. Run: npm run test:theme
 import assert from 'node:assert/strict'
-import { PALETTES, channels, contrast, parseTheme, resolveTheme, type Theme } from '../src/lib/theme'
+import { ACCENTS, PALETTES, channels, contrast, parseAccent, parseTheme, resolveTheme, type Theme } from '../src/lib/theme'
 
 let passed = 0, failed = 0
 function test(name: string, fn: () => void) {
@@ -47,6 +47,25 @@ test('light: white button labels reach AA on the accent and its hover shade', ()
   assert.ok(contrast('#FFFFFF', PALETTES.light.accent) >= 4.5)
   assert.ok(contrast('#FFFFFF', PALETTES.light['accent-hover']) >= 4.5)
 })
+
+console.log('\n[Accent choices]')
+test('stored accent: only known names, anything else is purple', () => {
+  assert.equal(parseAccent('teal'), 'teal')
+  for (const v of ['purple', null, '', 'TEAL', 'constructor', '__proto__', 3]) assert.equal(parseAccent(v), 'purple')
+})
+for (const [name, a] of Object.entries(ACCENTS)) {
+  test(`${name}: readable as text and under white button labels in both themes`, () => {
+    for (const t of ['dark', 'light'] as Theme[]) {
+      const p = PALETTES[t], [accent, hover] = a[t]
+      for (const hex of a[t]) assert.match(hex, /^#[0-9A-F]{6}$/i)
+      const ok = (fg: string, bg: string, min: number, what: string) => { const r = contrast(fg, bg); assert.ok(r >= min, `${t} ${what}: ${r.toFixed(2)}, needs ${min}`) }
+      ok(accent, p['bg-0'], 4.5, 'accent on bg-0'); ok(accent, p['bg-1'], 4.5, 'accent on bg-1'); ok(accent, p['bg-2'], 3, 'accent on bg-2')
+      // White labels: AA on light; on dark at least as readable as the default purple's.
+      ok('#FFFFFF', accent, t === 'light' ? 4.5 : 3, 'white on accent')
+      if (t === 'light') ok('#FFFFFF', hover, 4.5, 'white on hover')
+    }
+  })
+}
 
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)
