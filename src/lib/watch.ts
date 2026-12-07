@@ -17,6 +17,19 @@ export function watchPath(anime: Pick<Anime, 'id' | 'title' | 'title_en' | 'mal_
   return `/watch/${anime.id}/${ep}?${params}`
 }
 
+/**
+ * The home-server player could not get this episode. Lists only know that the SERIES is on the server, so a missing
+ * episode file (or one that cannot be matched) is found out here: an anime then plays from the streaming sites as it
+ * always did, a movie / TV show goes back to its page (never to the streaming player). null = stay and show the
+ * problem (server not set up, no user, a format the player cannot take, the server not answering).
+ */
+export function missingFileRoute(anime: Parameters<typeof watchPath>[0], ep: number, reason: string): { to: string; message: string } | null {
+  if (reason !== 'absent' && reason !== 'unmatched') return null
+  return !anime.media_type || anime.media_type === 'anime'
+    ? { to: watchPath(anime, ep, false), message: 'This episode is not on your home server — playing from the sites' }
+    : { to: `/anime/${anime.id}`, message: anime.media_type === 'movie' ? 'This movie is not on your home server' : 'This episode is not on your home server' }
+}
+
 /** Show page for an AniList id. The `al-` prefix keeps it apart from local row ids, which share the same small numbers. */
 export const anilistPath = (anilistId: number) => `/anime/al-${anilistId}`
 

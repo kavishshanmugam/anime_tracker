@@ -784,13 +784,13 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
   // write it could point a saved key at another address.
   // ponytail: 'accounts' and 'tmdb' stay readable here as before (ciphertext); move them behind the same guard if that matters.
   ipcMain.handle('db:getAppState', (_e, key: string) => {
-    if (!stateKeyOk(key) || key === SERVER_STATE) return null
+    if (!stateKeyOk(key) || key === SERVER_STATE || key === DEVICE_STATE) return null
     const rows = query('SELECT value FROM app_state WHERE key = ?', [key])
     return rows[0]?.value ?? null
   })
 
   ipcMain.handle('db:setAppState', (_e, key: string, value: string) => {
-    if (!stateKeyOk(key) || key === SERVER_STATE) return false
+    if (!stateKeyOk(key) || key === SERVER_STATE || key === DEVICE_STATE) return false
     run('INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)', [key, value])
     return true
   })

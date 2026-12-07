@@ -7,14 +7,14 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { getAnimeRow, getAppState, initDatabase, registerAllHandlers, setAppState } from '../electron/database'
+import { getAnimeRow, initDatabase, registerAllHandlers, setAppState, setTvdbId } from '../electron/database'
 import { deviceId, jellyfinAuth, loadConfig, registerServerHandlers, saveService, type ServerConfig } from '../electron/home-server'
 import { DEVICE_PROFILE, checkReport, chooseStream, findEpisode, guid, mapJfEpisodes, mapLibrary, mapTracks, mapUsers, registerPlayHandlers, reportBody, resumeChoice, streamAuth, webUrl } from '../electron/jellyfin-play'
 import { completionTotal } from '../src/lib/media'
-import { WATCHED_AT, isWatched } from '../src/lib/player'
-import { recordWatched } from '../src/lib/progress'
+import { RESUME_DONE_AT, STARTED_AFTER, WATCHED_AT, isWatched, resumeDone } from '../src/lib/player'
+import { recordStarted, recordWatched } from '../src/lib/progress'
 import { checkLocal, hasLocal, serverConfigChanged } from '../src/lib/server'
-import { watchPath } from '../src/lib/watch'
+import { missingFileRoute, watchPath } from '../src/lib/watch'
 
 let passed = 0, failed = 0
 async function test(name: string, fn: () => void | Promise<void>) {
@@ -244,6 +244,32 @@ async function renderer() {
     api(false, {}) // the server was removed in Settings
     assert.equal(hasLocal(5), false)
   })
+  await test('the series is on the server but this file is not: an anime goes on to the streaming route, a movie / TV show back to its page; other problems stay on the player', () => {
+    for (const reason of ['absent', 'unmatched']) {
+      assert.ok(missingFileRoute(row('anime'), 3, reason)!.to.startsWith('/watch/5/3?'), reason)
+      assert.ok(missingFileRoute(row(undefined), 3, reason)!.to.startsWith('/watch/5/3?'), reason)
+      assert.equal(missingFileRoute(row('tv'), 3, reason)!.to, '/anime/5')
+      assert.equal(missingFileRoute(row('movie'), 1, reason)!.to, '/anime/5')
+    }
+    for (const reason of ['unsupported', 'not-set', 'no-user', 'error', '', 'x']) for (const type of ['anime', 'tv', 'movie']) assert.equal(missingFileRoute(row(type), 1, reason), null, `${type} ${reason}`)
+    assert.ok(missingFileRoute(row('anime'), 3, 'absent')!.message && missingFileRoute(row('tv'), 3, 'absent')!.message)
+  })
+
+  console.log('\n[Started]')
+  await test('really playing: a title not started or shelved becomes Watching through the shared helper; one already going is left alone', async () => {
+    assert.deepEqual([STARTED_AFTER, RESUME_DONE_AT, resumeDone(1320, 1440), resumeDone(1330, 1440), resumeDone(5, 0)], [20, 0.92, false, true, false])
+    const writes: any[] = []
+    let entry: any = null
+    ;(globalThis as any).window = { api: { db: { getLibraryEntry: async () => entry, upsertLibraryEntry: async (e: any) => { writes.push(e) } } } }
+    const now = new Date(2026, 11, 7, 20, 0)
+    assert.equal(await recordStarted(7, now), true)
+    assert.deepEqual(writes[0], { anime_id: 7, my_status: 'watching', last_watched_at: now.toISOString(), source: 'in-app', progress: 0, started_at: '2026-12-07' })
+    for (const my_status of ['plan_to_watch', 'on_hold', 'dropped']) { entry = { my_status, progress: 3, started_at: '2026-01-01' }; assert.equal(await recordStarted(7, now), true, my_status) }
+    assert.deepEqual(writes.at(-1), { anime_id: 7, my_status: 'watching', last_watched_at: now.toISOString() }) // progress and the start date are kept
+    const before = writes.length
+    for (const my_status of ['watching', 'completed']) { entry = { my_status, progress: 3 }; assert.equal(await recordStarted(7, now), false, my_status) }
+    assert.equal(writes.length, before)
+  })
 
   console.log('\n[Watched]')
   await test('the threshold is the streaming player\'s (85 %), and a watched episode goes through the shared progress path', async () => {
@@ -291,6 +317,8 @@ async function handlers() {
     assert.ok(!call('db:exportData').includes(mine))
     call('db:importData', JSON.stringify({ app_state: [{ key: 'device_id', value: other }] })) // a backup made by hand on another PC
     assert.equal(deviceId(), mine)
+    // The renderer cannot read or replace it through the general settings channel.
+    assert.deepEqual([call('db:getAppState', 'device_id'), call('db:setAppState', 'device_id', other), deviceId()], [null, false, mine])
     setAppState('device_id', 'x", Token="evil') // whatever is stored, only a UUID reaches the header
     const fresh = deviceId()
     assert.match(fresh, /^[0-9a-f-]{36}$/)
@@ -432,6 +460,17 @@ async function handlers() {
     routes['GET /mappings'] = 'throw'
     const offline = call('db:upsertAnime', { anilist_id: 999003, title: 'Asked while offline', episodes_total: 12, format: 'TV' })
     assert.equal((await ipc('play:open', offline, 1)).reason, 'error') // could not ask is not "no match"
+    // ...but a row matched earlier that is one whole TVDB season still plays: the saved season, the same episode number.
+    const saved = call('db:upsertAnime', { anilist_id: 999004, title: 'Matched earlier, one season', episodes_total: 23, format: 'TV' })
+    setTvdbId(saved, 377543, 2)
+    const viaSaved = await ipc('play:open', saved, 3)
+    assert.deepEqual([viaSaved.ok, viaSaved.itemId], [true, eps[0].id])
+    assert.equal((await ipc('play:open', saved, 4)).reason, 'absent')
+    const spread = call('db:upsertAnime', { anilist_id: 999005, title: 'Matched earlier, not one season', episodes_total: 23, format: 'TV' })
+    setTvdbId(spread, 377543, -1) // -1 = the entry is not one single season: nothing is guessed
+    const noSeason = call('db:upsertAnime', { anilist_id: 999006, title: 'Matched before the season was kept', episodes_total: 23, format: 'TV' })
+    setTvdbId(noSeason, 377543)
+    assert.deepEqual([(await ipc('play:open', spread, 3)).reason, (await ipc('play:open', noSeason, 3)).reason], ['error', 'error'])
     assert.deepEqual([(await ipc('play:open', gone, 1)).reason, (await ipc('play:open', 999999, 1)).reason, (await ipc('play:open', movie, 0)).reason, (await ipc('play:open', movie, 'x')).reason], ['absent', 'error', 'error', 'error'])
   })
   await test('reports: start / progress / stopped to the session, and the position to the user\'s data (an API-key session has no user)', async () => {

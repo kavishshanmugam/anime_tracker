@@ -480,7 +480,7 @@ export function loadConfig(): ServerConfig {
       // rewritten with another address (and the old ciphertext) gives no key at all.
       const c = saved?.[svc], url = text(c?.url, 300), [bound, key] = (dec(typeof c?.key === 'string' ? c.key : undefined) ?? '').split('\n')
       if (!url || !key || bound !== url) continue
-      out[svc] = { url, key, outside: c.outside === true, root: text(c.root, 500) ?? undefined, rootAnime: text(c.rootAnime, 500) ?? undefined, profile: int(c.profile, 1, MAX_ID) ?? undefined, profileName: text(c.profileName, 100) ?? undefined, user: typeof c.user === 'string' && /^[0-9a-f-]{32,36}$/i.test(c.user) ? c.user : undefined }
+      out[svc] = { url, key, outside: c.outside === true, root: text(c.root, 500) ?? undefined, rootAnime: text(c.rootAnime, 500) ?? undefined, profile: int(c.profile, 1, MAX_ID) ?? undefined, profileName: text(c.profileName, 100) ?? undefined, ...(svc === 'jellyfin' && typeof c.user === 'string' && /^[0-9a-f-]{32,36}$/i.test(c.user) ? { user: c.user } : {}) }
     }
   } catch { /* nothing saved */ }
   return out

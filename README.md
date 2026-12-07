@@ -4,9 +4,9 @@ A local-first desktop app that tracks your anime watching (and, optionally, movi
 
 ## Features
 
-- **Automatic status** — start playing a show and it moves to Watching; watch (or tick off) the last episode and it becomes Completed with the dates filled in. Choosing a status yourself always wins
+- **Automatic status** — start playing a show (in either player) and it moves to Watching; watch (or tick off) the last episode and it becomes Completed with the dates filled in. Choosing a status yourself always wins
 - **My List** — a MyAnimeList-style table of everything you've watched, are watching or plan to watch (tabs per status with counts; score, +1 episode and Watch/Rewatch on every row; poster grid view optional), with notes and progress tracking
-- **Movies and TV shows (tracking only)** — with your own free [TMDB](https://www.themoviedb.org) API key (**Settings → Accounts → TMDB**), My List, Browse and search (Ctrl K) also cover movies and TV shows; My List and Browse have an All / Anime / Movies / TV switch, and search results are labelled by type. A movie is one "Mark watched"; a TV show is one entry whose episodes are listed per season (S02E05) on its page — the calendar and "Continue watching" show the running episode number instead. Status, score, dates, notes, tags, stats, the calendar (next episodes, movie release dates) and Up Next work as for anime. Movie release dates and TV air dates are shown one day after the date TMDB lists (TMDB lists the origin country's date, without a time). Not included yet: playback (movie and TV rows show their type instead of a Watch button), and AniList / MyAnimeList sync for these titles (they stay local). An anime that TMDB also lists is not matched with its AniList entry automatically — add it from one side only. Without a key, anime works exactly as before and the movie / TV views show a short setup prompt. *This product uses the TMDB API but is not endorsed or certified by TMDB.*
+- **Movies and TV shows** — with your own free [TMDB](https://www.themoviedb.org) API key (**Settings → Accounts → TMDB**), My List, Browse and search (Ctrl K) also cover movies and TV shows; My List and Browse have an All / Anime / Movies / TV switch, and search results are labelled by type. A movie is one "Mark watched"; a TV show is one entry whose episodes are listed per season (S02E05) on its page — the calendar and "Continue watching" show the running episode number instead. Status, score, dates, notes, tags, stats, the calendar (next episodes, movie release dates) and Up Next work as for anime. Movie release dates and TV air dates are shown one day after the date TMDB lists (TMDB lists the origin country's date, without a time). They are tracked, and they play only from your own home server: a movie / TV row has a Watch button when its file is in your Jellyfin library (see *Home server*), otherwise it shows its type; they are never sent to the streaming sites. Not included: AniList / MyAnimeList sync for these titles (they stay local). An anime that TMDB also lists is not matched with its AniList entry automatically — add it from one side only. Without a key, anime works exactly as before and the movie / TV views show a short setup prompt. *This product uses the TMDB API but is not endorsed or certified by TMDB.*
 - **MAL / AniList import** — One-time migration from MyAnimeList XML export or AniList username
 - **Airing calendar** — Week and month views showing upcoming episodes for your shows (highlighted), plus the 20 most popular shows airing right now (can be switched off)
 - **Season watchdog** — Automatically detects sequels and spin-offs for shows you've watched
@@ -16,13 +16,13 @@ A local-first desktop app that tracks your anime watching (and, optionally, movi
 - **Up Next** — Home lists every show you're watching whose next episode is out; airing shows you've caught up on move to *Caught Up* (with a countdown) and pop back the moment the next episode airs (a movie / TV show on a long break may sit under *Caught Up* until its next episode has a date)
 - **Sub / Dub** — pick per show from the episode list (applies to every episode); works both for sites that list the dub as a separate show (found under English titles and AniList alternate names) and for sites with Sub/Dub server buttons on one episode page (Senpai clicks the right one); falls back to sub when an episode has no dub
 - **English dub tracking** — dub status (complete / in progress / sub only) from the community MAL-Dubs list, DUB badges, Sub/Dub and airing filters, and a notification when a show's dub finishes
-- **Subtitles** — English subtitle tracks are switched on automatically; change or turn off from the player's ⚙ menu
+- **Subtitles** — in the streaming player English subtitle tracks are switched on automatically; change or turn off from the player's ⚙ menu. The home-server player has its own subtitle list (text subtitles of the file)
 - **Profile** — Settings → Profile: your name and avatar (colour or picture, kept on this computer only), a quick stats summary, which page the app opens on, and which notifications you get (new episodes, sequels, dubs)
 - **Streaming-style UI** — Every section is a tab in the top bar (Home, My List, Browse, Seasonal, Calendar, For You, Sequels) with search, notifications, Stats and Settings beside them, rotating hero banner, horizontal shelves, episode thumbnails & titles (AniList), series pages with episode grids, player with Up Next list
-- **In-app streaming** — Locked-down player with skip intro/outro (AniSkip), true video fullscreen (⛶ on the video), an on-video ⚙ menu for 0.5–3x speed and "Best available" quality that steps down only when it buffers, auto progress tracking and next-episode prompt
+- **In-app streaming (anime, from the streaming sites)** — Locked-down player with skip intro/outro (AniSkip), true video fullscreen (⛶ on the video), an on-video ⚙ menu for 0.5–3x speed and "Best available" quality that steps down only when it buffers, auto progress tracking and next-episode prompt
 - **Self-healing sources** — Streaming sites are data-driven, health-checked, auto-failover between mirrors, and new domains are discovered automatically when one dies
 - **Security gate** — Every streaming domain is vetted (malware DNS filters, domain age, redirects, parked/fake-site detection) before the player will load it
-- **Player extras** — "Video only" mode (V) that shows just the video, picture-in-picture (I), screenshots (C, saved to `Pictures\Senpai`), a sleep timer, a "still watching?" prompt after 3 autoplayed episodes, playback speed and source remembered per show, keyboard media keys (play/pause, next, previous) while Senpai is focused, and Filler / Recap markers on episodes of long shows (episode data from Jikan, the unofficial MyAnimeList API)
+- **Player extras (streaming player only)** — "Video only" mode (V) that shows just the video, picture-in-picture (I), screenshots (C, saved to `Pictures\Senpai`), a sleep timer, a "still watching?" prompt after 3 autoplayed episodes, playback speed and source remembered per show, keyboard media keys (play/pause, next, previous) while Senpai is focused, and Filler / Recap markers on episodes of long shows (episode data from Jikan, the unofficial MyAnimeList API)
 - **Tags, filters and bulk edit** — your own tags on any show (a custom list is a tag), My List filters for genre, format, year, score, studio, Sub/Dub, airing and tag, and select-many to set status, score or a tag or remove shows in one go
 - **Discovery** — "Because you watched …" rows and "Surprise me" (a random pick from your watchlist, optionally short shows only) on Home, trailers, a Characters & Staff tab with voice actors, studio and staff pages, a countdown to the next episode, and a Dub filter on the calendar
 - **Year in review and streaks** — Stats shows your current and longest watch streak and top studios; "Year in review" sums up a year (episodes, hours, top genres and studios, busiest day, most-binged show). Episode figures only count what you watched or marked in Senpai — imported lists have no per-episode history
@@ -62,7 +62,7 @@ Senpai installs to `%LOCALAPPDATA%\Programs\Senpai\` (per-user, no admin).
 
 Going back to an older version is not supported once you have added movies or TV shows: older versions do not know
 about them and would treat those rows as anime. A JSON backup does not carry your AniList / MyAnimeList sign-in, your
-TMDB key or your home-server addresses and keys (they are encrypted for the PC they were saved on) — sign in and enter them again after importing on another PC.
+TMDB key or your home-server addresses and keys (they are encrypted for the PC they were saved on) — sign in and enter them again after importing on another PC. The id this install shows Jellyfin as its device is not carried either: every PC gets its own.
 Importing a backup is meant for an empty library or for the library the backup came from: a title in the backup replaces
 a local title that has the same internal number, even when it is a different title.
 
@@ -210,8 +210,9 @@ Jellyfin user, and Jellyfin keeps resume positions per user; with exactly one us
   streaming sites.
 - An anime that is not on your server plays from the streaming sites as before. One that is on your server plays
   your file; its page has a small *Play from sites instead* link.
-- Senpai resumes where you stopped (its own saved position first, otherwise Jellyfin's), marks the episode watched
-  at 85 % like the other player (progress, status, the "finished" prompt), and tells Jellyfin too: the position is
+- Senpai resumes where you stopped (its own saved position first, otherwise Jellyfin's), moves a title you had not
+  started to Watching once it plays, marks the episode watched at 85 % like the other player (progress, status,
+  the "finished" prompt), and tells Jellyfin too: the position is
   saved to the chosen Jellyfin user and the episode is marked as played there.
 - Player: play / pause, seek bar with the buffered part, volume, speed, full screen, previous / next episode,
   *Mark watched*, text subtitles, audio track. Keys: Space, ← → (10 s), ↑ ↓ (volume), F, M.
@@ -239,13 +240,16 @@ Jellyfin library needs its usual metadata (TMDB / TheTVDB ids on the items), whi
 - Subtitles: text subtitles only (SRT, ASS — shown as plain text, without ASS styling). Picture-based subtitles
   (PGS, VobSub) cannot be shown; burning them in is not supported yet.
 - Whether a show is "on the server" is decided per series in lists; whether one episode's file exists is only known
-  when you open it (the player then says it is not there, and for anime offers the sites).
+  when you open it. If it is missing, an anime episode plays from the streaming sites instead (a short note says
+  so) and a movie / TV episode takes you back to its page.
+- If ani.zip cannot be reached, an anime that was matched before still plays when its entry is one whole season
+  of the series; otherwise the player says it could not look the anime up.
 - For TV shows the episode is looked up by season / episode number as TMDB lists it; a show that Jellyfin numbers
   differently can open the wrong episode or none. Anime **movies** are not matched yet.
 - Jellyfin 10.9 or newer is needed. Jellyfin's dashboard shows the playback under the API key's name rather than
   the user's; the resume position and played mark still go to the chosen user.
 - A second version of the same movie in Jellyfin is ignored (the first one listed is played). No intro skipping,
-  autoplay countdown or sleep timer in this player yet.
+  autoplay countdown, sleep timer or remembered speed in this player yet (those belong to the streaming player).
 
 This has been built against the Sonarr / Radarr API documentation and Jellyfin's server source, and tested with
 simulated servers only — **not yet against real ones**. That includes playback itself: the player has not been run
@@ -279,6 +283,7 @@ Export anytime from **Settings → Library & Data** as JSON (or MAL XML).
 | Ctrl+K | Command palette / search |
 | Alt+1-7 | Jump to a tab in the top bar (left to right) |
 | Escape | Go back |
+| Space, ← →, ↑ ↓, F, M | Home-server player: play / pause, 10 s back / forward, volume, full screen, mute |
 | S | Skip intro/outro (player) |
 | N / P | Next / previous episode (player) |
 | [ / ] | Slower / faster playback (player) |
@@ -287,6 +292,8 @@ Export anytime from **Settings → Library & Data** as JSON (or MAL XML).
 | V | Video only — hide everything but the video (player) |
 | I | Picture-in-picture (player) |
 | C | Save a screenshot to `Pictures\Senpai` (player) |
+
+"(player)" is the streaming player (anime from the sites). The home-server player has only the keys in its own row; skip intro / outro, the autoplay countdown, the sleep timer, theater / video-only mode, picture-in-picture, screenshots and per-show speed are not in it.
 
 ## Streaming Sources
 

@@ -24,6 +24,20 @@ export async function recordWatched(animeId: number, episode: number, source: Wa
   return update
 }
 
+/**
+ * An episode is really playing: a title you had not started (or had shelved) becomes Watching right away. Both players.
+ * Returns true when the entry was changed.
+ */
+export async function recordStarted(animeId: number, now = new Date()): Promise<boolean> {
+  const entry = await window.api?.db.getLibraryEntry(animeId)
+  if (entry && !['plan_to_watch', 'on_hold', 'dropped'].includes(entry.my_status)) return false
+  await window.api?.db.upsertLibraryEntry({
+    anime_id: animeId, my_status: 'watching', last_watched_at: now.toISOString(),
+    ...(entry ? {} : { source: 'in-app', progress: 0 }), ...(entry?.started_at ? {} : { started_at: dayKey(now) }),
+  })
+  return true
+}
+
 /** Library fields to update after watching `episode`, or null if nothing changes. */
 export function progressAfterWatching({ entry, episode, episodesTotal, now = new Date() }: ProgressInput): Partial<LibraryEntry> | null {
   const iso = now.toISOString()

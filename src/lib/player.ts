@@ -5,6 +5,11 @@
 /** An episode counts as watched once this share of it has played (both players: the sites' and the home server's). */
 export const WATCHED_AT = 0.85
 export const isWatched = (time: number, duration: number): boolean => duration > 0 && time / duration > WATCHED_AT
+/** Past this share the saved "resume here" position is dropped: next time the episode starts from the beginning (both players). */
+export const RESUME_DONE_AT = 0.92
+export const resumeDone = (time: number, duration: number): boolean => duration > 0 && time / duration > RESUME_DONE_AT
+/** Seconds an episode has to have played before a title you had not started becomes Watching (both players). */
+export const STARTED_AFTER = 20
 
 // ---------- "Still watching?" ----------
 

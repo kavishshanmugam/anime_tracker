@@ -7,13 +7,13 @@ import AudioToggle from '@/components/AudioToggle'
 import EpisodeCard from '@/components/EpisodeCard'
 import { airedFromMeta, getEpisodeFlags, getEpisodeMeta, withFlags, type EpisodeMeta } from '@/lib/episodes'
 import { stripHtml } from '@/lib/watch'
-import { recordWatched } from '@/lib/progress'
+import { recordStarted, recordWatched } from '@/lib/progress'
 import { clearResume, fmtTime, getResume, loadResume, setResume } from '@/lib/resume'
 import { displayTitle } from '@/lib/title'
 import { getShowPrefs, loadShowPrefs, setShowPrefs, withShowPrefs } from '@/lib/showprefs'
-import { SLEEP_CHOICES, STILL_WATCHING_AFTER, bingeStep, isWatched, episodeTag, shouldAskStillWatching, sleepChoiceLabel, sleepDue, sleepRemaining, startSleep, type SleepChoice, type SleepTimer } from '@/lib/player'
+import { SLEEP_CHOICES, STARTED_AFTER, STILL_WATCHING_AFTER, bingeStep, isWatched, resumeDone, episodeTag, shouldAskStillWatching, sleepChoiceLabel, sleepDue, sleepRemaining, startSleep, type SleepChoice, type SleepTimer } from '@/lib/player'
 import { announceCompleted } from '@/components/FinishedModal'
-import { PLAYBACK_LATER, isAnime } from '@/lib/media'
+import { PLAYBACK_LATER, completionTotal, isAnime } from '@/lib/media'
 
 const MAX_AUTO_SWITCHES = 3
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
@@ -360,7 +360,9 @@ function WatchPlayer() {
     setWatchedSet(prev => new Set(prev).add(epNum))
     try {
       // One progress per show regardless of Sub/Dub; the language is only noted in the history.
-      const total = totalEps ?? (await window.api?.db.getAnime(Number(id)))?.episodes_total
+      // The count that finishes the show: the one the page was opened with, else the shared rule (for an anime: its episode count, as before).
+      const row = totalEps ? null : await window.api?.db.getAnime(Number(id))
+      const total = totalEps ?? (row ? completionTotal(row) : null)
       const update = await recordWatched(Number(id), epNum, `in-app · ${audioRef.current}`, total) // shared with the home-server player
       if (update?.my_status === 'completed') { setNotice('Series completed 🎉 — marked as Completed in your lists'); announceCompleted(Number(id)) }
     } catch { /* non-fatal */ }
@@ -371,14 +373,7 @@ function WatchPlayer() {
     if (!id || startedRef.current) return
     startedRef.current = true
     try {
-      const entry = await window.api?.db.getLibraryEntry(Number(id))
-      if (entry && !['plan_to_watch', 'on_hold', 'dropped'].includes(entry.my_status)) return
-      const now = new Date().toISOString()
-      await window.api?.db.upsertLibraryEntry({
-        anime_id: Number(id), my_status: 'watching', last_watched_at: now,
-        ...(entry ? {} : { source: 'in-app', progress: 0 }), ...(entry?.started_at ? {} : { started_at: dayKey(new Date()) }),
-      })
-      setNotice('Added to Watching')
+      if (await recordStarted(Number(id))) setNotice('Added to Watching') // shared with the home-server player
     } catch { /* non-fatal */ }
   }, [id])
 
@@ -466,9 +461,9 @@ function WatchPlayer() {
       if (info.events.length) setNotice(info.events[info.events.length - 1])
       setActiveSkip(skips.find(sk => info.time >= sk.startTime && info.time < sk.endTime) ?? null)
       if (resumeTargetRef.current !== undefined) { // undefined = a pre-roll ad is still in front of the episode
-        if (!info.paused && info.time > 20) markStarted()
+        if (!info.paused && info.time > STARTED_AFTER) markStarted()
         if (isWatched(info.time, info.duration)) markWatched()
-        if (info.time / info.duration > 0.92) clearResume(animeId, epNum)
+        if (resumeDone(info.time, info.duration)) clearResume(animeId, epNum)
       }
       setNearEnd(info.duration - info.time < 30)
     }, 1500)

@@ -237,9 +237,12 @@ export function registerPlayHandlers(ctx: ServerContext, deps: { handle: (channe
     } else {
       if (row.format === 'MOVIE') return no('unmatched', 'Anime movies are not matched with the server yet')
       const { tvdb, map, failed } = await tvdbFor(row, src)
-      if (!tvdb || !map) return failed ? no('error', 'Could not look this anime up just now (ani.zip is not answering) — try again in a moment') : no('unmatched', 'No TheTVDB match is known for this anime, so its files cannot be found in Jellyfin')
+      // ani.zip not answering, but the row was matched before and is one whole TVDB season (tvdb_season >= 0; -1 = it is
+      // not): the saved season with the same episode number. Anything less certain is not guessed.
+      const season = failed && tvdb ? int(row.tvdb_season, 0, 10_000) : null
+      if (!tvdb || (!map && season === null)) return failed ? no('error', 'Could not look this anime up just now (ani.zip is not answering) — try again in a moment') : no('unmatched', 'No TheTVDB match is known for this anime, so its files cannot be found in Jellyfin')
       series = lib.tvdb.get(tvdb)
-      at = map.eps.get(episode) ?? null
+      at = map ? map.eps.get(episode) ?? null : { season: season!, episode }
       // No mapping for this episode: nothing is guessed.
       if (series && !at) return no('unmatched', 'This episode has no known place in the series on TheTVDB, so its file cannot be found')
     }

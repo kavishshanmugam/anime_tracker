@@ -8,11 +8,12 @@ import type { Anime, PlayFail, PlayInfo } from '@/types'
 import TopNav from '@/components/TopNav'
 import { announceCompleted } from '@/components/FinishedModal'
 import { completionTotal, isAnime, mediaTypeOf } from '@/lib/media'
-import { isWatched } from '@/lib/player'
-import { recordWatched } from '@/lib/progress'
+import { STARTED_AFTER, isWatched, resumeDone } from '@/lib/player'
+import { recordStarted, recordWatched } from '@/lib/progress'
+import { useToast } from '@/hooks/useToast'
 import { clearResume, fmtTime, getResume, loadResume, setResume } from '@/lib/resume'
 import { displayTitle } from '@/lib/title'
-import { watchPath } from '@/lib/watch'
+import { missingFileRoute, watchPath } from '@/lib/watch'
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
 const FAILED: PlayFail = { ok: false, reason: 'error', message: 'Could not ask the home server' }
@@ -23,6 +24,7 @@ const pick = 'rounded bg-black/60 px-1 py-1 text-xs text-white'
 export default function Play() {
   const { id, ep } = useParams<{ id: string; ep: string }>()
   const navigate = useNavigate()
+  const { toast } = useToast()
   const animeId = Number(id), epNum = Number(ep) || 1
 
   const [anime, setAnime] = useState<Anime | null>(null)
@@ -51,6 +53,7 @@ export default function Play() {
   const pos = useRef(0)
   const started = useRef(false)
   const watchedRef = useRef(false)
+  const startedMark = useRef(false) // "started watching" was recorded for this episode
   const lastSave = useRef(0)
   const audio = useRef<number | null>(null) // an audio track picked by hand
   const convert = useRef(false) // the file as it is did not play: only converted streams from now on
@@ -74,17 +77,20 @@ export default function Play() {
       ...(audio.current != null && live.current ? { audio: audio.current, sourceId: live.current.sourceId } : {}),
     }).catch(() => FAILED)
     if (mine !== gen.current) return
+    // The series is on the server but this file is not: an anime goes on to the streaming player, a movie / TV show back to its page.
+    const away = !r.ok && animeRef.current ? missingFileRoute(animeRef.current, epNum, r.reason) : null
+    if (away) { toast(away.message); navigate(away.to, { replace: true }); return }
     const first = !live.current
     live.current = r.ok ? r : null
     if (r.ok) { pos.current = r.start; setTime(r.start); setLength(r.duration); setEnded(false) }
     if (r.ok && first) setSub(r.subtitles.find(s => s.default)?.index ?? null)
     setInfo(r); setBusy(false)
-  }, [animeId, epNum, report])
+  }, [animeId, epNum, report]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // A new title / episode: everything starts over. Leaving reports "stopped" (which also ends a conversion).
   useEffect(() => {
     if (!window.api) return
-    live.current = null; animeRef.current = null; started.current = false; watchedRef.current = false; audio.current = null; convert.current = false; lastSave.current = 0
+    live.current = null; animeRef.current = null; started.current = false; startedMark.current = false; watchedRef.current = false; audio.current = null; convert.current = false; lastSave.current = 0
     setAnime(null); setInfo(null); setBusy(false); setWatched(false); setNotice(null); setSub(null); setEnded(false); setTime(0); setLength(0); setBuffered(0)
     const mine = ++gen.current
     window.api.db.getAnime(animeId).then(a => {
@@ -104,7 +110,6 @@ export default function Play() {
     const a = animeRef.current, i = live.current
     if (!a || watchedRef.current) return
     watchedRef.current = true; setWatched(true)
-    clearResume(a.id, epNum)
     try {
       const update = await recordWatched(a.id, epNum, 'in-app · home server', completionTotal(a))
       if (update?.my_status === 'completed') { setNotice('Completed — marked as Completed in your lists'); announceCompleted(a.id) }
@@ -120,8 +125,14 @@ export default function Play() {
     if (!length && d) setLength(d)
     for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime && v.currentTime <= v.buffered.end(i)) setBuffered(offset + v.buffered.end(i))
     if (!d) return
+    // The same numbers as the streaming player: Watching after 20 s of play, watched at 85 %, the saved position dropped at 92 %.
+    if (!v.paused && v.currentTime > 0 && t > STARTED_AFTER && !startedMark.current) {
+      startedMark.current = true
+      recordStarted(animeId).then(changed => { if (changed) setNotice('Added to Watching') }, () => {})
+    }
     if (isWatched(t, d)) markWatched()
-    // Senpai's own position, every ~5 s; not past the point where the episode counts as done.
+    if (resumeDone(t, d)) clearResume(animeId, epNum)
+    // Senpai's own position, every ~5 s of playback.
     else if (!v.paused && Math.abs(t - lastSave.current) >= 5) { lastSave.current = t; setResume(animeId, epNum, t, d) }
   }
 
