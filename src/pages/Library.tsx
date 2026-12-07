@@ -18,6 +18,8 @@ import { announceCompleted } from '@/components/FinishedModal'
 import { watchPath } from '@/lib/watch'
 import { progressAfterWatching } from '@/lib/progress'
 import { useProfile } from '@/hooks/useProfile'
+import { serverLabel, serverScope, serverStatuses } from '@/lib/server'
+import type { ServerStatus } from '@/types'
 import { MEDIA_LABEL, MEDIA_TABS, PLAYBACK_LATER, completionTotal, isAnime, mediaTypeOf, parseMediaFilter, type MediaFilter } from '@/lib/media'
 import FilterPanel, { FilterChips } from '@/components/FilterPanel'
 import TagEditor, { TagManager } from '@/components/TagEditor'
@@ -66,6 +68,18 @@ export default function Library() {
   const [tagEdit, setTagEdit] = useState<number | null>(null)
   const [manageTags, setManageTags] = useState(false)
   const dubOf = useDubs()
+  // Home server badges: one request for the whole list, after it is shown; nothing is asked unless a server is set up.
+  const [onServer, setOnServer] = useState<Record<number, ServerStatus>>({})
+  const entryIds = allEntries.map(e => e.id).join()
+  useEffect(() => {
+    let live = true
+    serverStatuses(allEntries.map(e => e.id)).then(s => { if (live) setOnServer(s) })
+    return () => { live = false }
+  }, [entryIds]) // eslint-disable-line react-hooks/exhaustive-deps
+  const serverBadge = (id: number) => {
+    const s = onServer[id], label = serverLabel(s)
+    return label ? <span title={serverScope(s)} className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${s.downloading != null ? 'bg-accent/15 text-accent' : s.have ? 'bg-status-completed/15 text-status-completed' : 'bg-bg-2 text-text-2'}`}>{label}</span> : null
+  }
   const { name } = useProfile()
 
   // All / Anime / Movies / TV (remembered). Everything below works on the chosen type's rows.
@@ -334,6 +348,7 @@ export default function Library() {
                 <AnimeCard anime={item} entry={item.entry} onClick={() => handleAnimeClick(item)} />
                 <div className="mt-1 flex flex-wrap items-center gap-1">
                   <StatusBadge status={item.entry.my_status} />
+                  {serverBadge(item.id)}
                   {parseTags(item.entry.custom_tags).map(t => <span key={t} className="rounded-full bg-bg-2 px-2 py-0.5 text-[11px] text-text-2">{t}</span>)}
                 </div>
                 {/* Quick complete (watched it elsewhere) */}
@@ -409,6 +424,7 @@ export default function Library() {
                   <div className="mt-0.5 flex items-center gap-2 text-xs text-text-3">
                     {statusFilter === 'all' && <StatusBadge status={item.entry.my_status} />}
                     <span>{[item.season_year, item.airing_status === 'RELEASING' ? 'Airing' : ''].filter(Boolean).join(' · ')}</span>
+                    {serverBadge(item.id)}
                     {parseTags(item.entry.custom_tags).map(t => <span key={t} className="rounded-full bg-bg-2 px-2 py-0.5 text-[11px] text-text-2">{t}</span>)}
                   </div>
                 </div>

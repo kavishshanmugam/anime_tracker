@@ -61,8 +61,8 @@ Senpai installs to `%LOCALAPPDATA%\Programs\Senpai\` (per-user, no admin).
 3. Run the new `Senpai Setup X.X.X.exe`. It installs over the old version and **keeps your library, settings and sources**.
 
 Going back to an older version is not supported once you have added movies or TV shows: older versions do not know
-about them and would treat those rows as anime. A JSON backup does not carry your AniList / MyAnimeList sign-in or your
-TMDB key (they are encrypted for the PC they were saved on) — sign in and paste the key again after importing on another PC.
+about them and would treat those rows as anime. A JSON backup does not carry your AniList / MyAnimeList sign-in, your
+TMDB key or your home-server addresses and keys (they are encrypted for the PC they were saved on) — sign in and enter them again after importing on another PC.
 
 Senpai can also fetch the new installer itself (Settings → About → Check now). For that to work, the GitHub repository
 must be public and each version published as a normal release (not a draft or pre-release) tagged with the version from
@@ -134,6 +134,63 @@ compromised GitHub account.
 | Video won't start | Click play inside the video — sites usually need one click before playback starts |
 | A site shows a "Just a moment…" check | Complete it in the player once; it's the site's bot protection |
 | Episode list looks short for dub | Only episodes that are actually dubbed/aired are shown. On sites with Sub/Dub buttons on one page the count can't be read in advance: an episode without a dub plays the sub with a notice |
+
+## Home server (optional)
+
+If you run a media server at home, Senpai can show what is on it, what is downloading, and ask it for new titles.
+Set it up in **Settings → Home server**. Nothing is contacted until you save an address there, and without it Senpai
+works exactly as before.
+
+| Piece | What it does | Usual address |
+|---|---|---|
+| **Sonarr** | Keeps the list of TV shows and anime you want and gets the episodes | `http://<server>:8989` |
+| **Radarr** | The same for movies | `http://<server>:7878` |
+| **Download app** (e.g. qBittorrent) and **Prowlarr** | Do the actual downloading and searching. Set up on the server, inside Sonarr / Radarr — Senpai never talks to them and has no say in where they search | — |
+| **Jellyfin** | Plays the files | `http://<server>:8096` |
+
+How the pieces connect:
+
+```
+Senpai ──► AniList / TMDB                      information about titles
+Senpai ──► Sonarr / Radarr ──► download app ──► files ──► Jellyfin
+           requests, status                               playback (arrives in the next update)
+```
+
+**Connecting** — for each of Sonarr, Radarr and Jellyfin enter the address and an API key, then **Save and test**:
+
+- Sonarr and Radarr: *Settings → General → API Key*.
+- Jellyfin: *Dashboard → API Keys → New API Key*.
+- For Sonarr and Radarr, then pick where requested titles go: a root folder (Sonarr: one for TV, one for anime) and
+  a quality profile. Both lists come from the server.
+
+Keys are stored encrypted on this PC, are sent only to the address you saved (as a request header, never in a link),
+and are not part of a JSON backup. Only home-network addresses are accepted (`192.168.x.x`, `10.x.x.x`, `172.16–31.x.x`,
+`localhost`, a plain name such as `nas`, or a `.local` name) unless you tick *This server is outside my home network*.
+If you change the address, the key has to be pasted again.
+
+**What you get**
+
+- On a title's page, a **Home server** line: not on the server / on the server, how many episodes are downloaded,
+  whether Sonarr / Radarr is monitoring it, and the progress of anything downloading. Downloaded episodes are
+  marked on the episode cards. **Get this** adds the title to Sonarr / Radarr (after showing you the folder and
+  quality) and starts a search. Removing titles or files from the server is not something Senpai does.
+- In **My List**, a small badge on titles that are on the server (*On server*, *On server 5/12*, *Downloading 40%*,
+  *Requested*).
+- **Downloads** (link in Settings → Home server, or Ctrl+K → *Go to Downloads*): the current queue of both services,
+  refreshed every 15 seconds while the window is visible.
+- Jellyfin: for now only the connection is checked and its libraries listed.
+
+**How titles are matched** — nothing is matched by name. Movies are found by their TMDB id. TV shows by their TheTVDB
+id, which TMDB provides. Anime by the TheTVDB id from ani.zip (the service the episode lists already come from).
+AniList lists every season of an anime as its own entry while Sonarr has one series with seasons, so:
+
+- requesting an anime adds the **whole series** (all seasons) to Sonarr;
+- an anime's page counts that entry's own episodes; My List may show the whole series' count until the page has been opened;
+- an anime without a TheTVDB mapping, and anime **movies**, show *Not matched* and cannot be requested from Senpai yet;
+- for TV shows, episode ticks rely on TMDB and TheTVDB numbering a show's seasons the same way, which is usual but not guaranteed.
+
+This has been built against the Sonarr / Radarr / Jellyfin API documentation and tested with simulated servers only —
+**not yet against real ones**.
 
 ## Uninstall
 

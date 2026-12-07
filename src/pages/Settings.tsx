@@ -8,6 +8,7 @@ import { getUserAnimeList, mapAniListToAnime } from '@/lib/anilist'
 import type { MyStatus } from '@/types'
 import SourcesSettings from '@/components/SourcesSettings'
 import AccountsSettings from '@/components/AccountsSettings'
+import HomeServerSettings from '@/components/HomeServerSettings'
 import { exportBackup } from '@/lib/palette'
 import { useUpdate } from '@/hooks/useUpdate'
 import { isAnime } from '@/lib/media'
@@ -22,7 +23,7 @@ const STATUS_LABELS: Record<MyStatus, string> = {
 
 export default function Settings() {
   const [params, setParams] = useSearchParams()
-  const tab = (['profile', 'playback', 'sources', 'accounts', 'library', 'about'].includes(params.get('tab') ?? '') ? params.get('tab') : 'profile') as SettingsTab
+  const tab = (['profile', 'playback', 'sources', 'accounts', 'server', 'library', 'about'].includes(params.get('tab') ?? '') ? params.get('tab') : 'profile') as SettingsTab
   const setTab = (t: SettingsTab) => setParams({ tab: t }, { replace: true })
   const { toast } = useToast()
   const [dataPath, setDataPath] = useState('')
@@ -205,6 +206,7 @@ export default function Settings() {
           {tabBtn('playback', 'Playback')}
           {tabBtn('sources', 'Sources')}
           {tabBtn('accounts', 'Accounts')}
+          {tabBtn('server', 'Home server')}
           {tabBtn('library', 'Library & Data')}
           {tabBtn('about', 'About')}
         </div>
@@ -248,6 +250,8 @@ export default function Settings() {
       {tab === 'sources' && <SourcesSettings />}
 
       {tab === 'accounts' && <AccountsSettings />}
+
+      {tab === 'server' && <HomeServerSettings />}
 
       {tab === 'library' && (<>
       {/* Export */}
@@ -394,7 +398,7 @@ export default function Settings() {
   )
 }
 
-type SettingsTab = 'profile' | 'playback' | 'sources' | 'accounts' | 'library' | 'about'
+type SettingsTab = 'profile' | 'playback' | 'sources' | 'accounts' | 'server' | 'library' | 'about'
 
 function UpdatesSettings() {
   const { state, check, install } = useUpdate()

@@ -35,7 +35,8 @@ const PAGES = [
   ...NAV,
   { to: '/stats', label: 'Stats', desc: 'Your watching in numbers' },
   { to: '/wrapped', label: 'Year in review', desc: 'This year: episodes, top genres, streaks' },
-  { to: '/settings', label: 'Settings', desc: 'Profile, playback, sources, accounts, data' },
+  { to: '/settings', label: 'Settings', desc: 'Profile, playback, sources, accounts, home server, data' },
+  { to: '/downloads', label: 'Downloads', desc: 'What your home server is downloading' },
 ]
 
 /** Every fixed action. "Continue watching" entries depend on the library and come from continueActions(). */

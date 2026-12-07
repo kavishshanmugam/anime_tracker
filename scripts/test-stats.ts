@@ -121,12 +121,12 @@ test('filters by case-insensitive substring of the label', () => {
   assert.deepEqual(filterActions(ACTIONS, 'backup').map(a => a.id), ['export'])
   assert.deepEqual(filterActions(ACTIONS, 'zzz'), [])
 })
-test('registry: every main page plus Stats, Year in review, Settings; unique ids', () => {
+test('registry: every main page plus Stats, Year in review, Settings, Downloads; unique ids', () => {
   const ids = ACTIONS.map(a => a.id)
   assert.equal(new Set(ids).size, ids.length)
-  for (const to of [...NAV.map(n => n.to), '/stats', '/wrapped', '/settings']) assert.ok(ids.includes(`go:${to}`), to)
+  for (const to of [...NAV.map(n => n.to), '/stats', '/wrapped', '/settings', '/downloads']) assert.ok(ids.includes(`go:${to}`), to)
   for (const id of ['surprise', 'sync', 'export']) assert.ok(ids.includes(id), id)
-  assert.deepEqual(filterActions(ACTIONS, 'go to').length, NAV.length + 3)
+  assert.deepEqual(filterActions(ACTIONS, 'go to').length, NAV.length + 4)
 })
 test('page actions navigate to their route', () => {
   const went: string[] = []

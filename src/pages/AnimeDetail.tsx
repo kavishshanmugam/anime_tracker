@@ -23,6 +23,7 @@ import { announceCompleted } from '@/components/FinishedModal'
 import { getShowExtras, type ShowExtras } from '@/lib/discovery'
 import { MEDIA_LABEL, PLAYBACK_LATER, completionTotal, isAnime, mediaTypeOf, seasonEpisode } from '@/lib/media'
 import TmdbSetup from '@/components/TmdbSetup'
+import ServerBlock from '@/components/ServerBlock'
 
 const STREAMING_SITES = ['Crunchyroll', 'Funimation', 'Netflix', 'Hulu', 'Amazon', 'Disney Plus', 'HIDIVE', 'VRV', 'Bilibili', 'iQIYI', 'Wakanim', 'AnimeLab']
 const STATUSES: { value: MyStatus; label: string }[] = [
@@ -59,6 +60,8 @@ export default function AnimeDetail() {
   /** TV: absolute episode number → season number (for the SxxEyy label and the season grouping). */
   const [seasonOf, setSeasonOf] = useState<Map<number, { season: number; episode: number }>>(new Map())
   const [seasonPick, setSeasonPick] = useState<number | null>(null)
+  /** Episodes whose file is on the home server (empty unless one is set up; filled by ServerBlock). */
+  const [onServer, setOnServer] = useState<Set<number>>(new Set())
   const { toast } = useToast()
   const [synopsisExpanded, setSynopsisExpanded] = useState(false)
   const [epPage, setEpPage] = useState(0)
@@ -502,6 +505,7 @@ export default function AnimeDetail() {
               )}
             </div>
             {tmdb && <p className="text-xs text-text-3">{PLAYBACK_LATER}.</p>}
+            <ServerBlock anime={anime} onEpisodes={setOnServer} />
           </div>
         </div>
       </div>
@@ -568,7 +572,7 @@ export default function AnimeDetail() {
                   return (
                     <EpisodeCard key={ep} episode={ep} episodeTitle={meta?.title} label={epLabel(ep)} playable={!tmdb}
                       thumbnail={meta?.thumbnail} fallback={anime.banner_url ?? anime.cover_url}
-                      watched={watched} tag={episodeTag(meta)}
+                      watched={watched} tag={[episodeTag(meta), onServer.has(ep) ? '✓ On server' : null].filter(Boolean).join(' · ') || null}
                       onToggleWatched={() => setWatchedUpTo(watched ? ep - 1 : ep)}
                       badge={ep === nextEp && entry && !watched ? <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">Up next</span> : undefined}
                       onClick={() => tmdb ? setWatchedUpTo(watched ? ep - 1 : ep) : playEp(ep)} />

@@ -20,6 +20,7 @@ const Seasonal = lazy(() => import('@/pages/Seasonal'))
 const BrowseAll = lazy(() => import('@/pages/BrowseAll'))
 const Works = lazy(() => import('@/pages/Works'))
 const Settings = lazy(() => import('@/pages/Settings'))
+const Downloads = lazy(() => import('@/pages/Downloads'))
 const Watch = lazy(() => import('@/pages/Watch'))
 const Layout = lazy(() => import('@/components/Layout'))
 
@@ -66,6 +67,7 @@ function AppRoutes() {
         <Route path="/studio/:id" element={<Suspense fallback={<LoadingFallback />}><Works kind="studio" /></Suspense>} />
         <Route path="/staff/:id" element={<Suspense fallback={<LoadingFallback />}><Works kind="staff" /></Suspense>} />
         <Route path="/settings" element={<Suspense fallback={<LoadingFallback />}><Settings /></Suspense>} />
+        <Route path="/downloads" element={<Suspense fallback={<LoadingFallback />}><Downloads /></Suspense>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

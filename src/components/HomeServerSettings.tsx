@@ -1,0 +1,216 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { serverConfigChanged } from '@/lib/server'
+import { tmdbHasKey } from '@/lib/media'
+import type { ElectronAPI, ServerConfigView, ServerName, ServerServiceView } from '@/types'
+
+const INFO: Record<ServerName, { name: string; example: string; does: string; key: string }> = {
+  sonarr: { name: 'Sonarr', example: 'http://192.168.1.50:8989', does: 'TV shows and anime: keeps a list of what you want and gets the episodes.', key: 'In Sonarr: Settings → General → API Key.' },
+  radarr: { name: 'Radarr', example: 'http://192.168.1.50:7878', does: 'Movies: keeps a list of what you want and gets them.', key: 'In Radarr: Settings → General → API Key.' },
+  jellyfin: { name: 'Jellyfin', example: 'http://192.168.1.50:8096', does: 'Plays the files. For now Senpai only checks the connection and lists the libraries.', key: 'In Jellyfin: Dashboard → API Keys → New API Key.' },
+}
+const SERVICES: ServerName[] = ['sonarr', 'radarr', 'jellyfin']
+
+type Tested = Awaited<ReturnType<ElectronAPI['server']['test']>>
+type Options = Extract<Awaited<ReturnType<ElectronAPI['server']['options']>>, { ok: true }>
+/** unset = nothing saved · checking · ok / error = the last test. */
+type Live = { state: 'unset' } | { state: 'checking' } | { state: 'done'; result: Tested }
+
+const DOT = { ok: 'bg-status-completed', error: 'bg-status-dropped', checking: 'bg-status-onhold', unset: 'bg-text-3' }
+const dotOf = (l: Live | undefined) => !l || l.state === 'unset' ? 'unset' : l.state === 'checking' ? 'checking' : l.result.ok ? 'ok' : 'error'
+const DOT_TEXT = { ok: 'connected', error: 'not answering', checking: 'checking…', unset: 'not set' }
+
+function Box({ name, note, dot }: { name: string; note: string; dot?: keyof typeof DOT }) {
+  return (
+    <div className="min-w-[7.5rem] rounded-card border border-border bg-bg-1 px-3 py-2">
+      <p className="flex items-center gap-1.5 text-sm font-semibold text-text-1">
+        {dot && <span title={DOT_TEXT[dot]} className={`h-2 w-2 shrink-0 rounded-full ${DOT[dot]}`} />}{name}
+      </p>
+      <p className="text-[11px] leading-snug text-text-3">{note}{dot ? ` · ${DOT_TEXT[dot]}` : ''}</p>
+    </div>
+  )
+}
+const Arrow = ({ label }: { label?: string }) => <span className="flex shrink-0 flex-col items-center text-[10px] leading-tight text-text-3"><span>{label}</span><span aria-hidden className="text-base text-text-2">→</span></span>
+
+/** Settings → Home server: connect Senpai to Sonarr, Radarr and Jellyfin on your own network. */
+export default function HomeServerSettings() {
+  const [config, setConfig] = useState<ServerConfigView | null>(null)
+  const [live, setLive] = useState<Partial<Record<ServerName, Live>>>({})
+  const [tmdb, setTmdb] = useState(false)
+
+  const check = useCallback(async (service: ServerName) => {
+    setLive(l => ({ ...l, [service]: { state: 'checking' } }))
+    const result = await window.api.server.test(service).catch((): Tested => ({ ok: false, reason: 'unreachable', message: 'Could not ask the server' }))
+    setLive(l => ({ ...l, [service]: { state: 'done', result } }))
+  }, [])
+
+  // Nothing is contacted until a service has been saved; opening this tab tests the saved ones.
+  useEffect(() => {
+    tmdbHasKey().then(setTmdb).catch(() => {})
+    window.api?.server.config().then(c => {
+      setConfig(c)
+      for (const s of SERVICES) if (c[s]) check(s); else setLive(l => ({ ...l, [s]: { state: 'unset' } }))
+    }).catch(() => {})
+  }, [check])
+
+  const changed = (c: ServerConfigView, service: ServerName) => {
+    setConfig(c); serverConfigChanged()
+    if (c[service]) check(service); else setLive(l => ({ ...l, [service]: { state: 'unset' } }))
+  }
+  const jf = live.jellyfin?.state === 'done' && live.jellyfin.result.ok ? live.jellyfin.result.jellyfin : undefined
+
+  return (
+    <div className="space-y-6">
+      <section className="space-y-3">
+        <h2 className="font-display text-base font-semibold text-text-1">Home server</h2>
+        <p className="text-sm text-text-3">
+          If you run Sonarr, Radarr and Jellyfin on a computer at home, Senpai can show what is on it and ask it for new titles.
+          Nothing is contacted until you save an address here. Which download app is used and where it searches is set up on the server, not in Senpai.
+        </p>
+        <div className="space-y-2 overflow-x-auto rounded-card border border-border bg-bg-0 p-3">
+          <div className="flex items-center gap-2">
+            <Box name="Senpai" note="your lists" />
+            <Arrow label="information" />
+            <Box name="AniList" note="anime details" />
+            <Box name="TMDB" note="movie and TV details" dot={tmdb ? 'ok' : 'unset'} />
+          </div>
+          <div className="flex items-center gap-2">
+            <Box name="Senpai" note="your lists" />
+            <Arrow label="requests, status" />
+            <div className="flex flex-col gap-2">
+              <Box name="Sonarr" note="TV and anime" dot={dotOf(live.sonarr)} />
+              <Box name="Radarr" note="movies" dot={dotOf(live.radarr)} />
+            </div>
+            <Arrow />
+            <Box name="Download app" note="set up on the server" />
+            <Arrow />
+            <Box name="Files" note="on the server" />
+            <Arrow />
+            <Box name="Jellyfin" note="playback" dot={dotOf(live.jellyfin)} />
+          </div>
+          <p className="text-xs text-text-3">
+            Playback through Jellyfin arrives in the next update.
+            {jf && <> Jellyfin has {jf.counts.movies} movies and {jf.counts.series} shows ({jf.counts.episodes} episodes) in {jf.libraries.length} {jf.libraries.length === 1 ? 'library' : 'libraries'}{jf.libraries.length ? `: ${jf.libraries.map(l => l.name).join(', ')}` : ''}.</>}
+          </p>
+        </div>
+        {(config?.sonarr || config?.radarr) && <Link to="/downloads" className="inline-block text-sm text-accent hover:underline">See what is downloading →</Link>}
+      </section>
+
+      {config && SERVICES.map(s => <ServiceCard key={s} service={s} view={config[s]} live={live[s]} onChange={c => changed(c, s)} onTest={() => check(s)} />)}
+    </div>
+  )
+}
+
+const input = 'w-full rounded-card border border-border bg-bg-0 px-3 py-2 text-sm text-text-1 placeholder:text-text-3 focus:border-accent focus:outline-none'
+
+function ServiceCard({ service, view, live, onChange, onTest }: {
+  service: ServerName; view: ServerServiceView | null; live: Live | undefined; onChange: (c: ServerConfigView) => void; onTest: () => void
+}) {
+  const info = INFO[service]
+  const [url, setUrl] = useState(view?.url ?? '')
+  const [key, setKey] = useState('')
+  const [outside, setOutside] = useState(view?.outside ?? false)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const [options, setOptions] = useState<Options | null>(null)
+  const connected = live?.state === 'done' && live.result.ok
+
+  const save = async (remove = false) => {
+    setBusy(true); setMessage(null)
+    try {
+      const r = await window.api.server.save(service, remove ? { url: '' } : { url, key, outside })
+      setMessage({ ok: r.ok, text: r.message })
+      setKey('')
+      if (remove) { setUrl(''); setOutside(false); setOptions(null) } else if (r.config[service]) setUrl(r.config[service]!.url)
+      onChange(r.config)
+    } catch { setMessage({ ok: false, text: 'Could not save' }) } finally { setBusy(false) }
+  }
+
+  // Root folders and quality profiles come from the server itself, once it answers.
+  useEffect(() => {
+    setOptions(null)
+    if (!connected || service === 'jellyfin') return
+    let on = true
+    window.api.server.options(service).then(o => { if (on && o.ok) setOptions(o) }).catch(() => {})
+    return () => { on = false }
+  }, [connected, service, view?.url])
+
+  const pick = async (patch: Partial<Pick<ServerServiceView, 'root' | 'rootAnime' | 'profile'>>) => {
+    if (service === 'jellyfin' || !view) return
+    const next = { root: view.root, rootAnime: view.rootAnime, profile: view.profile, ...patch }
+    onChange(await window.api.server.setOptions(service, { ...next, profileName: options?.profiles.find(p => p.id === next.profile)?.name }))
+  }
+  const folder = (label: string, field: 'root' | 'rootAnime') => (
+    <label className="block text-xs text-text-3">{label}
+      <select value={view?.[field] ?? ''} onChange={e => pick({ [field]: e.target.value || undefined })} className={`${input} mt-1`}>
+        <option value="">Choose…</option>
+        {/* A saved folder the server no longer lists stays visible, so it is not silently replaced. */}
+        {view?.[field] && !options?.roots.some(r => r.path === view[field]) && <option value={view[field]}>{view[field]} (not listed by the server)</option>}
+        {options?.roots.map(r => <option key={r.path} value={r.path}>{r.path}{r.accessible ? '' : ' (not accessible)'}</option>)}
+      </select>
+    </label>
+  )
+
+  const status = !view ? null
+    : !live || live.state === 'unset' ? null
+    : live.state === 'checking' ? { ok: true, text: 'Checking…' }
+    : live.result.ok ? { ok: true, text: `Connected — ${live.result.name} ${live.result.version}` }
+    : { ok: false, text: live.result.message }
+
+  return (
+    <section className="space-y-3 rounded-card border border-border bg-bg-1 p-4">
+      <div>
+        <h2 className="font-display text-base font-semibold text-text-1">{info.name}</h2>
+        <p className="text-xs text-text-3">{info.does}</p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="block text-xs text-text-3">Address
+          <input value={url} onChange={e => setUrl(e.target.value)} placeholder={info.example} spellCheck={false} className={`${input} mt-1 font-mono`} />
+        </label>
+        <label className="block text-xs text-text-3">API key
+          <input type="password" value={key} onChange={e => setKey(e.target.value)} autoComplete="off" spellCheck={false}
+            placeholder={view?.hasKey ? 'Saved — leave empty to keep it' : 'Paste the key'} className={`${input} mt-1 font-mono`} />
+        </label>
+      </div>
+      <p className="text-xs text-text-3">{info.key} The key is stored encrypted on this computer and is only ever sent to the address above.</p>
+      <label className="flex items-center gap-2 text-xs text-text-2">
+        <input type="checkbox" checked={outside} onChange={e => setOutside(e.target.checked)} className="h-4 w-4 accent-accent" />
+        This server is outside my home network
+        <span className="text-text-3">(otherwise only home-network addresses are accepted)</span>
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <button onClick={() => save()} disabled={busy || !url.trim()} className="rounded-card bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50">{busy ? 'Saving…' : 'Save and test'}</button>
+        {view && <button onClick={onTest} disabled={busy || live?.state === 'checking'} className="rounded-card border border-border px-4 py-2 text-sm text-text-2 hover:bg-bg-2 disabled:opacity-50">Test connection</button>}
+        {view && <button onClick={() => save(true)} disabled={busy} className="rounded-card border border-border px-4 py-2 text-sm text-text-3 hover:text-status-dropped disabled:opacity-50">Remove</button>}
+      </div>
+      {(message && !message.ok ? message : status) && (() => { const m = message && !message.ok ? message : status!; return (
+        <p className={`flex items-center gap-1.5 text-xs ${m.ok ? 'text-text-2' : 'text-status-dropped'}`}>
+          <span className={`h-2 w-2 shrink-0 rounded-full ${m.ok ? DOT[dotOf(live)] : DOT.error}`} />{m.text}
+        </p>
+      ) })()}
+
+      {service !== 'jellyfin' && connected && view && (
+        <div className="space-y-2 border-t border-border pt-3">
+          <p className="text-xs text-text-3">Where titles you request from Senpai go:</p>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {folder(service === 'sonarr' ? 'Folder for TV shows' : 'Folder for movies', 'root')}
+            {service === 'sonarr' && folder('Folder for anime', 'rootAnime')}
+            <label className="block text-xs text-text-3">Quality
+              <select value={view.profile ?? ''} onChange={e => pick({ profile: Number(e.target.value) || undefined })} className={`${input} mt-1`}>
+                <option value="">Choose…</option>
+                {view.profile && !options?.profiles.some(p => p.id === view.profile) && <option value={view.profile}>{view.profileName ?? `Profile ${view.profile}`} (not listed by the server)</option>}
+                {options?.profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </label>
+          </div>
+          {options && !options.roots.length && <p className="text-xs text-status-onhold">{info.name} has no root folder yet — add one in {info.name} (Settings → Media Management) first.</p>}
+        </div>
+      )}
+      {service === 'jellyfin' && live?.state === 'done' && live.result.ok && live.result.jellyfin && (
+        <p className="border-t border-border pt-3 text-xs text-text-3">
+          Libraries: {live.result.jellyfin.libraries.length ? live.result.jellyfin.libraries.map(l => `${l.name}${l.type ? ` (${l.type})` : ''}`).join(', ') : 'none yet'}
+        </p>
+      )}
+    </section>
+  )
+}

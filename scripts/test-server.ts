@@ -534,6 +534,21 @@ async function database() {
     assert.equal((await ipc('server:request', 3)).ok, false)
     assert.equal((await ipc('server:request', 4)).reason, 'not-found')
   })
+  await test('an oversized ani.zip answer is cut off like a server\'s: no match for now, nothing saved, asked again next time', async () => {
+    const id = call('db:upsertAnime', { anilist_id: 555002, title: 'Big answer', episodes_total: 23, format: 'TV' })
+    const mappings = routes['GET /mappings']
+    let sent = 0
+    routes['GET /mappings'] = new Response(new ReadableStream<Uint8Array>({ pull(c) { sent++; c.enqueue(new Uint8Array(4 * 1024 * 1024)) } }))
+    assert.equal((await ipc('server:status', id)).state, 'unmatched')
+    assert.ok(sent <= MAX_BYTES / (4 * 1024 * 1024) + 3, `read ${sent} chunks`)
+    routes['GET /mappings'] = new Response('[]', { headers: { 'content-length': String(MAX_BYTES + 1) } })
+    assert.deepEqual([(await ipc('server:status', id)).state, getAnimeRow(id).tvdb_id], ['unmatched', null])
+    const asked = stub.calls.filter(c => c.url.includes('anilist_id=555002'))
+    assert.deepEqual([asked.length, asked[0].redirect, asked[0].signal instanceof AbortSignal], [2, 'error', true])
+    routes['GET /mappings'] = ANIZIP
+    assert.deepEqual([(await ipc('server:status', id)).state, getAnimeRow(id).tvdb_id], ['present', 377543])
+    routes['GET /mappings'] = mappings
+  })
   await test('My List: every row in one batch — one request per list, only titles that are on the server come back', async () => {
     const fresh: Record<string, (...a: any[]) => any> = {}
     const s2 = stubFetch(routes)

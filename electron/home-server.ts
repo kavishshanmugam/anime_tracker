@@ -244,6 +244,19 @@ type FetchLike = (url: string, init: { method: string; headers: Record<string, s
 /** No answer is read past this (a big Sonarr library's series list is a few megabytes). */
 export const MAX_BYTES = 32 * 1024 * 1024
 const KEY_OK = /^[A-Za-z0-9_-]{8,200}$/
+const TOO_LARGE = new Error('answer too large')
+/** A response body as text, read in pieces and given up on (throws TOO_LARGE) past MAX_BYTES — by its declared length or while streaming. */
+async function readCapped(res: Awaited<ReturnType<FetchLike>>): Promise<string> {
+  if (Number(res.headers.get('content-length')) > MAX_BYTES) throw TOO_LARGE
+  const reader = res.body?.getReader(), chunks: Uint8Array[] = []
+  for (let size = 0; reader;) {
+    const { done, value } = await reader.read()
+    if (done || !value) break
+    if ((size += value.byteLength) > MAX_BYTES) { reader.cancel().catch(() => {}); throw TOO_LARGE }
+    chunks.push(value)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
 
 /** The messages of a refused request. Assumed shape (not in the OpenAPI document): a list of { propertyName, errorMessage, errorCode }, or { message }. */
 export function validationMessage(body: unknown): { message: string | null; exists: boolean } {
@@ -287,17 +300,7 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
     if (res.status >= 300 && res.status < 400) throw new ServerError('not-app', `${name} answered with a redirect — check the address (http or https, port, URL base)`)
     if (res.status === 401 || res.status === 403) throw new ServerError('bad-key', `${name} did not accept the API key`)
     let body = ''
-    try {
-      if (Number(res.headers.get('content-length')) > MAX_BYTES) throw new ServerError('bad-response', `${name} sent an answer that is too large`)
-      const reader = res.body?.getReader(), chunks: Uint8Array[] = []
-      for (let size = 0; reader;) {
-        const { done, value } = await reader.read()
-        if (done || !value) break
-        if ((size += value.byteLength) > MAX_BYTES) { reader.cancel().catch(() => {}); throw new ServerError('bad-response', `${name} sent an answer that is too large`) }
-        chunks.push(value)
-      }
-      body = Buffer.concat(chunks).toString('utf8')
-    } catch (e) { throw e instanceof ServerError ? e : unreachable() }
+    try { body = await readCapped(res) } catch (e) { throw e === TOO_LARGE ? new ServerError('bad-response', `${name} sent an answer that is too large`) : unreachable() }
     let data: any = null
     try { data = JSON.parse(body) } catch { /* judged below */ }
     if (res.status === 400 || res.status === 409 || res.status === 422) {
@@ -469,9 +472,12 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, deps: { handl
     tmdbTvdb: id => tmdb.tvdbId(id),
     aniZip: async id => {
       if (maps.has(id)) return maps.get(id)!
-      const res = await deps.fetch(`https://api.ani.zip/mappings?anilist_id=${id}`, { signal: AbortSignal.timeout(10_000) })
-      if (!res.ok && res.status !== 404) throw new Error('ani.zip is not answering')
-      const map = res.ok ? mapAniZip(await res.json().catch(() => null)) : null
+      // Same limits as a server request: 10 s, no redirects, size-capped body (a too-large or unreadable answer throws: asked again later).
+      const res = await deps.fetch(`https://api.ani.zip/mappings?anilist_id=${id}`, { method: 'GET', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10_000), redirect: 'error' })
+      if (res.status !== 200 && res.status !== 404) throw new Error('ani.zip is not answering')
+      let json: unknown = null
+      if (res.status === 200) { const body = await readCapped(res); try { json = JSON.parse(body) } catch { /* no mapping */ } }
+      const map = res.status === 200 ? mapAniZip(json) : null
       maps.set(id, map)
       return map
     },
