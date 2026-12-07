@@ -113,7 +113,7 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
             </button>
           )}
           {/* Search: a real box on wide windows, an icon on narrow ones */}
-          <button onClick={() => setPaletteOpen(true)} title="Search any anime or run a command (Ctrl+K)"
+          <button onClick={() => setPaletteOpen(true)} title="Search or run a command (Ctrl+K)"
             className="mr-1 hidden h-9 w-56 items-center gap-2 rounded-full border border-border bg-bg-0/50 px-3 text-sm text-text-3 transition-colors hover:border-accent hover:text-text-1 xl:flex">
             {Icon.search}<span className="flex-1 text-left">Search…</span><kbd className="font-mono text-[10px] opacity-70">Ctrl K</kbd>
           </button>
