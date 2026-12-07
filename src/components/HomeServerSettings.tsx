@@ -7,7 +7,7 @@ import type { ElectronAPI, ServerConfigView, ServerName, ServerServiceView } fro
 const INFO: Record<ServerName, { name: string; example: string; does: string; key: string }> = {
   sonarr: { name: 'Sonarr', example: 'http://192.168.1.50:8989', does: 'TV shows and anime: keeps a list of what you want and gets the episodes.', key: 'In Sonarr: Settings → General → API Key.' },
   radarr: { name: 'Radarr', example: 'http://192.168.1.50:7878', does: 'Movies: keeps a list of what you want and gets them.', key: 'In Radarr: Settings → General → API Key.' },
-  jellyfin: { name: 'Jellyfin', example: 'http://192.168.1.50:8096', does: 'Plays the files. For now Senpai only checks the connection and lists the libraries.', key: 'In Jellyfin: Dashboard → API Keys → New API Key.' },
+  jellyfin: { name: 'Jellyfin', example: 'http://192.168.1.50:8096', does: 'Plays the files: titles that are in its libraries get a Watch button in Senpai and play here, from your own server.', key: 'In Jellyfin: Dashboard → API Keys → New API Key.' },
 }
 const SERVICES: ServerName[] = ['sonarr', 'radarr', 'jellyfin']
 
@@ -89,7 +89,7 @@ export default function HomeServerSettings() {
             <Box name="Jellyfin" note="playback" dot={dotOf(live.jellyfin)} />
           </div>
           <p className="text-xs text-text-3">
-            Playback through Jellyfin arrives in the next update.
+            Titles that are in Jellyfin play inside Senpai, with your progress kept in both.
             {jf && <> Jellyfin has {jf.counts.movies} movies and {jf.counts.series} shows ({jf.counts.episodes} episodes) in {jf.libraries.length} {jf.libraries.length === 1 ? 'library' : 'libraries'}{jf.libraries.length ? `: ${jf.libraries.map(l => l.name).join(', ')}` : ''}.</>}
           </p>
         </div>
@@ -97,6 +97,36 @@ export default function HomeServerSettings() {
       </section>
 
       {config && SERVICES.map(s => <ServiceCard key={s} service={s} view={config[s]} live={live[s]} onChange={c => changed(c, s)} onTest={() => check(s)} />)}
+    </div>
+  )
+}
+
+type Users = Awaited<ReturnType<ElectronAPI['play']['users']>>
+/** Jellyfin: who is watching (an API key belongs to no user, and resume positions are kept per user), and whether playback is ready. */
+function WatchAs({ view, onChange }: { view: ServerServiceView; onChange: (c: ServerConfigView) => void }) {
+  const [users, setUsers] = useState<Users | null>(null)
+  useEffect(() => {
+    let on = true
+    setUsers(null)
+    window.api.play.users().then(u => { if (on) setUsers(u) }, () => { if (on) setUsers({ ok: false, reason: 'error', message: 'Could not ask Jellyfin for its users' }) })
+    return () => { on = false }
+  }, [view.url, view.user])
+  const who = users?.ok ? users.users.find(u => u.id === users.user) : undefined
+  return (
+    <div className="space-y-2 border-t border-border pt-3">
+      <label className="block max-w-xs text-xs text-text-3">Watch as
+        <select value={users?.ok ? users.user ?? '' : ''} disabled={!users?.ok}
+          onChange={async e => { if (e.target.value) onChange(await window.api.play.setUser(e.target.value)) }} className={`${input} mt-1 disabled:opacity-60`}>
+          <option value="">Choose…</option>
+          {users?.ok && users.users.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+        </select>
+      </label>
+      {!users ? <p className="text-xs text-text-3" role="status">Asking Jellyfin for its users…</p>
+        : !users.ok ? <p className="text-xs text-status-dropped" role="alert">{users.message}</p>
+        : <p className="flex items-center gap-1.5 text-xs text-text-2" role="status">
+            <span className={`h-2 w-2 shrink-0 rounded-full ${who ? DOT.ok : DOT.checking}`} />
+            {who ? `Playback is ready — watching as ${who.name}. Progress is also saved to this Jellyfin user.` : users.users.length ? 'Choose who to watch as: playback starts working once a user is picked.' : 'Jellyfin lists no users.'}
+          </p>}
     </div>
   )
 }
@@ -219,6 +249,7 @@ function ServiceCard({ service, view, live, onChange, onTest }: {
           Libraries: {live.result.jellyfin.libraries.length ? live.result.jellyfin.libraries.map(l => `${l.name}${l.type ? ` (${l.type})` : ''}`).join(', ') : 'none yet'}
         </p>
       )}
+      {service === 'jellyfin' && connected && view && <WatchAs view={view} onChange={onChange} />}
     </section>
   )
 }

@@ -155,7 +155,7 @@ How the pieces connect:
 ```
 Senpai ──► AniList / TMDB                      information about titles
 Senpai ──► Sonarr / Radarr ──► download app ──► files ──► Jellyfin
-           requests, status                               playback (arrives in the next update)
+           requests, status                               playback, inside Senpai
 ```
 
 **Connecting** — for each of Sonarr, Radarr and Jellyfin enter the address and an API key, then **Save and test**:
@@ -183,7 +183,7 @@ if Windows is set to use a proxy, requests go through it like any other app's.
   shows as *needs attention* (details on the Downloads page).
 - **Downloads** (link in Settings → Home server, or Ctrl+K → *Go to Downloads*): the current queue of both services,
   refreshed every 15 seconds while the window is visible.
-- Jellyfin: for now only the connection is checked and its libraries listed.
+- Jellyfin: titles that are in its libraries play inside Senpai — see *Watching your own files* below.
 
 **How titles are matched** — nothing is matched by name. Movies are found by their TMDB id. TV shows by their TheTVDB
 id, which TMDB provides. Anime by the TheTVDB id from ani.zip (the service the episode lists already come from).
@@ -199,8 +199,57 @@ AniList lists every season of an anime as its own entry while Sonarr has one ser
   when ani.zip or TMDB cannot be asked, the line says so instead and it is tried again;
 - for TV shows, episode ticks rely on TMDB and TheTVDB numbering a show's seasons the same way, which is usual but not guaranteed.
 
-This has been built against the Sonarr / Radarr / Jellyfin API documentation and tested with simulated servers only —
-**not yet against real ones**.
+### Watching your own files
+
+Once Jellyfin is connected, pick **Watch as** under Settings → Home server → Jellyfin (an API key belongs to no
+Jellyfin user, and Jellyfin keeps resume positions per user; with exactly one user it is picked for you). From then on:
+
+- A movie, TV show or anime that is in your Jellyfin library gets a **Watch** button — on its page, in My List, on
+  the Up Next cards and in Ctrl+K — and plays in Senpai's own player from your server.
+- A movie or TV show that is **not** on your server has no Watch button, as before. They are never sent to the
+  streaming sites.
+- An anime that is not on your server plays from the streaming sites as before. One that is on your server plays
+  your file; its page has a small *Play from sites instead* link.
+- Senpai resumes where you stopped (its own saved position first, otherwise Jellyfin's), marks the episode watched
+  at 85 % like the other player (progress, status, the "finished" prompt), and tells Jellyfin too: the position is
+  saved to the chosen Jellyfin user and the episode is marked as played there.
+- Player: play / pause, seek bar with the buffered part, volume, speed, full screen, previous / next episode,
+  *Mark watched*, text subtitles, audio track. Keys: Space, ← → (10 s), ↑ ↓ (volume), F, M.
+
+**How the file is found** — by id, never by name. A movie by its TMDB id. A TV show by its TheTVDB id (or TMDB id),
+then the episode by season and episode number. An anime by the TheTVDB id from ani.zip, then the episode through
+ani.zip's episode mapping; an episode without a mapping is *not matched* rather than guessed. For this to work the
+Jellyfin library needs its usual metadata (TMDB / TheTVDB ids on the items), which Sonarr / Radarr naming gives it.
+
+**What plays directly, what is converted**
+
+- Directly (the file as it is, seeking is instant): MP4 / MKV / WebM with H.264 (8-bit), VP9 or AV1 video and AAC,
+  MP3, Opus or FLAC audio.
+- Everything else — HEVC / H.265, 10-bit H.264 (common for anime), AC3 / E-AC3 / DTS audio, or choosing an audio
+  track other than the default — is converted by Jellyfin into one stream this player can take (H.264 + stereo AAC).
+  That needs transcoding to be allowed for the user in Jellyfin and a server that can keep up. If a file that should
+  play directly does not, Senpai asks for a converted stream by itself.
+- If Jellyfin can offer neither, the player says *This file needs a format this player can't handle* and offers
+  **Open in Jellyfin** (its web player in your browser).
+
+**Known limits**
+
+- In a converted stream, moving to another position restarts the stream from there (a short wait each time); the
+  buffered part is only what is ahead of the current position.
+- Subtitles: text subtitles only (SRT, ASS — shown as plain text, without ASS styling). Picture-based subtitles
+  (PGS, VobSub) cannot be shown; burning them in is not supported yet.
+- Whether a show is "on the server" is decided per series in lists; whether one episode's file exists is only known
+  when you open it (the player then says it is not there, and for anime offers the sites).
+- For TV shows the episode is looked up by season / episode number as TMDB lists it; a show that Jellyfin numbers
+  differently can open the wrong episode or none. Anime **movies** are not matched yet.
+- Jellyfin 10.9 or newer is needed. Jellyfin's dashboard shows the playback under the API key's name rather than
+  the user's; the resume position and played mark still go to the chosen user.
+- A second version of the same movie in Jellyfin is ignored (the first one listed is played). No intro skipping,
+  autoplay countdown or sleep timer in this player yet.
+
+This has been built against the Sonarr / Radarr API documentation and Jellyfin's server source, and tested with
+simulated servers only — **not yet against real ones**. That includes playback itself: the player has not been run
+against a real Jellyfin.
 
 ## Uninstall
 
