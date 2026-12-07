@@ -11,6 +11,7 @@ import { airedFromMeta, airedKnown, getEpisodeMeta, nextIsOut, type EpisodeMeta 
 import { completionTotal, isAnime, mediaTypeOf } from '@/lib/media'
 import { latestAired, type ScheduleRow } from '@/lib/upnext'
 import { STARTED_AFTER, isWatched, resumeDone } from '@/lib/player'
+import { playCaps } from '@/lib/server'
 import { recordStarted, recordWatched } from '@/lib/progress'
 import { useToast } from '@/hooks/useToast'
 import { clearResume, fmtTime, getResume, loadResume, setResume } from '@/lib/resume'
@@ -82,7 +83,7 @@ export default function Play() {
     if (old) setBusy(true)
     await loadResume()
     const r = await window.api.play.open(animeId, epNum, {
-      resume: getResume(animeId, epNum) ?? null, ...(seek != null ? { seek } : {}), ...(convert.current ? { convert: true } : {}),
+      caps: await playCaps(), resume: getResume(animeId, epNum) ?? null, ...(seek != null ? { seek } : {}), ...(convert.current ? { convert: true } : {}),
       ...(old ? { itemId: old.itemId } : {}), ...(audio.current != null && old ? { audio: audio.current, sourceId: old.sourceId } : {}),
     }).catch(() => FAILED)
     if (mine !== gen.current) return
@@ -361,7 +362,10 @@ export default function Play() {
                 {movie ? 'Movie' : `Episode ${epNum}`}{ok ? ` · ${ok.name} · from your home server` : ''}
                 {ok?.mode === 'transcode' ? ' · converted by the server (moving to another position restarts the stream)' : ''}
               </p>
-              {!!ok?.imageSubs && <p className="text-xs text-text-3">{ok.imageSubs} picture-based subtitle {ok.imageSubs === 1 ? 'track' : 'tracks'} cannot be shown here (burn-in is not supported yet).</p>}
+              {ok?.converting && (ok.converting.video
+                ? <p role="status" className="text-xs font-semibold text-status-onhold">This file is being converted on your server{ok.converting.why ? ` (${ok.converting.why} does not play on this PC)` : ''} — it may stutter on a slow machine. “Open in Jellyfin” plays it in Jellyfin's own player instead.</p>
+                : <p className="text-xs text-text-3">The picture is sent as it is; only {ok.converting.why || 'the sound'} is converted, which is light work for the server.</p>)}
+              {!!ok?.imageSubs &&<p className="text-xs text-text-3">{ok.imageSubs} picture-based subtitle {ok.imageSubs === 1 ? 'track' : 'tracks'} cannot be shown here (burn-in is not supported yet).</p>}
             </div>
             <div className="flex flex-wrap gap-2">
               {ok && <button onClick={markWatched} disabled={watched} className={btn}>{watched ? '✓ Watched' : '✓ Mark watched'}</button>}

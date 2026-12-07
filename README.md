@@ -267,10 +267,20 @@ Jellyfin library needs its usual metadata (TMDB / TheTVDB ids on the items), whi
 - Directly (the file as it is, seeking is instant): MP4 / M4V / MOV / MKV with H.264 (8-bit), VP9 or AV1 video and
   AAC, MP3, Opus or FLAC audio; WebM with VP8, VP9 or AV1 video and Opus or Vorbis audio (a WebM with any other
   audio is converted).
-- Everything else — HEVC / H.265, 10-bit H.264 (common for anime), AC3 / E-AC3 / DTS audio, or choosing an audio
-  track other than the default — is converted by Jellyfin into one stream this player can take (H.264 + stereo AAC).
-  That needs transcoding to be allowed for the user in Jellyfin and a server that can keep up. If a file that should
-  play directly does not, Senpai asks for a converted stream by itself.
+- **HEVC / H.265 (x265)** — also directly, in MP4 / MKV, **when this PC can play it**: Senpai asks the player once
+  whether it decodes HEVC, and 10-bit HEVC, and tells Jellyfin only what it can. That depends on this PC's graphics
+  hardware (the player has no software HEVC decoder), not on the server. Settings → Home server → Jellyfin shows
+  the result: *This PC plays: H.264, VP9, AV1, HEVC (H.265), HEVC 10-bit*.
+- **Sound the player cannot play** — AC3 / E-AC3 / DTS / TrueHD, or an audio track other than the default — with
+  a picture it can: Jellyfin sends the picture as it is and converts only the sound (to stereo AAC). That is light
+  work even for an old server. The player says so in a small line.
+- **A picture the player cannot play** — HEVC on a PC without HEVC, 10-bit H.264 (common for older anime), MPEG-2,
+  VC-1 … — is converted by Jellyfin to H.264 while you watch. That is heavy: a slow server cannot keep up and the
+  video stutters. The player says *This file is being converted on your server — it may stutter on a slow machine*
+  with the reason, and **Open in Jellyfin** is there as always. If your PC does not play HEVC, prefer H.264 (x264)
+  releases: a quality profile / custom format in Sonarr / Radarr can require them.
+- Converting needs transcoding to be allowed for the user in Jellyfin. If a file that should play directly does
+  not, Senpai asks for a converted stream by itself — once; for an HEVC file that means a real conversion to H.264.
 - If Jellyfin can offer neither, the player says *This file needs a format this player can't handle* and offers
   **Open in Jellyfin** (its web player in your browser).
 

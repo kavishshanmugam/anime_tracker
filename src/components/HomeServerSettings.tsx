@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { fmtBytes, serverConfigChanged, spaceText } from '@/lib/server'
+import { capsText, fmtBytes, playCaps, serverConfigChanged, spaceText } from '@/lib/server'
 import { tmdbHasKey } from '@/lib/media'
-import type { ElectronAPI, ServerCleanSettings, ServerCleanView, ServerConfigView, ServerName, ServerServiceView } from '@/types'
+import type { ElectronAPI, PlayCaps,ServerCleanSettings, ServerCleanView, ServerConfigView, ServerName, ServerServiceView } from '@/types'
 
 const INFO: Record<ServerName, { name: string; example: string; does: string; key: string }> = {
   sonarr: { name: 'Sonarr', example: 'http://192.168.1.50:8989', does: 'TV shows and anime: keeps a list of what you want and gets the episodes.', key: 'In Sonarr: Settings → General → API Key.' },
@@ -169,6 +169,8 @@ function WatchAs({ view, onChange }: { view: ServerServiceView; onChange: (c: Se
     return () => { on = false }
   }, [view.url, view.user])
   const who = users?.ok ? users.users.find(u => u.id === users.user) : undefined
+  const [caps, setCaps] = useState<PlayCaps | null>(null)
+  useEffect(() => { playCaps().then(setCaps) }, [])
   return (
     <div className="space-y-2 border-t border-border pt-3">
       <label className="block max-w-xs text-xs text-text-3">Watch as
@@ -184,6 +186,12 @@ function WatchAs({ view, onChange }: { view: ServerServiceView; onChange: (c: Se
             <span className={`h-2 w-2 shrink-0 rounded-full ${who ? DOT.ok : DOT.checking}`} />
             {who ? `Playback is ready — watching as ${who.name}. Progress is also saved to this Jellyfin user.` : users.users.length ? 'Choose who to watch as: playback starts working once a user is picked.' : 'Jellyfin lists no users.'}
           </p>}
+      {caps && (
+        <p className="text-xs text-text-3">
+          This PC plays: <span className="text-text-2">{capsText(caps)}</span>. Anything else has its picture converted by the server while you watch, which a slow server cannot keep up with.
+          {!caps.hevc ? ' HEVC (x265) does not play here: prefer H.264 (x264) releases — a quality profile in Sonarr / Radarr can require them.' : !caps.hevc10 ? ' 10-bit HEVC does not play here: prefer 8-bit or H.264 (x264) releases.' : ''}
+        </p>
+      )}
     </div>
   )
 }

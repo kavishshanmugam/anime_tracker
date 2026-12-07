@@ -1,6 +1,6 @@
 // Home server (Sonarr / Radarr / Jellyfin): what the renderer needs besides window.api.server — whether one is set up,
 // My List's status batch, and the wording of statuses.
-import type { ServerConfigView, ServerFolderSpace, ServerQueueItem, ServerStatus } from '@/types'
+import type { PlayCaps, ServerConfigView, ServerFolderSpace, ServerQueueItem, ServerStatus } from '@/types'
 
 let config: Promise<ServerConfigView | null> | null = null
 /** The saved servers (asked once; Settings calls serverConfigChanged after saving). null = none / not available. */
@@ -65,6 +65,25 @@ export function serverScope(s: ServerStatus): string {
     : 'Episodes on your home server — the whole series, every season'
   return s.attention ? `${what}. A download of it is stuck — see Downloads` : what
 }
+
+let caps: Promise<PlayCaps> | null = null
+/**
+ * Does this PC's <video> play HEVC (Main, and Main 10)? Asked once. Chromium decodes HEVC only through the platform's
+ * hardware decoder (in Electron since v22, no switch needed), so it depends on the GPU. mediaCapabilities is the check
+ * Chromium recommends: unlike canPlayType it also takes "hardware acceleration off" and the resolution into account.
+ * Anything that cannot be asked counts as "no".
+ */
+export const playCaps = (): Promise<PlayCaps> => caps ??= (async () => {
+  const plays = async (codec: string) => {
+    const contentType = `video/mp4; codecs="${codec}"`
+    try { return (await navigator.mediaCapabilities.decodingInfo({ type: 'file', video: { contentType, width: 1920, height: 1080, bitrate: 10_000_000, framerate: 30 } })).supported === true }
+    catch { try { return document.createElement('video').canPlayType(contentType) === 'probably' } catch { return false } }
+  }
+  const hevc = await plays('hvc1.1.6.L120.90')
+  return { hevc, hevc10: hevc && await plays('hvc1.2.4.L120.90') }
+})()
+/** "H.264, VP9, AV1, HEVC, HEVC 10-bit" */
+export const capsText = (c: PlayCaps): string => ['H.264', 'VP9', 'AV1', ...(c.hevc ? ['HEVC (H.265)'] : []), ...(c.hevc10 ? ['HEVC 10-bit'] : [])].join(', ')
 
 /** Bytes → "0.5 GB" / "120 GB" / "2 TB". */
 export function fmtBytes(n: number): string {

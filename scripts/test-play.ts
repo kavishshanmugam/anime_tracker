@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { getAnimeRow, getAppState, initDatabase, registerAllHandlers, setAppState, setTvdbId } from '../electron/database'
 import { deviceId, jellyfinAuth, loadConfig, registerServerHandlers, saveService, type ServerConfig } from '../electron/home-server'
-import { DEVICE_PROFILE, WATCHED_AT as MAIN_WATCHED_AT, checkReport, chooseStream, findEpisode, guid, mapJfEpisodes, mapLibrary, mapTracks, mapUsers, pickUser, registerPlayHandlers, reportBody, resumeChoice, streamAuth, streamHeaders, webUrl } from '../electron/jellyfin-play'
+import { DEVICE_PROFILE, WATCHED_AT as MAIN_WATCHED_AT, checkCaps, checkReport, conversion, deviceProfile, chooseStream, findEpisode, guid, mapJfEpisodes, mapLibrary, mapTracks, mapUsers, pickUser, registerPlayHandlers, reportBody, resumeChoice, streamAuth, streamHeaders, webUrl } from '../electron/jellyfin-play'
 import { airedCount, airedKnown, nextIsOut } from '../src/lib/episodes'
 import { completionTotal } from '../src/lib/media'
 import { RESUME_DONE_AT, STARTED_AFTER, WATCHED_AT, isWatched, resumeDone } from '../src/lib/player'
@@ -143,6 +143,40 @@ async function pure() {
     assert.deepEqual(DEVICE_PROFILE.TranscodingProfiles.map(p => [p.Container, p.Protocol, p.VideoCodec, p.AudioCodec, p.Context]), [['mp4', 'http', 'h264', 'aac', 'Streaming']])
     assert.ok(DEVICE_PROFILE.CodecProfiles[0].Conditions.some(c => c.Property === 'VideoBitDepth' && c.Value === '8'))
     assert.ok(!JSON.stringify(DEVICE_PROFILE).includes('hevc'))
+  })
+  await test('the profile for what this PC plays: HEVC in direct play AND in the conversion\'s copy list only when it plays here; 10-bit only when that does', () => {
+    const of = (caps: any) => { const p = deviceProfile(checkCaps(caps)); return [p.DirectPlayProfiles[0].VideoCodec, p.TranscodingProfiles[0].VideoCodec, p.CodecProfiles.find(c => c.Codec === 'hevc')?.Conditions[0].Value ?? null] }
+    assert.deepEqual(of({ hevc: false, hevc10: false }), ['h264,vp9,av1', 'h264', null])
+    assert.deepEqual(of({ hevc: true, hevc10: false }), ['h264,hevc,vp9,av1', 'h264,hevc', '8'])
+    assert.deepEqual(of({ hevc: true, hevc10: true }), ['h264,hevc,vp9,av1', 'h264,hevc', '10'])
+    assert.deepEqual(of({ hevc: false, hevc10: true }), ['h264,vp9,av1', 'h264', null]) // 10-bit without HEVC is nothing
+    assert.deepEqual(deviceProfile(checkCaps(null)), DEVICE_PROFILE)
+    // h264 is first in every list: it is what a real conversion produces. webm never carries HEVC. Still one progressive mp4.
+    for (const caps of [{ hevc: true, hevc10: true }, { hevc: true, hevc10: false }]) {
+      const p = deviceProfile(caps)
+      assert.deepEqual([p.TranscodingProfiles.length, p.TranscodingProfiles[0].VideoCodec.split(',')[0], p.TranscodingProfiles[0].Container, p.TranscodingProfiles[0].Protocol, p.DirectPlayProfiles[1].VideoCodec, p.CodecProfiles[0]], [1, 'h264', 'mp4', 'http', 'vp8,vp9,av1', DEVICE_PROFILE.CodecProfiles[0]])
+    }
+  })
+  await test('capabilities from the renderer are checked: only an exact `true` counts', () => {
+    for (const bad of [null, undefined, 'x', 1, [], {}, { hevc: 'true', hevc10: 'true' }, { hevc: 1, hevc10: 1 }, { hevc: { a: 1 } }, { hevc10: true }]) assert.deepEqual(checkCaps(bad), { hevc: false, hevc10: false }, JSON.stringify(bad))
+    assert.deepEqual([checkCaps({ hevc: true }), checkCaps({ hevc: true, hevc10: true, extra: 'x' })], [{ hevc: true, hevc10: false }, { hevc: true, hevc10: true }])
+  })
+  await test('why a stream is converted: the picture (heavy) or only the sound / packaging — from Jellyfin\'s reasons, else from the file\'s codec', () => {
+    const src = (video: any, audio: any) => ({ MediaStreams: [{ Type: 'Video', ...video }, { Type: 'Audio', IsDefault: true, ...audio }] })
+    const url = (reasons?: string) => `${BASE}/videos/${HEVC}/stream.mp4?VideoCodec=h264${reasons ? `&TranscodeReasons=${reasons}` : ''}`
+    const none = { hevc: false, hevc10: false }, main = { hevc: true, hevc10: false }, all = { hevc: true, hevc10: true }
+    assert.deepEqual(conversion(src({ Codec: 'hevc', BitDepth: 10 }, { Codec: 'aac' }), url('VideoCodecNotSupported'), none), { video: true, why: 'HEVC (H.265) 10-bit video' })
+    assert.deepEqual(conversion(src({ Codec: 'hevc', BitDepth: 8 }, { Codec: 'eac3' }), url('VideoCodecNotSupported,AudioCodecNotSupported'), none), { video: true, why: 'HEVC (H.265) video' })
+    assert.deepEqual(conversion(src({ Codec: 'hevc', BitDepth: 10 }, { Codec: 'aac' }), url('VideoBitDepthNotSupported'), main), { video: true, why: 'HEVC (H.265) 10-bit video' })
+    // Audio the browser cannot play, with video it can: the picture is copied.
+    assert.deepEqual(conversion(src({ Codec: 'h264', BitDepth: 8 }, { Codec: 'ac3' }), url('AudioCodecNotSupported'), none), { video: false, why: 'AC3 audio' })
+    assert.deepEqual(conversion(src({ Codec: 'hevc', BitDepth: 10 }, { Codec: 'truehd' }), url('AudioCodecNotSupported'), all), { video: false, why: 'TrueHD audio' })
+    assert.deepEqual(conversion(src({ Codec: 'h264' }, { Codec: 'aac' }), url('ContainerNotSupported'), none), { video: false, why: 'the file format' })
+    // No reasons in the address: judged from the codec and what this PC plays.
+    assert.deepEqual([conversion(src({ Codec: 'hevc', BitDepth: 8 }, { Codec: 'dts' }), url(), none).video, conversion(src({ Codec: 'hevc', BitDepth: 8 }, { Codec: 'dts' }), url(), main), conversion(src({ Codec: 'hevc', BitDepth: 10 }, { Codec: 'dts' }), url(), main).video, conversion(src({ Codec: 'h264', BitDepth: 10 }, {}), url(), all).video, conversion(src({ Codec: 'mpeg2video' }, {}), url(), all).why],
+      [true, { video: false, why: 'DTS audio' }, true, true, 'MPEG-2 video'])
+    // Hostile values never reach the page as they are.
+    assert.deepEqual([conversion(null, 'x', none), conversion({ MediaStreams: [{ Type: 'Video', Codec: '<img src=x>' }] }, 'not a url', none)], [{ video: false, why: 'audio' }, { video: true, why: 'video' }])
   })
 
   console.log('\n[Where the key may go]')
@@ -487,6 +521,46 @@ async function handlers() {
     const audio = await ipc('play:open', movie, 1, { audio: 2, sourceId: MOVIE, seek: 50 })
     const asked = last(`POST /Items/${MOVIE}/PlaybackInfo`)
     assert.deepEqual([audio.mode, audio.audioIndex, asked.body.EnableDirectPlay, asked.body.AudioStreamIndex, asked.body.MediaSourceId], ['transcode', 2, false, 2, MOVIE])
+  })
+  await test('an HEVC file: played as it is when this PC plays HEVC, converted (and said so, with the reason) when it does not; AC3 sound never costs a video conversion', async () => {
+    // The stub decides as Jellyfin does (StreamBuilder): direct when the codecs are in the direct-play list; else a stream
+    // in which the video is copied when its codec is in the conversion's list and passes the bit-depth condition.
+    const file = { video: 'hevc', depth: 10, audio: 'aac' }
+    const old = routes[`POST /Items/${HEVC}/PlaybackInfo`]
+    routes[`POST /Items/${HEVC}/PlaybackInfo`] = ({ body }: any) => {
+      const p = body.DeviceProfile, fits = (list: string) => list.split(',').includes(file.video) && Number(p.CodecProfiles.find((c: any) => c.Codec === file.video)?.Conditions.find((c: any) => c.Property === 'VideoBitDepth')?.Value ?? 99) >= file.depth
+      const streams = { MediaStreams: [{ Type: 'Video', Index: 0, Codec: file.video, BitDepth: file.depth }, { Type: 'Audio', Index: 1, Codec: file.audio, IsDefault: true }] }
+      const sound = p.DirectPlayProfiles[0].AudioCodec.split(',').includes(file.audio)
+      if (body.EnableDirectPlay && fits(p.DirectPlayProfiles[0].VideoCodec) && sound) return { MediaSources: [source(HEVC, streams)], PlaySessionId: 's' }
+      const copy = body.AllowVideoStreamCopy && fits(p.TranscodingProfiles[0].VideoCodec)
+      const reasons = [...(copy ? [] : [fits(`${file.video}`) || !p.TranscodingProfiles[0].VideoCodec.includes(file.video) ? 'VideoCodecNotSupported' : 'VideoBitDepthNotSupported']), ...(sound ? [] : ['AudioCodecNotSupported'])]
+      return { MediaSources: [{ ...transcoded(HEVC, body.StartTimeTicks), ...streams, TranscodingUrl: `${transcodingUrl(HEVC, body.StartTimeTicks).replace(/&TranscodeReasons=[^&]*/, '')}&TranscodeReasons=${reasons.join(',')}` }], PlaySessionId: 's' }
+    }
+    const open = (caps?: any, extra: any = {}) => ipc('play:open', hevc, 1, { ...(caps ? { caps } : {}), ...extra })
+    const all = { hevc: true, hevc10: true }, main = { hevc: true, hevc10: false }
+    // 10-bit HEVC + AAC
+    assert.deepEqual([(await open(all)).mode, (await open(all)).converting], ['direct', undefined])
+    for (const caps of [undefined, { hevc: false, hevc10: false }, main, { hevc: 'true', hevc10: 'true' }, { hevc10: true }]) {
+      const r = await open(caps)
+      assert.deepEqual([r.mode, r.converting], ['transcode', { video: true, why: 'HEVC (H.265) 10-bit video' }], JSON.stringify(caps))
+    }
+    const asked = last(`POST /Items/${HEVC}/PlaybackInfo`)
+    assert.deepEqual([asked.body.AllowVideoStreamCopy, asked.body.AllowAudioStreamCopy, asked.body.EnableDirectStream, asked.body.DeviceProfile.TranscodingProfiles[0].VideoCodec], [true, true, true, 'h264'])
+    // 8-bit HEVC
+    file.depth = 8
+    assert.deepEqual([(await open(main)).mode, (await open()).converting.video], ['direct', true])
+    // HEVC + E-AC3 on a PC that plays HEVC: a stream, but the picture is copied — only the sound is converted.
+    file.audio = 'eac3'
+    assert.deepEqual([(await open(main)).mode, (await open(main)).converting], ['transcode', { video: false, why: 'E-AC3 audio' }])
+    assert.deepEqual((await open()).converting, { video: true, why: 'HEVC (H.265) video' })
+    // H.264 + AC3, on any PC: never a video conversion.
+    file.video = 'h264'; file.audio = 'ac3'
+    for (const caps of [undefined, main, all]) assert.deepEqual((await open(caps)).converting, { video: false, why: 'AC3 audio' }, JSON.stringify(caps))
+    // The file as it is failed in the player (`convert`): HEVC is no longer claimed, so the picture is really converted.
+    file.video = 'hevc'; file.audio = 'aac'
+    const again = await open(all, { convert: true })
+    assert.deepEqual([again.mode, again.converting.video, last(`POST /Items/${HEVC}/PlaybackInfo`).body.DeviceProfile.TranscodingProfiles[0].VideoCodec, last(`POST /Items/${HEVC}/PlaybackInfo`).body.EnableDirectPlay], ['transcode', true, 'h264', false])
+    routes[`POST /Items/${HEVC}/PlaybackInfo`] = old
   })
   await test('only an HLS playlist on offer: "needs a format this player can\'t handle", with the item for Open in Jellyfin', async () => {
     const r = await ipc('play:open', hls, 1)

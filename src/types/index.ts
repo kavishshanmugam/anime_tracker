@@ -208,7 +208,11 @@ export interface PlayInfo {
   /** Seconds: where to start, and the length (0 = not known). */
   start: number; duration: number
   subtitles: PlayTrack[]; imageSubs: number; audio: PlayTrack[]; audioIndex: number | null
+  /** A converted stream: `video` = the picture is re-encoded on the server (heavy), else only sound / packaging · `why`: e.g. "HEVC (H.265) 10-bit video". */
+  converting?: { video: boolean; why: string }
 }
+/** What this PC's player was found to play beyond H.264 / VP9 / AV1. */
+export interface PlayCaps { hevc: boolean; hevc10: boolean }
 export interface PlayFail { ok: false; reason: 'not-set' | 'no-user' | 'unmatched' | 'absent' | 'unsupported' | 'error'; message: string; itemId?: string }
 export type ServerConfigView = Record<ServerName, ServerServiceView | null>
 export interface ServerFail { ok: false; reason: 'not-set' | 'unreachable' | 'bad-key' | 'not-app' | 'not-found' | 'rejected' | 'exists' | 'bad-response'; message: string }
@@ -508,7 +512,7 @@ export interface ElectronAPI {
     /** Which of these rows are in the Jellyfin library. {} when Jellyfin is not set up, has no user chosen or does not answer. */
     available: (animeIds: number[]) => Promise<Record<number, true>>
     /** `resume`: Senpai's saved position · `seek`: start there instead · `itemId`: the copy that is playing (a stream being replaced stays with it) · `audio` + `sourceId`: switch the audio track · `convert`: never the file as it is. */
-    open: (animeId: number, episode: number, options?: { resume?: { t: number; d: number } | null; seek?: number; itemId?: string; audio?: number; sourceId?: string; convert?: boolean }) => Promise<PlayInfo | PlayFail>
+    open: (animeId: number, episode: number, options?: { resume?: { t: number; d: number } | null; seek?: number; itemId?: string; audio?: number; sourceId?: string; convert?: boolean; caps?: PlayCaps }) => Promise<PlayInfo | PlayFail>
     report: (kind: 'start' | 'progress' | 'stop', report: { itemId: string; sourceId: string; playSessionId: string | null; position: number; paused: boolean; mode: 'direct' | 'transcode'; watched?: boolean }) => Promise<boolean>
     played: (itemId: string) => Promise<boolean>
     /** A text subtitle track as WebVTT (null = could not be loaded). `from`: second the stream was started at. */
