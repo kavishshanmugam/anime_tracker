@@ -8,6 +8,7 @@ import type { Anime } from '@/types'
 import { useLibrary } from '@/hooks/useLibrary'
 import { useToast } from '@/hooks/useToast'
 import type { ScheduleRow } from '@/lib/upnext'
+import { serverConfig } from '@/lib/server'
 import { ACTIONS, continueActions, filterActions, moveIndex, type PaletteAction } from '@/lib/palette'
 
 interface CommandPaletteProps {
@@ -20,15 +21,17 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const navigate = useNavigate()
-  const { query, setQuery, results, loading } = useSearch()
+  const { query, setQuery, results, loading, more } = useSearch()
+  const [hasServer, setHasServer] = useState(false)
   const { entries, refresh } = useLibrary()
   const { toast } = useToast()
   const [schedule, setSchedule] = useState<ScheduleRow[]>([])
 
   // Actions first (all of them until you type, then the ones matching), anime results under them.
   const actions = useMemo(
-    () => open ? filterActions([...continueActions(entries, schedule), ...ACTIONS], query) : [],
-    [open, entries, schedule, query],
+    // "Go to Downloads" only once Sonarr or Radarr is set up.
+    () => open ? filterActions([...continueActions(entries, schedule), ...ACTIONS.filter(a => hasServer || a.id !== 'go:/downloads')], query) : [],
+    [open, entries, schedule, query, hasServer],
   )
   const shown = loading ? [] : results
   const count = actions.length + shown.length
@@ -37,6 +40,7 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
     if (open) {
       setQuery('')
       setSelectedIndex(0)
+      serverConfig().then(c => setHasServer(!!(c?.sonarr || c?.radarr)))
       // ponytail: raf to wait for mount
       requestAnimationFrame(() => inputRef.current?.focus())
       // Which episodes have aired, for "Continue watching" (same window as Home's Up Next).
@@ -133,10 +137,10 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
               </button>
             </li>
           ))}
-          {loading && (
+          {(loading || (more && count === 0)) && (
             <li className="px-3 py-6 text-center text-sm text-text-3">Searching...</li>
           )}
-          {!loading && query && count === 0 && (
+          {!loading && !more && query && count === 0 && (
             <li className="px-3 py-6 text-center text-sm text-text-3">No results found</li>
           )}
           {!loading &&

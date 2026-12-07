@@ -12,9 +12,10 @@ export default function Downloads() {
   const [busy, setBusy] = useState(false)
   const [at, setAt] = useState<number | null>(null)
 
+  // `fresh` = the Refresh button: skips the main process's short memory and shows on the button. The timer's refreshes are silent.
   const load = useCallback(async (fresh = false) => {
-    setBusy(true)
-    try { setQueue(await window.api.server.queue(fresh)); setAt(Date.now()) } catch { /* keep what is shown */ } finally { setBusy(false) }
+    if (fresh) setBusy(true)
+    try { setQueue(await window.api.server.queue(fresh)); setAt(Date.now()) } catch { setQueue(q => q ?? { configured: true, items: [], errors: [{ service: 'Senpai', message: 'Could not read the downloads' }] }) } finally { setBusy(false) }
   }, [])
 
   useEffect(() => {
@@ -37,6 +38,7 @@ export default function Downloads() {
         <button onClick={() => load(true)} disabled={busy} className="rounded-card border border-border px-4 py-2 text-sm text-text-2 hover:bg-bg-1 disabled:opacity-50">{busy ? 'Refreshing…' : 'Refresh'}</button>
       </div>
 
+      {!queue && <p className="text-sm text-text-3" role="status">Asking your home server…</p>}
       {queue && !queue.configured && (
         <p className="text-sm text-text-3">No home server is set up yet. Connect Sonarr or Radarr in <Link to="/settings?tab=server" className="text-accent hover:underline">Settings → Home server</Link>.</p>
       )}
@@ -53,7 +55,7 @@ export default function Downloads() {
                 <span className={`text-xs font-semibold ${q.warning ? 'text-status-onhold' : 'text-text-2'}`}>{queueLabel(q)}</span>
                 <span className="w-24 text-right font-mono text-xs text-text-2">{q.percent}%{q.status === 'downloading' && timeLeft(q.timeleft) ? ` · ${timeLeft(q.timeleft)}` : ''}</span>
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-bg-2"><div className="h-full rounded-full bg-accent" style={{ width: `${q.percent}%` }} /></div>
+              <div role="progressbar" aria-label={`${q.title}${q.detail ? ` ${q.detail}` : ''}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={q.percent} className="h-1.5 w-full overflow-hidden rounded-full bg-bg-2"><div className="h-full rounded-full bg-accent" style={{ width: `${q.percent}%` }} /></div>
               {q.message && <p className={`text-xs ${q.warning ? 'text-status-onhold' : 'text-text-3'}`}>{q.message}</p>}
             </div>
           ))}

@@ -73,7 +73,9 @@ export default function Calendar() {
   const fetchSchedule = useCallback(() => {
     if (!window.api) { setLoading(false); return }
     setLoading(true)
-    window.api.db.getAiringSchedule(start.toISOString(), addDays(end, 1).toISOString())
+    // Up to the last millisecond of the last day: the query's range includes its end, and movie / TV rows sit at
+    // exactly 00:00, so the next day's midnight would bring in next Monday's rows.
+    window.api.db.getAiringSchedule(start.toISOString(), new Date(addDays(end, 1).getTime() - 1).toISOString())
       .then(r => setItems(r as AiringEntry[]))
       .catch(() => setItems([]))
       .finally(() => setLoading(false))

@@ -113,7 +113,10 @@ function ServiceCard({ service, view, live, onChange, onTest }: {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
   const [options, setOptions] = useState<Options | null>(null)
+  const [optionsError, setOptionsError] = useState<string | null>(null)
   const connected = live?.state === 'done' && live.result.ok
+  // "Test connection" asks the saved address, not what is typed: with unsaved changes it would mislead.
+  const unsaved = !!view && (url.trim().replace(/\/+$/, '') !== view.url || !!key || outside !== view.outside)
 
   const save = async (remove = false) => {
     setBusy(true); setMessage(null)
@@ -128,24 +131,26 @@ function ServiceCard({ service, view, live, onChange, onTest }: {
 
   // Root folders and quality profiles come from the server itself, once it answers.
   useEffect(() => {
-    setOptions(null)
+    setOptions(null); setOptionsError(null)
     if (!connected || service === 'jellyfin') return
     let on = true
-    window.api.server.options(service).then(o => { if (on && o.ok) setOptions(o) }).catch(() => {})
+    window.api.server.options(service).then(o => { if (on) { if (o.ok) setOptions(o); else setOptionsError(o.message) } })
+      .catch(() => { if (on) setOptionsError(`Could not ask ${info.name} for its folders and quality profiles`) })
     return () => { on = false }
-  }, [connected, service, view?.url])
+  }, [connected, service, view?.url]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const pick = async (patch: Partial<Pick<ServerServiceView, 'root' | 'rootAnime' | 'profile'>>) => {
     if (service === 'jellyfin' || !view) return
     const next = { root: view.root, rootAnime: view.rootAnime, profile: view.profile, ...patch }
-    onChange(await window.api.server.setOptions(service, { ...next, profileName: options?.profiles.find(p => p.id === next.profile)?.name }))
+    try { onChange(await window.api.server.setOptions(service, { ...next, profileName: options?.profiles.find(p => p.id === next.profile)?.name })) }
+    catch { setMessage({ ok: false, text: 'Could not save that choice' }) }
   }
   const folder = (label: string, field: 'root' | 'rootAnime') => (
     <label className="block text-xs text-text-3">{label}
-      <select value={view?.[field] ?? ''} onChange={e => pick({ [field]: e.target.value || undefined })} className={`${input} mt-1`}>
+      <select value={view?.[field] ?? ''} disabled={!options} onChange={e => pick({ [field]: e.target.value || undefined })} className={`${input} mt-1 disabled:opacity-60`}>
         <option value="">Choose…</option>
-        {/* A saved folder the server no longer lists stays visible, so it is not silently replaced. */}
-        {view?.[field] && !options?.roots.some(r => r.path === view[field]) && <option value={view[field]}>{view[field]} (not listed by the server)</option>}
+        {/* A saved folder the server no longer lists stays visible, so it is not silently replaced; while the lists load it is shown as it is. */}
+        {view?.[field] && !options?.roots.some(r => r.path === view[field]) && <option value={view[field]}>{view[field]}{options ? ' (not listed by the server)' : ''}</option>}
         {options?.roots.map(r => <option key={r.path} value={r.path}>{r.path}{r.accessible ? '' : ' (not accessible)'}</option>)}
       </select>
     </label>
@@ -176,13 +181,14 @@ function ServiceCard({ service, view, live, onChange, onTest }: {
       <label className="flex items-center gap-2 text-xs text-text-2">
         <input type="checkbox" checked={outside} onChange={e => setOutside(e.target.checked)} className="h-4 w-4 accent-accent" />
         This server is outside my home network
-        <span className="text-text-3">(otherwise only home-network addresses are accepted)</span>
+        <span className="text-text-3">(otherwise only home-network addresses are accepted; an outside address must be https)</span>
       </label>
       <div className="flex flex-wrap items-center gap-2">
         <button onClick={() => save()} disabled={busy || !url.trim()} className="rounded-card bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50">{busy ? 'Saving…' : 'Save and test'}</button>
-        {view && <button onClick={onTest} disabled={busy || live?.state === 'checking'} className="rounded-card border border-border px-4 py-2 text-sm text-text-2 hover:bg-bg-2 disabled:opacity-50">Test connection</button>}
+        {view && <button onClick={onTest} disabled={busy || unsaved || live?.state === 'checking'} title={unsaved ? 'Save first: this tests the saved address' : undefined} className="rounded-card border border-border px-4 py-2 text-sm text-text-2 hover:bg-bg-2 disabled:opacity-50">Test connection</button>}
         {view && <button onClick={() => save(true)} disabled={busy} className="rounded-card border border-border px-4 py-2 text-sm text-text-3 hover:text-status-dropped disabled:opacity-50">Remove</button>}
       </div>
+      {unsaved && <p className="text-xs text-status-onhold">Not saved yet — the status below is for the saved address. “Save and test” to use what you typed.</p>}
       {(message && !message.ok ? message : status) && (() => { const m = message && !message.ok ? message : status!; return (
         <p className={`flex items-center gap-1.5 text-xs ${m.ok ? 'text-text-2' : 'text-status-dropped'}`}>
           <span className={`h-2 w-2 shrink-0 rounded-full ${m.ok ? DOT[dotOf(live)] : DOT.error}`} />{m.text}
@@ -196,13 +202,15 @@ function ServiceCard({ service, view, live, onChange, onTest }: {
             {folder(service === 'sonarr' ? 'Folder for TV shows' : 'Folder for movies', 'root')}
             {service === 'sonarr' && folder('Folder for anime', 'rootAnime')}
             <label className="block text-xs text-text-3">Quality
-              <select value={view.profile ?? ''} onChange={e => pick({ profile: Number(e.target.value) || undefined })} className={`${input} mt-1`}>
+              <select value={view.profile ?? ''} disabled={!options} onChange={e => pick({ profile: Number(e.target.value) || undefined })} className={`${input} mt-1 disabled:opacity-60`}>
                 <option value="">Choose…</option>
-                {view.profile && !options?.profiles.some(p => p.id === view.profile) && <option value={view.profile}>{view.profileName ?? `Profile ${view.profile}`} (not listed by the server)</option>}
+                {view.profile && !options?.profiles.some(p => p.id === view.profile) && <option value={view.profile}>{view.profileName ?? `Profile ${view.profile}`}{options ? ' (not listed by the server)' : ''}</option>}
                 {options?.profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             </label>
           </div>
+          {!options && !optionsError && <p className="text-xs text-text-3" role="status">Asking {info.name} for its folders and quality profiles…</p>}
+          {optionsError && <p className="text-xs text-status-dropped" role="alert">{optionsError}</p>}
           {options && !options.roots.length && <p className="text-xs text-status-onhold">{info.name} has no root folder yet — add one in {info.name} (Settings → Media Management) first.</p>}
         </div>
       )}
