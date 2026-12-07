@@ -1,8 +1,9 @@
 import type { AniListMedia, Anime } from '@/types'
 import { mapAniListToAnime } from './anilist'
 
-/** Route to the in-app player for an episode. */
-export function watchPath(anime: Pick<Anime, 'id' | 'title' | 'title_en' | 'mal_id' | 'episodes_total'>, ep: number): string {
+/** Route to the in-app player for an episode. Movies and TV shows have no player: every "play" button leads to their page instead. */
+export function watchPath(anime: Pick<Anime, 'id' | 'title' | 'title_en' | 'mal_id' | 'episodes_total' | 'media_type'>, ep: number): string {
+  if (anime.media_type && anime.media_type !== 'anime') return `/anime/${anime.id}`
   const params = new URLSearchParams({ title: anime.title })
   if (anime.title_en) params.set('titleEn', anime.title_en)
   if (anime.mal_id) params.set('malId', String(anime.mal_id))

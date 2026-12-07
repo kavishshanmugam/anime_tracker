@@ -108,6 +108,12 @@ export async function syncAiringSchedules(
     onProgress?.(synced, airing.length)
   }
   window.api.db.setAppState('ptw_alerts', JSON.stringify(ptwSent)).catch(() => {})
+  // Movies and TV shows: the main process refreshes them from TMDB (nothing happens without a key).
+  try {
+    const t = await window.api.tmdb.sync()
+    synced += t.synced
+    for (const n of t.notifications) notifications.push({ type: 'new_episode', ...n })
+  } catch { /* TMDB unreachable: anime dates are synced all the same */ }
   window.dispatchEvent(new CustomEvent('senpai:synced'))
   return { synced, notifications }
 }

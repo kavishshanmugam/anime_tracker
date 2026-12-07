@@ -171,7 +171,7 @@ export default function Stats() {
       {/* Overview cards */}
       <div className="grid grid-cols-3 gap-4 md:grid-cols-5">
         {[
-          { label: 'Total Anime', value: stats.totalAnime },
+          { label: 'Titles', value: stats.totalAnime },
           { label: 'Episodes Watched', value: stats.totalEpisodes.toLocaleString() },
           { label: 'Hours Watched', value: Math.round(stats.totalHours).toLocaleString() },
           { label: 'Mean Score', value: stats.meanScore ?? '-' },

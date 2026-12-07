@@ -9,7 +9,7 @@ import { autoStatus } from '../electron/auto-status'
 import { getAllEntryAnimeIds, getSyncEntries, initDatabase, registerAllHandlers } from '../electron/database'
 import { mergePlan, type RemoteEntry } from '../electron/sync-merge'
 import { isAnime, mediaTypeOf, parseMediaFilter, seasonEpisode } from '../src/lib/media'
-import { animeLookupOrder, parseAnimeParam, tmdbPath } from '../src/lib/watch'
+import { animeLookupOrder, parseAnimeParam, tmdbPath, watchPath } from '../src/lib/watch'
 import { computeUpNext } from '../src/lib/upnext'
 import {
   TmdbError, absoluteOf, airedCount, airingAt, createTmdb, day, ensureTitle, flattenSeasons, image, loadSeasons, mapListItem, mapMovie, mapSeason, mapTv,
@@ -173,6 +173,11 @@ async function main() {
     for (const bad of ['tm-603', 'tm-movie-', 'tm-movie-0', 'tm-movie-01', 'tm-book-5', 'tm-tv-5x', 'tm-tv--5', 'TM-TV-5', 'tm-movie-12345678901', 'tm-movie-603/../1', ' tm-tv-5', 'al-tm-tv-5'])
       assert.equal(parseAnimeParam(bad), null, bad)
     assert.deepEqual(animeLookupOrder('tm-book-5'), [])
+    // "Play" never leads a movie / TV row to the player: it leads to the title's page.
+    assert.equal(watchPath({ id: 7, title: 'Fight Club', title_en: null, mal_id: null, episodes_total: 1, media_type: 'movie' }, 1), '/anime/7')
+    assert.equal(watchPath({ id: 8, title: 'Show', title_en: null, mal_id: null, episodes_total: 20, media_type: 'tv' }, 3), '/anime/8')
+    assert.ok(watchPath({ id: 9, title: 'Anime', title_en: null, mal_id: 5, episodes_total: 12, media_type: 'anime' }, 3).startsWith('/watch/9/3?'))
+    assert.ok(watchPath({ id: 9, title: 'Anime', title_en: null, mal_id: 5, episodes_total: 12 }, 3).startsWith('/watch/9/3?'))
   })
 
   console.log('\n[Stats with mixed types]')

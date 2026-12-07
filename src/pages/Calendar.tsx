@@ -12,7 +12,9 @@ import type { DubStatus } from '@/lib/dubs'
 type AiringEntry = AiringScheduleItem & { anime: Anime }
 type View = 'week' | 'month'
 /** One episode in a day cell — from your lists, or a popular show that's airing. */
-interface DayItem { key: string; title: string; cover: string | null; episode: number; at: string; mine: boolean; to: string; malId?: number | null; airing?: string | null }
+interface DayItem { key: string; title: string; cover: string | null; episode: number; at: string; mine: boolean; to: string; malId?: number | null; airing?: string | null
+  /** Set for movies and TV shows (TMDB gives a date, not a time): replaces "E5 · 6:30 pm". */
+  what?: string }
 
 // Per-show dub status only: the dub list has no per-episode data, so there are no dub dates to show.
 const DUB_CHIP: Record<DubStatus, [string, string] | null> = {
@@ -98,7 +100,9 @@ export default function Calendar() {
     const mine = new Set<string>()
     for (const it of items) {
       if (it.anime.anilist_id) mine.add(`${it.anime.anilist_id}:${it.episode}`)
-      add({ key: `m${it.anime_id}-${it.episode}`, title: displayTitle(it.anime), cover: it.anime.cover_url, episode: it.episode, at: it.airing_at, mine: true, to: `/anime/${it.anime_id}`, malId: it.anime.mal_id, airing: it.anime.airing_status })
+      add({ key: `m${it.anime_id}-${it.episode}`, title: displayTitle(it.anime), cover: it.anime.cover_url, episode: it.episode, at: it.airing_at, mine: true, to: `/anime/${it.anime_id}`, malId: it.anime.mal_id, airing: it.anime.airing_status,
+        // ponytail: a TV show's absolute episode number here, not SxxEyy (the season data is not loaded on this page)
+        what: it.anime.media_type === 'movie' ? 'Movie release' : it.anime.media_type === 'tv' ? `TV · E${it.episode}` : undefined })
     }
     if (showPopular) for (const p of popular) {
       if (mine.has(`${p.anilistId}:${p.episode}`)) continue
@@ -127,11 +131,11 @@ export default function Calendar() {
   const entryButton = (it: DayItem, compact: boolean) => (
     <button key={it.key} onClick={() => navigate(it.to)}
       className={`flex w-full items-center gap-1.5 rounded border-l-2 p-1 text-left transition-colors hover:bg-bg-0 ${it.mine ? 'border-accent bg-accent/10' : 'border-transparent bg-bg-2'}`}
-      title={`${it.title} — E${it.episode} at ${time(it.at)}${it.mine ? ' · in your lists' : ' · popular this season'}`}>
+      title={`${it.title} — ${it.what ?? `E${it.episode} at ${time(it.at)}`}${it.mine ? ' · in your lists' : ' · popular this season'}`}>
       {!compact && it.cover && <img src={it.cover} alt="" className="h-8 w-6 shrink-0 rounded object-cover" />}
       <div className="min-w-0 flex-1">
         <p className={`${compact ? 'text-[10px]' : 'text-[11px]'} truncate font-medium ${it.mine ? 'text-text-1' : 'text-text-2'}`}>{it.title}</p>
-        <p className="text-[10px] text-text-3">E{it.episode} · {time(it.at)}</p>
+        <p className="text-[10px] text-text-3">{it.what ?? `E${it.episode} · ${time(it.at)}`}</p>
         {dubChip(it)}
       </div>
     </button>
@@ -216,7 +220,7 @@ export default function Calendar() {
                 {it.cover && <img src={it.cover} alt="" className="h-14 w-10 rounded object-cover" />}
                 <div className="text-left">
                   <p className="text-sm font-medium text-text-1">{it.title}</p>
-                  <p className="text-xs text-text-3">Episode {it.episode} · {time(it.at)}{it.mine ? ' · in your lists' : ''}</p>
+                  <p className="text-xs text-text-3">{it.what ?? `Episode ${it.episode} · ${time(it.at)}`}{it.mine ? ' · in your lists' : ''}</p>
                   {dubChip(it)}
                 </div>
               </button>
