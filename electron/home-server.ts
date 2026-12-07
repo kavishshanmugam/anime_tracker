@@ -401,16 +401,19 @@ export interface TvdbSources {
  * An anime: from the ani.zip mapping (the service the episode list already comes from), which also says where the
  * entry's episodes sit in the series. Nothing found → null; no title match is ever attempted.
  */
-export async function tvdbFor(row: any, src: TvdbSources): Promise<{ tvdb: number | null; map: AnimeMap | null }> {
+export async function tvdbFor(row: any, src: TvdbSources): Promise<{ tvdb: number | null; map: AnimeMap | null; failed: boolean }> {
   const known = int(row?.tvdb_id, 1, MAX_ID)
+  // `failed`: the source could not be asked (offline, not answering), which is not the same as "it has no match".
+  let failed = false
+  const miss = () => { failed = true; return null }
   if (row?.media_type === 'tv') {
-    const tvdb = known ?? (row.tmdb_id ? await src.tmdbTvdb(row.tmdb_id).catch(() => null) : null)
+    const tvdb = known ?? (row.tmdb_id ? await src.tmdbTvdb(row.tmdb_id).catch(miss) : null)
     if (tvdb && tvdb !== known) setTvdbId(row.id, tvdb)
-    return { tvdb, map: null }
+    return { tvdb, map: null, failed }
   }
-  const map = row?.anilist_id ? await src.aniZip(row.anilist_id).catch(() => null) : null
+  const map = row?.anilist_id ? await src.aniZip(row.anilist_id).catch(miss) : null
   if (map?.tvdb && map.tvdb !== known) setTvdbId(row.id, map.tvdb)
-  return { tvdb: map?.tvdb ?? known, map }
+  return { tvdb: map?.tvdb ?? known, map, failed }
 }
 
 // ---------------------------------------------------------------- config (database)
@@ -456,8 +459,11 @@ export function saveService(cfg: ServerConfig, svc: Service, input: any): { ok: 
 
 // ---------------------------------------------------------------- IPC
 
-/** `deps` exists for the tests: they pass their own handler registry and a stubbed fetch. */
-export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, deps: { handle: (channel: string, fn: (...args: any[]) => any) => void; fetch: (url: string, init: any) => Promise<any> } = {
+/**
+ * `notify` tells the renderer that titles were matched in the background (My List asks for its badges again).
+ * `deps` exists for the tests: they pass their own handler registry and a stubbed fetch.
+ */
+export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () => void = () => {}, deps: { handle: (channel: string, fn: (...args: any[]) => any) => void; fetch: (url: string, init: any) => Promise<any> } = {
   handle: (channel, fn) => ipcMain.handle(channel, fn), fetch: (url, init) => net.fetch(url, init),
 }) {
   const api = createServers({ fetch: deps.fetch, config: loadConfig })
@@ -516,18 +522,24 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, deps: { handl
 
   // Rows without a TVDB id are looked up in the background, a few at a time, so My List's badges fill in without
   // every title page having been opened. ponytail: "no match" is remembered for this session only, so those are asked again after a restart.
+  // A row whose lookup failed (offline, source not answering) is not remembered: the next batch asks again.
+  // When a round matched something the renderer is told, since its batch was answered before the round began; its
+  // next batch then also starts the round for the rows past the first 40.
   const tried = new Set<number>()
   let filling = false
   async function fillTvdb(rows: any[]) {
     if (filling) return
     filling = true
+    let found = false
     try {
       for (const row of rows.filter(r => !tried.has(r.id)).slice(0, 40)) {
-        tried.add(row.id)
-        await tvdbFor(row, src).catch(() => {})
+        const r = await tvdbFor(row, src)
+        if (!r.failed) tried.add(row.id)
+        if (r.tvdb) found = true
         await new Promise(r => setTimeout(r, 300))
       }
     } finally { filling = false }
+    if (found) notify()
   }
 
   deps.handle('server:config', () => publicConfig(loadConfig()))

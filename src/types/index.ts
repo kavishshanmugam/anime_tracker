@@ -449,6 +449,8 @@ export interface ElectronAPI {
     /** Add the title to Sonarr / Radarr and start a search. Ask the user first. */
     request: (animeId: number) => Promise<{ ok: true; message: string } | ServerFail>
     queue: (fresh?: boolean) => Promise<{ configured: boolean; items: ServerQueueItem[]; errors: { service: string; message: string }[] }>
+    /** Titles were matched with the server in the background: an earlier `statuses` answer is out of date. Returns the unsubscribe. */
+    onChanged: (callback: () => void) => () => void
   }
   update: {
     state: () => Promise<UpdateState>

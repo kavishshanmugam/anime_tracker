@@ -18,7 +18,7 @@ import { announceCompleted } from '@/components/FinishedModal'
 import { watchPath } from '@/lib/watch'
 import { progressAfterWatching } from '@/lib/progress'
 import { useProfile } from '@/hooks/useProfile'
-import { serverLabel, serverScope, serverStatuses } from '@/lib/server'
+import { onServerChanged, serverLabel, serverScope, serverStatuses } from '@/lib/server'
 import type { ServerStatus } from '@/types'
 import { MEDIA_LABEL, MEDIA_TABS, PLAYBACK_LATER, completionTotal, isAnime, mediaTypeOf, parseMediaFilter, type MediaFilter } from '@/lib/media'
 import FilterPanel, { FilterChips } from '@/components/FilterPanel'
@@ -73,8 +73,10 @@ export default function Library() {
   const entryIds = allEntries.map(e => e.id).join()
   useEffect(() => {
     let live = true
-    serverStatuses(allEntries.map(e => e.id)).then(s => { if (live) setOnServer(s) })
-    return () => { live = false }
+    const load = () => { serverStatuses(allEntries.map(e => e.id)).then(s => { if (live) setOnServer(s) }) }
+    load()
+    const off = onServerChanged(load) // titles matched in the background since the answer: ask again
+    return () => { live = false; off() }
   }, [entryIds]) // eslint-disable-line react-hooks/exhaustive-deps
   const serverBadge = (id: number) => {
     const s = onServer[id], label = serverLabel(s)

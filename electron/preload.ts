@@ -109,6 +109,11 @@ contextBridge.exposeInMainWorld('api', {
     statuses: (animeIds: number[]) => ipcRenderer.invoke('server:statuses', animeIds),
     request: (animeId: number) => ipcRenderer.invoke('server:request', animeId),
     queue: (fresh?: boolean) => ipcRenderer.invoke('server:queue', fresh),
+    onChanged: (callback: () => void) => {
+      const fn = () => callback()
+      ipcRenderer.on('server:changed', fn)
+      return () => { ipcRenderer.removeListener('server:changed', fn) }
+    },
   },
   update: {
     state: () => ipcRenderer.invoke('update:state'),

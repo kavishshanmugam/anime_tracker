@@ -20,6 +20,9 @@ export async function serverStatuses(ids: number[]): Promise<Record<number, Serv
   return batch.data
 }
 
+/** Runs `cb` when the main process has matched more titles with the server; the remembered batch is dropped first. Returns the unsubscribe. */
+export const onServerChanged = (cb: () => void): (() => void) => window.api?.server.onChanged(() => { batch = null; cb() }) ?? (() => {})
+
 /** Badge text for a title's server status ('' = nothing to show). */
 export function serverLabel(s: ServerStatus | null | undefined): string {
   if (!s || s.state !== 'present') return ''

@@ -492,7 +492,7 @@ async function database() {
   const stub = stubFetch(routes)
   const sent: unknown[] = []
   const h: Record<string, (...a: any[]) => any> = {}
-  registerServerHandlers({ tvdbId: async () => 371980 }, { handle: (c, fn) => { h[c] = fn }, fetch: stub.fetch })
+  registerServerHandlers({ tvdbId: async () => 371980 }, undefined, { handle: (c, fn) => { h[c] = fn }, fetch: stub.fetch })
   const ipc = async (name: string, ...args: any[]) => { const r = await h[name](null, ...args); sent.push(r); return r }
 
   await test('settings: connect, pick folders and quality', async () => {
@@ -552,7 +552,7 @@ async function database() {
   await test('My List: every row in one batch — one request per list, only titles that are on the server come back', async () => {
     const fresh: Record<string, (...a: any[]) => any> = {}
     const s2 = stubFetch(routes)
-    registerServerHandlers({ tvdbId: async () => 371980 }, { handle: (c, fn) => { fresh[c] = fn }, fetch: s2.fetch })
+    registerServerHandlers({ tvdbId: async () => 371980 }, undefined, { handle: (c, fn) => { fresh[c] = fn }, fetch: s2.fetch })
     const all = await fresh['server:statuses'](null, [1, 2, 3, 4, tv, movie, movie2, 987654, 'x', -1])
     sent.push(all)
     assert.deepEqual(Object.keys(all).map(Number).sort((a, b) => a - b), [1, 2, tv, movie, movie2].sort((a, b) => a - b))
@@ -560,15 +560,41 @@ async function database() {
     assert.deepEqual([all[1].scope, all[1].have, all[1].total], ['series', 29, 47]) // no ani.zip lookup in the batch: the whole series, said so
     assert.deepEqual([all[movie2].downloading, all[movie].have], [75, 1])
   })
-  await test('My List: rows without a TVDB id are looked up afterwards, in the background', async () => {
+  await test('My List: rows without a TVDB id are looked up afterwards, in the background; the renderer is told, and its next batch has the badge', async () => {
     const id = call('db:upsertAnime', { anilist_id: 555001, title: 'New anime row', episodes_total: 23 })
+    const mappings = routes['GET /mappings']
     routes['GET /mappings'] = ANIZIP
     const fresh: Record<string, (...a: any[]) => any> = {}
-    registerServerHandlers({ tvdbId: async () => 371980 }, { handle: (c, fn) => { fresh[c] = fn }, fetch: stubFetch(routes).fetch })
-    assert.deepEqual(await fresh['server:statuses'](null, [id]), {})
-    await new Promise(r => setTimeout(r, 150))
+    let told = 0, tell = () => {}
+    const matched = new Promise<void>(r => { tell = r })
+    registerServerHandlers({ tvdbId: async () => 371980 }, () => { told++; tell() }, { handle: (c, fn) => { fresh[c] = fn }, fetch: stubFetch(routes).fetch })
+    assert.deepEqual(await fresh['server:statuses'](null, [id]), {}) // answered before the lookup: no badge yet
+    await matched
     assert.equal(getAnimeRow(id).tvdb_id, 377543)
     assert.equal((await fresh['server:statuses'](null, [id]))[id].season, 2) // and with the mapping known, counted as its season
+    assert.equal(told, 1)
+    routes['GET /mappings'] = mappings
+  })
+  await test('My List: a lookup that failed is tried again in the same session; "no match" is not asked twice and tells nobody', async () => {
+    const id = call('db:upsertAnime', { anilist_id: 555003, title: 'Asked while offline', episodes_total: 23 })
+    const none = call('db:upsertAnime', { anilist_id: 555004, title: 'No mapping', episodes_total: 12 })
+    const mappings = routes['GET /mappings']
+    let down = true
+    routes['GET /mappings'] = ({ url }: any) => url.searchParams.get('anilist_id') === '555004' ? 404 : down ? 500 : ANIZIP
+    const fresh: Record<string, (...a: any[]) => any> = {}, s = stubFetch(routes)
+    let told = 0
+    registerServerHandlers({ tvdbId: async () => 371980 }, () => { told++ }, { handle: (c, fn) => { fresh[c] = fn }, fetch: s.fetch })
+    const asked = (anilist: number) => s.calls.filter(c => c.url.includes(`anilist_id=${anilist}`)).length
+    const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+    assert.deepEqual(await fresh['server:statuses'](null, [id, none]), {})
+    for (let i = 0; i < 50 && !asked(555004); i++) await sleep(50)
+    await sleep(400) // the round's last pause
+    assert.deepEqual([asked(555003), asked(555004), told, getAnimeRow(id).tvdb_id], [1, 1, 0, null])
+    down = false
+    for (let i = 0; i < 50 && !told; i++) { await fresh['server:statuses'](null, [id, none]); await sleep(50) }
+    assert.deepEqual([asked(555003), asked(555004), told, getAnimeRow(id).tvdb_id], [2, 1, 1, 377543])
+    assert.equal((await fresh['server:statuses'](null, [id, none]))[id].state, 'present')
+    routes['GET /mappings'] = mappings
   })
   await test('without Sonarr and Radarr set up the batch asks nothing', async () => {
     const saved = getAppState('home_server')!

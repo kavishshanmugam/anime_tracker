@@ -182,7 +182,7 @@ app.whenReady().then(async () => {
   registerAllHandlers(ipcMain)
   registerStreamHandlers(getAppState, setAppState)
   registerAccountHandlers(backupDb)
-  registerServerHandlers(registerTmdbHandlers())
+  registerServerHandlers(registerTmdbHandlers(), () => mainWindow?.webContents.send('server:changed'))
   ipcMain.handle('app:setFullscreen', (_e, on: boolean) => { mainWindow?.setFullScreen(!!on) })
   // Window background follows the app theme (bg-0 of each palette in src/lib/theme.ts); the renderer sends the
   // resolved theme. nativeTheme.themeSource is deliberately left alone: it would change prefers-color-scheme for
