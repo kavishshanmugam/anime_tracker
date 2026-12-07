@@ -537,6 +537,18 @@ async function tmdbDatabase(call: (name: string, ...args: any[]) => any) {
     assert.equal(await reason(ensureTitle(api, 'movie', 999)), 'not-found')
     assert.equal(call('db:getAllAnime').filter((r: any) => r.tmdb_id === 999).length, 0)
   })
+  await run('a movie whose release date moves has one row with the new date; a withdrawn date leaves none', async () => {
+    api.clear(); routes['/movie/550'] = { ...MOVIE, release_date: '2027-03-05', status: 'Post Production' }
+    await saveTitle(api, 'movie', 550, TODAY)
+    assert.deepEqual(schedule(movieId).map((r: any) => [r.episode, r.airing_at]), [[1, airingAt('2027-03-05')]])
+    assert.equal(call('db:getAnime', movieId).airing_status, 'NOT_YET_RELEASED')
+    api.clear(); routes['/movie/550'] = { ...MOVIE, release_date: '', status: 'Canceled' }
+    await saveTitle(api, 'movie', 550, TODAY)
+    assert.deepEqual(schedule(movieId), [])
+    api.clear(); routes['/movie/550'] = MOVIE
+    await saveTitle(api, 'movie', 550, TODAY)
+    assert.deepEqual(schedule(movieId).map((r: any) => r.airing_at), [airingAt('1999-10-15')])
+  })
   await run('a TV show: one row, episode count from the real episode lists, seasons saved, schedule rows by absolute number', async () => {
     tvId = await saveTitle(api, 'tv', 1399, TODAY)
     const row = call('db:getAnime', tvId)

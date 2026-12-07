@@ -21,6 +21,8 @@ import { anilistPath, watchPath, stripHtml } from '@/lib/watch'
 import { displayTitle } from '@/lib/title'
 import { announceCompleted } from '@/components/FinishedModal'
 import { getShowExtras, type ShowExtras } from '@/lib/discovery'
+import { MEDIA_LABEL, PLAYBACK_LATER, isAnime, mediaTypeOf, seasonEpisode } from '@/lib/media'
+import TmdbSetup from '@/components/TmdbSetup'
 
 const STREAMING_SITES = ['Crunchyroll', 'Funimation', 'Netflix', 'Hulu', 'Amazon', 'Disney Plus', 'HIDIVE', 'VRV', 'Bilibili', 'iQIYI', 'Wakanim', 'AnimeLab']
 const STATUSES: { value: MyStatus; label: string }[] = [
@@ -51,7 +53,12 @@ interface ExternalLink {
 export default function AnimeDetail() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { anime, entry, events, loading, updateEntry, deleteEntry, refresh } = useAnimeDetail(id)
+  const { anime, entry, events, loading, problem, updateEntry, deleteEntry, refresh } = useAnimeDetail(id)
+  // Movies and TV shows (TMDB rows): no player, no AniList extras; a show's episodes come with season numbers.
+  const kind = mediaTypeOf(anime), tmdb = kind !== 'anime', movie = kind === 'movie'
+  /** TV: absolute episode number → season number (for the SxxEyy label and the season grouping). */
+  const [seasonOf, setSeasonOf] = useState<Map<number, { season: number; episode: number }>>(new Map())
+  const [seasonPick, setSeasonPick] = useState<number | null>(null)
   const { toast } = useToast()
   const [synopsisExpanded, setSynopsisExpanded] = useState(false)
   const [epPage, setEpPage] = useState(0)
@@ -90,7 +97,7 @@ export default function AnimeDetail() {
 
   // ponytail: prefetch slug on mount, cancel on unmount/navigate away
   useEffect(() => {
-    if (!anime?.title) return
+    if (!anime?.title || !isAnime(anime)) return // the streaming sources are for anime only
     window.api?.stream.prefetch(anime.title, anime.title_en ?? undefined).catch(() => {})
     return () => { window.api?.stream.cancelPrefetch(anime.title).catch(() => {}) }
   }, [anime?.title])
@@ -107,6 +114,20 @@ export default function AnimeDetail() {
     }).catch(() => {})
     return () => { live = false }
   }, [anime?.anilist_id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // TV shows: episode names, stills and air dates from the season data the main process keeps.
+  useEffect(() => {
+    setSeasonOf(new Map()); setSeasonPick(null)
+    if (!anime?.id || mediaTypeOf(anime) !== 'tv') return
+    let live = true
+    setEpMeta(new Map())
+    window.api?.tmdb.episodes(anime.id).then(list => {
+      if (!live) return
+      setEpMeta(new Map(list.map(e => [e.number, { number: e.number, title: e.title, thumbnail: e.thumbnail, airAt: e.airAt }])))
+      setSeasonOf(new Map(list.map(e => [e.number, { season: e.season, episode: e.episode }])))
+    }).catch(() => {})
+    return () => { live = false }
+  }, [anime?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Trailer + studio id (not stored locally).
   const [extras, setExtras] = useState<ShowExtras | null>(null)
@@ -139,7 +160,7 @@ export default function AnimeDetail() {
   // In dub mode, ask the source how many episodes are dubbed so far (null = unknown).
   useEffect(() => {
     setDubCount(null)
-    if (!anime || audio !== 'dub' || !window.api) return
+    if (!anime || audio !== 'dub' || !window.api || !isAnime(anime)) return
     window.api.stream.episodeCount(anime.title, 'dub', { titleEn: anime.title_en ?? undefined, anilistId: anime.anilist_id ?? undefined })
       .then(setDubCount).catch(() => {})
   }, [anime?.id, audio]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -159,11 +180,18 @@ export default function AnimeDetail() {
   }
 
   if (!anime) {
-    return <div data-theme="dark" className="flex min-h-[520px] items-center justify-center bg-bg-0 text-text-2">Anime not found.</div>
+    return (
+      <div data-theme="dark" className="flex min-h-[520px] items-center justify-center bg-bg-0 px-6 text-center text-text-2">
+        {problem ? <TmdbSetup problem={problem} /> : 'Not found.'}
+      </div>
+    )
   }
 
   // The tab choice survives going from one show to the next; Watch Order / Characters need an AniList id, so fall back without one.
-  const tab = !anime.anilist_id && (pickedTab === 'order' || pickedTab === 'cast') ? 'episodes' : pickedTab
+  // A movie has no episode list: its page opens on your tracking.
+  const tab = movie && pickedTab === 'episodes' ? 'tracking' : !anime.anilist_id && (pickedTab === 'order' || pickedTab === 'cast') ? 'episodes' : pickedTab
+  /** "E5" for anime, "S02E05" for a TV show (once its season data is loaded). */
+  const epLabel = (n: number) => { const s = seasonOf.get(n); return s ? seasonEpisode(s.season, s.episode) : `E${n}` }
 
   let relations: Relation[] = []
   let externalLinks: ExternalLink[] = []
@@ -206,7 +234,7 @@ export default function AnimeDetail() {
         })
       }
       refresh()
-      toast(anime.episodes_total && next >= anime.episodes_total ? 'Completed!' : `Episode ${next}`)
+      toast(anime.episodes_total && next >= anime.episodes_total && anime.airing_status !== 'RELEASING' ? 'Completed!' : tmdb ? `${epLabel(next)} watched` : `Episode ${next}`)
     } catch { toast('Failed to update') }
   }
 
@@ -215,17 +243,20 @@ export default function AnimeDetail() {
     if (!anime) return
     const target = Math.max(0, ep)
     const day = dayKey(new Date())
-    const finished = !!anime.episodes_total && target >= anime.episodes_total
+    // A TV show that is still running is not finished by reaching its latest episode (same rule as the +1 button).
+    const finished = !!anime.episodes_total && target >= anime.episodes_total && !(tmdb && anime.airing_status === 'RELEASING')
     const updates: any = { progress: target, last_watched_at: new Date().toISOString() }
     if (!entry?.started_at && target > 0) updates.started_at = day
     if (finished) { updates.my_status = 'completed'; updates.finished_at = day }
     else if (target > 0 && (!entry || entry.my_status === 'plan_to_watch' || entry.my_status === 'completed')) updates.my_status = 'watching'
     else if (target === 0 && !entry) updates.my_status = 'plan_to_watch'
+    // "Watched" switched off on a movie: back on the watchlist. (ponytail: anime keeps its old behaviour here — status untouched.)
+    else if (target === 0 && movie && entry?.my_status === 'completed') { updates.my_status = 'plan_to_watch'; updates.finished_at = null }
     await updateEntry(updates)
     if (target > (entry?.progress ?? 0) && window.api)
       await window.api.db.addWatchEvent({ anime_id: anime.id, episode: target, source: 'manual', watched_at: new Date().toISOString() })
     refresh()
-    toast(finished ? 'Completed!' : target === 0 ? 'Marked all episodes unwatched' : `Watched up to E${target}`)
+    toast(movie ? (finished ? 'Marked watched' : 'Marked unwatched') : finished ? 'Completed!' : target === 0 ? 'Marked all episodes unwatched' : `Watched up to ${epLabel(target)}`)
     if (finished && entry?.my_status !== 'completed') announceCompleted(anime.id)
   }
 
@@ -267,9 +298,10 @@ export default function AnimeDetail() {
   const infoPairs = [
     ['Studio', anime.studio],
     ['Format', anime.format],
-    ['Episodes', anime.episodes_total],
+    ['Episodes', movie ? null : anime.episodes_total],
     ['Season', anime.season && anime.season_year ? `${anime.season} ${anime.season_year}` : null],
-    ['Duration', anime.duration ? `${anime.duration} min/ep` : null],
+    ['Year', tmdb ? anime.season_year : null],
+    ['Duration', anime.duration ? `${anime.duration} min${movie ? '' : '/ep'}` : null],
     ['Score', anime.mean_score ? `${anime.mean_score}%` : null],
   ].filter(([, v]) => v != null) as [string, string | number][]
 
@@ -282,6 +314,7 @@ export default function AnimeDetail() {
     : undefined
   // Paid service you subscribe to → open it in your browser; otherwise the in-app player.
   const playEp = (ep: number) => {
+    if (tmdb) return // movies and TV shows are tracked, not played: never sent to the player / streaming sources
     if (paidLink) { window.open(paidLink.url, '_blank'); return }
     navigate(watchPath(anime, ep))
   }
@@ -302,6 +335,12 @@ export default function AnimeDetail() {
   const pages = Math.ceil(listed / EP_PAGE)
   const epFrom = epPage * EP_PAGE + 1
   const epTo = Math.min(listed, epFrom + EP_PAGE - 1)
+  // A TV show is listed one season at a time (the one with your next episode unless you pick another); anime by pages of 100.
+  const seasons = [...new Set([...seasonOf].filter(([n]) => n <= listed).map(([, s]) => s.season))]
+  const season = !seasons.length ? null : seasonPick != null && seasons.includes(seasonPick) ? seasonPick
+    : seasonOf.get(Math.min(nextEp, listed))?.season ?? seasons[seasons.length - 1]
+  const epNumbers = season != null ? [...seasonOf].filter(([n, s]) => s.season === season && n <= listed).map(([n]) => n)
+    : Array.from({ length: Math.max(0, epTo - epFrom + 1) }, (_, i) => epFrom + i)
 
   const tabBtn = (id: typeof tab, label: string) => (
     <button onClick={() => setTab(id)}
@@ -358,10 +397,11 @@ export default function AnimeDetail() {
                   {DUB_LABEL[dubOf(anime.mal_id, anime.airing_status)]}
                 </span>
               )}
+              {tmdb && <span className="rounded bg-white/10 px-1.5 py-0.5 text-[11px] font-bold text-text-2">{MEDIA_LABEL[kind]}</span>}
               {entry && <StatusBadge status={entry.my_status} />}
               {entry?.my_status === 'watching' && nextAiring?.airAt && (
                 <span className="font-semibold text-accent" title={new Date(nextAiring.airAt).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}>
-                  Ep {nextAiring.number} in {timeUntil(nextAiring.airAt)}
+                  {tmdb ? epLabel(nextAiring.number) : `Ep ${nextAiring.number}`} in {timeUntil(nextAiring.airAt)}
                 </span>
               )}
             </div>
@@ -384,11 +424,26 @@ export default function AnimeDetail() {
             )}
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
+              {movie ? (
+                // A movie is one "episode": watched or not.
+                <button onClick={() => setWatchedUpTo(entry?.my_status === 'completed' ? 0 : 1)}
+                  title={entry?.my_status === 'completed' ? 'Click to mark it unwatched' : 'Marks the movie watched and Completed'}
+                  className={`flex items-center gap-2 rounded-[4px] px-6 py-3 text-sm font-bold uppercase tracking-wide ${entry?.my_status === 'completed' ? 'bg-status-completed/15 text-status-completed hover:bg-status-completed/25' : 'bg-accent text-white hover:bg-accent-hover'}`}>
+                  ✓ {entry?.my_status === 'completed' ? `Watched${entry.finished_at ? ` · ${entry.finished_at}` : ''}` : 'Mark watched'}
+                </button>
+              ) : tmdb ? (
+                <button onClick={handleIncrement} disabled={entry?.my_status === 'completed' || progress >= airedCount}
+                  title={progress >= airedCount ? 'You are caught up with the episodes that are out' : `Marks ${epLabel(progress + 1)} watched`}
+                  className="flex items-center gap-2 rounded-[4px] bg-accent px-6 py-3 text-sm font-bold uppercase tracking-wide text-white hover:bg-accent-hover disabled:opacity-50">
+                  {entry?.my_status === 'completed' ? '✓ Completed' : progress >= airedCount ? 'Caught up' : `✓ Watched ${epLabel(progress + 1)}`}
+                </button>
+              ) : (
               <button onClick={() => playEp(entry?.my_status === 'completed' ? 1 : nextEp)}
                 className="flex items-center gap-2 rounded-[4px] bg-accent px-6 py-3 text-sm font-bold uppercase tracking-wide text-white hover:bg-accent-hover">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>
                 {primaryLabel}{paidLink ? ` on ${paidLink.site}` : ''}
               </button>
+              )}
               <div className="relative">
                 <button onClick={() => setActionsOpen(v => !v)} title="More actions"
                   className="flex h-12 w-12 items-center justify-center rounded-[4px] border-2 border-border text-xl font-bold text-text-2 hover:text-text-1">⋯</button>
@@ -406,7 +461,7 @@ export default function AnimeDetail() {
                     {entry?.my_status === 'completed' && (
                       <button onClick={() => { setActionsOpen(false); handleStartRewatch() }} className="w-full rounded px-3 py-2 text-left text-sm text-accent hover:bg-bg-2">↻ Start rewatch</button>
                     )}
-                    <button onClick={() => { setActionsOpen(false); setTab('order') }} className="w-full rounded px-3 py-2 text-left text-sm text-text-2 hover:bg-bg-2">☰ Whole series: complete / drop…</button>
+                    {!tmdb && <button onClick={() => { setActionsOpen(false); setTab('order') }} className="w-full rounded px-3 py-2 text-left text-sm text-text-2 hover:bg-bg-2">☰ Whole series: complete / drop…</button>}
                     {entry && (
                       <button onClick={() => { setActionsOpen(false); handleRemove() }} className="w-full rounded border-t border-border px-3 py-2 text-left text-sm text-text-3 hover:bg-bg-2 hover:text-status-dropped">Remove from my lists</button>
                     )}
@@ -425,21 +480,22 @@ export default function AnimeDetail() {
                   Trailer
                 </a>
               )}
-              {entry?.my_status !== 'completed' && anime.airing_status !== 'RELEASING' && anime.airing_status !== 'NOT_YET_RELEASED' && (
+              {!movie && entry?.my_status !== 'completed' && anime.airing_status !== 'RELEASING' && anime.airing_status !== 'NOT_YET_RELEASED' && (
                 <button onClick={handleMarkCompleted} title="Watched it elsewhere? Marks every episode watched and the show Completed"
                   className="flex h-12 items-center gap-2 rounded-[4px] border-2 border-status-completed/60 px-4 text-sm font-bold uppercase tracking-wide text-status-completed hover:bg-status-completed/10">
                   ✓ Mark completed
                 </button>
               )}
-              {entry?.my_status === 'completed' && (
+              {!movie && entry?.my_status === 'completed' && (
                 <span className="flex h-12 items-center gap-2 rounded-[4px] bg-status-completed/15 px-4 text-sm font-bold uppercase tracking-wide text-status-completed">
                   ✓ Completed{entry.finished_at ? ` · ${entry.finished_at}` : ''}
                 </span>
               )}
-              {entry && total > 0 && entry.my_status !== 'completed' && (
+              {!movie && entry && total > 0 && entry.my_status !== 'completed' && (
                 <span className="font-mono text-sm text-text-3">{progress}/{total} watched</span>
               )}
             </div>
+            {tmdb && <p className="text-xs text-text-3">{PLAYBACK_LATER}.</p>}
           </div>
         </div>
       </div>
@@ -447,7 +503,7 @@ export default function AnimeDetail() {
       {/* Tabs */}
       <div className="sticky top-[60px] z-30 border-b border-border bg-bg-0/95 px-4 backdrop-blur lg:px-10">
         <div className="flex gap-8">
-          {tabBtn('episodes', listed && total && listed < total ? `Episodes (${listed} of ${total})` : listed ? `Episodes (${listed})` : 'Episodes')}
+          {!movie && tabBtn('episodes', listed && total && listed < total ? `Episodes (${listed} of ${total})` : listed ? `Episodes (${listed})` : 'Episodes')}
           {anime.anilist_id ? tabBtn('order', 'Watch Order') : null}
           {anime.anilist_id ? tabBtn('cast', 'Characters & Staff') : null}
           {tabBtn('tracking', 'Your Tracking')}
@@ -463,7 +519,14 @@ export default function AnimeDetail() {
           listed > 0 ? (
             <section className="space-y-4">
               <div className="flex flex-wrap items-center gap-3">
-                {pages > 1 && (
+                {season != null && (seasons.length > 1 ? (
+                  <select value={season} onChange={e => setSeasonPick(Number(e.target.value))}
+                    className="rounded-[4px] border border-border bg-bg-1 px-3 py-2 text-sm font-semibold text-text-1">
+                    {seasons.map(n => <option key={n} value={n}>Season {n}</option>)}
+                  </select>
+                ) : <span className="text-sm font-semibold text-text-1">Season {season}</span>)}
+                {tmdb && <span className="text-xs text-text-3">Click an episode to mark everything up to it watched.</span>}
+                {season == null && pages > 1 && (
                   <select value={epPage} onChange={e => setEpPage(Number(e.target.value))}
                     className="rounded-[4px] border border-border bg-bg-1 px-3 py-2 text-sm font-semibold text-text-1">
                     {Array.from({ length: pages }, (_, i) => (
@@ -471,7 +534,7 @@ export default function AnimeDetail() {
                     ))}
                   </select>
                 )}
-                {!paidLink && (
+                {!paidLink && !tmdb && (
                   <div className="flex items-center gap-2">
                     <AudioToggle value={audio} onChange={setAudio} />
                     <span className="text-xs text-text-3">
@@ -485,22 +548,24 @@ export default function AnimeDetail() {
                 {paidLink && <span className="text-xs text-text-3">Episodes open on {paidLink.site} (Settings → Streaming Services)</span>}
                 <div className="flex-1" />
                 {nextAiring?.airAt && (
-                  <span className="text-xs text-text-3">E{nextAiring.number} airs {new Date(nextAiring.airAt).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span>
+                  <span className="text-xs text-text-3">{epLabel(nextAiring.number)} airs {tmdb
+                    ? new Date(nextAiring.airAt).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) // TMDB has dates, not times
+                    : new Date(nextAiring.airAt).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span>
                 )}
                 {entry && <div className="w-56"><ProgressBar current={progress} total={anime.episodes_total} accentColor={anime.cover_accent ?? undefined} onIncrement={handleIncrement} /></div>}
               </div>
               <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
-                {Array.from({ length: epTo - epFrom + 1 }, (_, i) => {
-                  const ep = epFrom + i
+                {epNumbers.map(ep => {
                   const meta = epMeta.get(ep)
-                  const watched = ep <= progress || watchedEps.has(ep)
+                  // Watch events of a TV show are not per-episode truth (marking "up to here" logs one event): progress decides.
+                  const watched = ep <= progress || (!tmdb && watchedEps.has(ep))
                   return (
-                    <EpisodeCard key={ep} episode={ep} episodeTitle={meta?.title}
+                    <EpisodeCard key={ep} episode={ep} episodeTitle={meta?.title} label={epLabel(ep)} playable={!tmdb}
                       thumbnail={meta?.thumbnail} fallback={anime.banner_url ?? anime.cover_url}
                       watched={watched} tag={episodeTag(meta)}
                       onToggleWatched={() => setWatchedUpTo(watched ? ep - 1 : ep)}
                       badge={ep === nextEp && entry && !watched ? <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">Up next</span> : undefined}
-                      onClick={() => playEp(ep)} />
+                      onClick={() => tmdb ? setWatchedUpTo(watched ? ep - 1 : ep) : playEp(ep)} />
                   )
                 })}
               </div>
@@ -513,9 +578,11 @@ export default function AnimeDetail() {
                   : audio === 'dub' && dubCount === 0 ? 'No dubbed episodes are out yet — switch to Sub to watch now.'
                   : "Episode count isn't known yet for this show."}
               </p>
-              <button onClick={() => playEp(nextEp)} className="rounded-[4px] bg-accent px-5 py-2.5 text-sm font-bold uppercase text-white hover:bg-accent-hover">
-                Play episode {nextEp}
-              </button>
+              {!tmdb && (
+                <button onClick={() => playEp(nextEp)} className="rounded-[4px] bg-accent px-5 py-2.5 text-sm font-bold uppercase text-white hover:bg-accent-hover">
+                  Play episode {nextEp}
+                </button>
+              )}
             </div>
           )
         )}

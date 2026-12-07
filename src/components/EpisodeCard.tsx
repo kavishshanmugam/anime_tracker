@@ -3,7 +3,12 @@ import { useState, type ReactNode } from 'react'
 /** 16:9 episode thumbnail card (Continue Watching, episode lists, Up Next). */
 export default function EpisodeCard({
   thumbnail, fallback, seriesTitle, episode, episodeTitle, progress, watched, current, badge, tag, onClick, layout = 'card', width, onToggleWatched,
+  label = `E${episode}`, playable = true,
 }: {
+  /** Shown instead of "E<episode>" (TV shows: "S02E05"). */
+  label?: string
+  /** false = no play button on hover (titles the player cannot open). */
+  playable?: boolean
   thumbnail?: string | null
   fallback?: string | null
   seriesTitle?: string
@@ -32,11 +37,13 @@ export default function EpisodeCard({
           className={`h-full w-full object-cover transition-transform duration-300 group-hover/ep:scale-105 ${!useThumb ? 'opacity-60 blur-[1px]' : ''} ${watched ? 'opacity-50' : ''}`} />
       ) : <div className="h-full w-full bg-gradient-to-br from-bg-2 to-bg-1" />}
       {/* Play overlay */}
-      <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover/ep:opacity-100">
-        <span className="flex h-11 w-11 items-center justify-center rounded-full bg-accent/90 text-white">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>
-        </span>
-      </div>
+      {playable && (
+        <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover/ep:opacity-100">
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-accent/90 text-white">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>
+          </span>
+        </div>
+      )}
       {current && <span className="absolute left-1.5 top-1.5 rounded bg-accent px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">Now playing</span>}
       {!current && badge && <div className="absolute left-1.5 top-1.5">{badge}</div>}
       {watched && !current && !onToggleWatched && (
@@ -46,7 +53,7 @@ export default function EpisodeCard({
         <span role="button" tabIndex={0}
           onClick={e => { e.stopPropagation(); onToggleWatched() }}
           onKeyDown={e => { if (e.key === 'Enter') { e.stopPropagation(); onToggleWatched() } }}
-          title={watched ? `Mark E${episode} and later as unwatched` : `Mark E1–E${episode} as watched`}
+          title={watched ? `Mark ${label} and later as unwatched` : `Mark everything up to ${label} as watched`}
           className={`absolute right-1.5 top-1.5 z-10 rounded px-1.5 py-0.5 text-[10px] font-semibold transition-opacity ${
             watched
               ? 'bg-black/70 text-status-completed hover:bg-status-dropped hover:text-white'
@@ -69,7 +76,7 @@ export default function EpisodeCard({
         <div className="min-w-0 py-0.5">
           {seriesTitle && <p className="text-[11px] uppercase tracking-wide text-text-3 truncate">{seriesTitle}</p>}
           <p className={`text-sm font-semibold leading-snug line-clamp-2 ${current ? 'text-accent' : 'text-text-1'}`}>
-            E{episode}{episodeTitle ? ` - ${episodeTitle}` : ''}
+            {label}{episodeTitle ? ` - ${episodeTitle}` : ''}
           </p>
         </div>
       </button>
@@ -82,7 +89,7 @@ export default function EpisodeCard({
       <div className="mt-2">
         {seriesTitle && <p className="text-[11px] font-semibold uppercase tracking-wide text-text-3 truncate">{seriesTitle}</p>}
         <p className="text-sm font-semibold leading-snug text-text-1 line-clamp-2 group-hover/ep:text-accent">
-          E{episode}{episodeTitle ? ` - ${episodeTitle}` : ''}
+          {label}{episodeTitle ? ` - ${episodeTitle}` : ''}
         </p>
       </div>
     </button>
