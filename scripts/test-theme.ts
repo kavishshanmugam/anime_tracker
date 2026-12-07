@@ -60,7 +60,7 @@ for (const [name, a] of Object.entries(ACCENTS)) {
       for (const hex of a[t]) assert.match(hex, /^#[0-9A-F]{6}$/i)
       const ok = (fg: string, bg: string, min: number, what: string) => { const r = contrast(fg, bg); assert.ok(r >= min, `${t} ${what}: ${r.toFixed(2)}, needs ${min}`) }
       ok(accent, p['bg-0'], 4.5, 'accent on bg-0'); ok(accent, p['bg-1'], 4.5, 'accent on bg-1'); ok(accent, p['bg-2'], 3, 'accent on bg-2')
-      // White labels: AA on light; on dark at least as readable as the default purple's.
+      // White labels: AA on light; on dark at least 3 (bold button labels; the default purple scores 3.5).
       ok('#FFFFFF', accent, t === 'light' ? 4.5 : 3, 'white on accent')
       if (t === 'light') ok('#FFFFFF', hover, 4.5, 'white on hover')
     }

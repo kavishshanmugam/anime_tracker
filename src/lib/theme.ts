@@ -28,6 +28,7 @@ export const ACCENT_KEY = 'accent'
 
 /** Accent choices besides the default purple: [accent, hover] per theme. tailwind.config.ts emits them as
  *  [data-accent="<name>"] rules; scripts/test-theme.ts checks every pair for contrast.
+ *  No red: it is the Dropped / destructive colour, and "watching" is drawn in the accent.
  *  ponytail: fixed presets, not a free colour picker - an arbitrary colour can't be guaranteed readable. */
 export const ACCENTS: Record<string, Record<Theme, [string, string]>> = {
   blue: { dark: ['#4A90E8', '#6FA8EE'], light: ['#1D5FD1', '#174EB0'] },
@@ -35,7 +36,6 @@ export const ACCENTS: Record<string, Record<Theme, [string, string]>> = {
   green: { dark: ['#2FA36B', '#4BB884'], light: ['#18794E', '#136340'] },
   orange: { dark: ['#D9742A', '#E38D4E'], light: ['#AD4C0A', '#8F3F08'] },
   pink: { dark: ['#E0589F', '#E87AB4'], light: ['#C2297E', '#A3216A'] },
-  red: { dark: ['#E5605B', '#EC807C'], light: ['#C5302D', '#A62624'] },
 }
 
 /** Stored accent name; anything unknown is the default purple. */
@@ -51,8 +51,9 @@ export function applyAccent(name: string = getAccent()) {
 }
 
 export function setAccent(name: string) {
-  try { localStorage.setItem(ACCENT_KEY, name) } catch { /* private mode */ }
-  applyAccent(parseAccent(name))
+  const accent = parseAccent(name)
+  try { localStorage.setItem(ACCENT_KEY, accent) } catch { /* private mode */ }
+  applyAccent(accent)
 }
 
 /** Anything unreadable → dark (the default, so existing installs look the same). */
