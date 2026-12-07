@@ -1,6 +1,6 @@
 {
   "name": "senpai",
-  "version": "0.1.0",
+  "version": "0.6.0",
   "description": "Anime tracker desktop app",
   "main": "dist-electron/main.js",
   "scripts": {
@@ -65,7 +65,7 @@
     "win": {
       "target": "nsis",
       "icon": "resources/icon.png",
-"signtoolOptions": {
+      "signtoolOptions": {
         "sign": "./build/sign.js",
         "signingHashAlgorithms": []
       }
