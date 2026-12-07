@@ -13,7 +13,7 @@ import TagEditor from '@/components/TagEditor'
 import AudioToggle, { useShowAudio } from '@/components/AudioToggle'
 import { useDubs } from '@/hooks/useDubs'
 import { DUB_LABEL } from '@/lib/dubs'
-import { airedFromMeta, getEpisodeFlags, getEpisodeMeta, withFlags, type EpisodeMeta } from '@/lib/episodes'
+import { airedCount as airedOf, airedFromMeta, getEpisodeFlags, getEpisodeMeta, withFlags, type EpisodeMeta } from '@/lib/episodes'
 import { episodeTag } from '@/lib/player'
 import { latestAired, timeUntil, type ScheduleRow } from '@/lib/upnext'
 import WatchOrder from '@/components/WatchOrder'
@@ -337,12 +337,7 @@ export default function AnimeDetail() {
   // Only list episodes that are actually out (and, for the dub, that are dubbed).
   const metaAired = airedFromMeta(epMeta)
   const scheduleAired = latestAired({ ...anime, entry: entry ?? undefined } as any, schedule, Date.now())
-  const aired = anime.airing_status === 'NOT_YET_RELEASED' ? 0
-    // A TV show's own episode list has every air date; the schedule window can miss its one past row.
-    : tmdb && anime.airing_status === 'RELEASING' ? metaAired ?? 0
-    : anime.airing_status === 'RELEASING' ? Math.min(metaAired ?? Infinity, Number.isFinite(scheduleAired) ? scheduleAired : Infinity)
-    : (total || metaAired || 0)
-  const airedCount = Number.isFinite(aired) ? aired : (metaAired ?? total)
+  const airedCount = airedOf(anime, metaAired, scheduleAired) // shared with the home-server player's Next
   // The episode a movie / TV show's Watch button plays from the home server: the next one, not past what is out
   // (when the count of aired episodes is not known, simply the next one).
   const localNext = movie || entry?.my_status === 'completed' ? 1 : Math.max(1, Math.min(progress + 1, airedCount || progress + 1))

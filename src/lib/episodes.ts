@@ -97,6 +97,23 @@ export function airedFromMeta(meta: Map<number, EpisodeMeta>, now = Date.now()):
   return aired.length ? Math.max(...aired) : 0
 }
 
+/**
+ * How many episodes of a title are out (0 = none, or not known). One rule for the title page and the home-server
+ * player. `metaAired`: airedFromMeta of its episode list · `scheduleAired`: upnext.latestAired.
+ */
+export function airedCount(anime: { airing_status?: string | null; episodes_total?: number | null; media_type?: string | null }, metaAired: number | null, scheduleAired: number): number {
+  const total = anime.episodes_total ?? 0, tmdb = !!anime.media_type && anime.media_type !== 'anime'
+  const aired = anime.airing_status === 'NOT_YET_RELEASED' ? 0
+    // A TV show's own episode list has every air date; the schedule window can miss its one past row.
+    : tmdb && anime.airing_status === 'RELEASING' ? metaAired ?? 0
+    : anime.airing_status === 'RELEASING' ? Math.min(metaAired ?? Infinity, Number.isFinite(scheduleAired) ? scheduleAired : Infinity)
+    : (total || metaAired || 0)
+  return Number.isFinite(aired) ? aired : (metaAired ?? total)
+}
+
+/** Whether the episode after `ep` can be offered: inside the title and already out (`aired` 0 = not known: only the total counts). */
+export const nextIsOut = (ep: number, aired: number, total: number | null | undefined) => (!total || ep < total) && (!aired || ep < aired)
+
 // ---------- Filler / recap flags (Jikan) ----------
 
 /** Episode numbers flagged on MyAnimeList. */

@@ -10,6 +10,7 @@ import path from 'node:path'
 import { getAnimeRow, getAppState, initDatabase, registerAllHandlers, setAppState, setTvdbId } from '../electron/database'
 import { deviceId, jellyfinAuth, loadConfig, registerServerHandlers, saveService, type ServerConfig } from '../electron/home-server'
 import { DEVICE_PROFILE, WATCHED_AT as MAIN_WATCHED_AT, checkReport, chooseStream, findEpisode, guid, mapJfEpisodes, mapLibrary, mapTracks, mapUsers, pickUser, registerPlayHandlers, reportBody, resumeChoice, streamAuth, streamHeaders, webUrl } from '../electron/jellyfin-play'
+import { airedCount, nextIsOut } from '../src/lib/episodes'
 import { completionTotal } from '../src/lib/media'
 import { RESUME_DONE_AT, STARTED_AFTER, WATCHED_AT, isWatched, resumeDone } from '../src/lib/player'
 import { recordStarted, recordWatched } from '../src/lib/progress'
@@ -286,7 +287,19 @@ async function renderer() {
       assert.equal(missingFileRoute(row('movie'), 1, reason)!.to, '/anime/5')
     }
     for (const reason of ['unsupported', 'not-set', 'no-user', 'error', '', 'x']) for (const type of ['anime', 'tv', 'movie']) assert.equal(missingFileRoute(row(type), 1, reason), null, `${type} ${reason}`)
-    assert.ok(missingFileRoute(row('anime'), 3, 'absent')!.message && missingFileRoute(row('tv'), 3, 'absent')!.message)
+    // Only "absent" says it is not on the server; "unmatched" shows what the answer said (what to do about it).
+    const said = "Senpai does not know which season this episode is in yet — open the show's page once, then try again"
+    assert.deepEqual([missingFileRoute(row('tv'), 3, 'absent', said)!.message, missingFileRoute(row('movie'), 1, 'absent', said)!.message, missingFileRoute(row('anime'), 3, 'absent', said)!.message],
+      ['This episode is not on your home server', 'This movie is not on your home server', 'This episode is not on your home server — playing from the sites'])
+    assert.deepEqual([missingFileRoute(row('tv'), 3, 'unmatched', said)!.message, missingFileRoute(row('anime'), 3, 'unmatched', 'No episode mapping')!.message], [said, 'No episode mapping — playing from the sites'])
+    assert.equal(missingFileRoute(row('tv'), 3, 'unmatched')!.message, 'This episode is not on your home server') // an answer without words
+  })
+  await test('Next: only an episode that is out, by the title page\'s rule; a count that is not known leaves only the total', () => {
+    const tv = { media_type: 'tv', airing_status: 'RELEASING', episodes_total: 10 }
+    assert.deepEqual([airedCount(tv, 6, 10), airedCount(tv, null, 10), airedCount({ ...tv, airing_status: 'FINISHED' }, 6, 0), airedCount({ ...tv, airing_status: 'NOT_YET_RELEASED' }, 6, 10)], [6, 0, 10, 0])
+    const anime = { media_type: 'anime', airing_status: 'RELEASING', episodes_total: 12 }
+    assert.deepEqual([airedCount(anime, 7, 8), airedCount(anime, null, 5), airedCount(anime, 7, Infinity), airedCount({ ...anime, episodes_total: null }, null, Infinity)], [7, 5, 7, 0])
+    assert.deepEqual([nextIsOut(5, 6, 10), nextIsOut(6, 6, 10), nextIsOut(9, 10, 10), nextIsOut(10, 10, 10), nextIsOut(6, 0, 10), nextIsOut(10, 0, 10), nextIsOut(40, 0, null), nextIsOut(3, 3, null)], [true, false, true, false, true, false, true, false])
   })
 
   console.log('\n[Started]')

@@ -224,8 +224,9 @@ Jellyfin library needs its usual metadata (TMDB / TheTVDB ids on the items), whi
 
 **What plays directly, what is converted**
 
-- Directly (the file as it is, seeking is instant): MP4 / MKV / WebM with H.264 (8-bit), VP9 or AV1 video and AAC,
-  MP3, Opus or FLAC audio.
+- Directly (the file as it is, seeking is instant): MP4 / M4V / MOV / MKV with H.264 (8-bit), VP9 or AV1 video and
+  AAC, MP3, Opus or FLAC audio; WebM with VP8, VP9 or AV1 video and Opus or Vorbis audio (a WebM with any other
+  audio is converted).
 - Everything else — HEVC / H.265, 10-bit H.264 (common for anime), AC3 / E-AC3 / DTS audio, or choosing an audio
   track other than the default — is converted by Jellyfin into one stream this player can take (H.264 + stereo AAC).
   That needs transcoding to be allowed for the user in Jellyfin and a server that can keep up. If a file that should

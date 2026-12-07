@@ -7,7 +7,9 @@ import { useNavigate, useParams } from 'react-router-dom'
 import type { Anime, PlayFail, PlayInfo } from '@/types'
 import TopNav from '@/components/TopNav'
 import { announceCompleted } from '@/components/FinishedModal'
+import { airedCount, airedFromMeta, getEpisodeMeta, nextIsOut, type EpisodeMeta } from '@/lib/episodes'
 import { completionTotal, isAnime, mediaTypeOf } from '@/lib/media'
+import { latestAired, type ScheduleRow } from '@/lib/upnext'
 import { STARTED_AFTER, isWatched, resumeDone } from '@/lib/player'
 import { recordStarted, recordWatched } from '@/lib/progress'
 import { useToast } from '@/hooks/useToast'
@@ -44,6 +46,7 @@ export default function Play() {
   const [subUrl, setSubUrl] = useState<string | null>(null)
   const [watched, setWatched] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  const [aired, setAired] = useState(0) // episodes that are out; 0 = not known (yet)
 
   const video = useRef<HTMLVideoElement>(null)
   const box = useRef<HTMLDivElement>(null)
@@ -85,7 +88,7 @@ export default function Play() {
     if (mine !== gen.current) return
     asking.current = false
     // The series is on the server but this file is not: an anime goes on to the streaming player, a movie / TV show back to its page.
-    const away = !r.ok && animeRef.current ? missingFileRoute(animeRef.current, epNum, r.reason) : null
+    const away = !r.ok && animeRef.current ? missingFileRoute(animeRef.current, epNum, r.reason, r.message) : null
     if (away) { toast(away.message); navigate(away.to, { replace: true }); return }
     live.current = r.ok ? r : null
     if (r.ok) { pos.current = r.start; setTime(r.start); setLength(r.duration); setEnded(false) }
@@ -219,6 +222,20 @@ export default function Play() {
     return () => { on = false; setSubUrl(null); if (url) URL.revokeObjectURL(url) }
   }, [subKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // How many episodes are out, by the title page's rule (airedCount), so Next never offers an episode that has not aired.
+  useEffect(() => {
+    setAired(0)
+    if (!anime || !window.api || mediaTypeOf(anime) === 'movie') return
+    let on = true
+    const meta: Promise<Map<number, EpisodeMeta>> = isAnime(anime) ? getEpisodeMeta(anime.anilist_id)
+      : window.api.tmdb.episodes(anime.id).then(list => new Map(list.map(e => [e.number, { number: e.number, title: e.title, thumbnail: e.thumbnail, airAt: e.airAt }])))
+    const rows = window.api.db.getAiringSchedule(new Date(Date.now() - 400 * 86_400_000).toISOString(), new Date(Date.now() + 120 * 86_400_000).toISOString())
+    Promise.all([meta.catch(() => new Map<number, EpisodeMeta>()), rows.catch(() => [])]).then(([m, all]) => {
+      if (on) setAired(airedCount(anime, airedFromMeta(m), latestAired(anime as any, (all as ScheduleRow[]).filter(r => r.anime_id === anime.id), Date.now())))
+    })
+    return () => { on = false }
+  }, [anime]) // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     if (!notice) return
     const t = setTimeout(() => setNotice(null), 8000)
@@ -239,7 +256,7 @@ export default function Play() {
 
   const kind = mediaTypeOf(anime), movie = kind === 'movie'
   const total = anime?.episodes_total ?? null
-  const hasNext = !movie && (!total || epNum < total), hasPrev = !movie && epNum > 1
+  const hasNext = !movie && nextIsOut(epNum, aired, total), hasPrev = !movie && epNum > 1
   const goEp = (n: number) => navigate(`/play/${animeId}/${n}`)
   const shown = scrub ?? time
   const sitesLink = anime && isAnime(anime) ? watchPath(anime, epNum, false) : null

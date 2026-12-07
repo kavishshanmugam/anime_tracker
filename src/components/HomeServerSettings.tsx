@@ -22,7 +22,7 @@ const DOT_TEXT = { ok: 'connected', error: 'not answering', checking: 'checkingâ
 
 function Box({ name, note, dot }: { name: string; note: string; dot?: keyof typeof DOT }) {
   return (
-    <div className="min-w-[7.5rem] rounded-card border border-border bg-bg-1 px-3 py-2">
+    <div className="min-w-[5.5rem] max-w-[11rem] flex-1 rounded-card border border-border bg-bg-1 px-2.5 py-2">
       <p className="flex items-center gap-1.5 text-sm font-semibold text-text-1">
         {dot && <span title={DOT_TEXT[dot]} className={`h-2 w-2 shrink-0 rounded-full ${DOT[dot]}`} />}{name}
       </p>
@@ -67,22 +67,23 @@ export default function HomeServerSettings() {
           If you run Sonarr, Radarr and Jellyfin on a computer at home, Senpai can show what is on it and ask it for new titles.
           Nothing is contacted until you save an address here. Which download app is used and where it searches is set up on the server, not in Senpai.
         </p>
-        <div className="space-y-2 overflow-x-auto rounded-card border border-border bg-bg-0 p-3">
-          <div className="flex items-center gap-2">
+        {/* The boxes share the row's width (their notes wrap inside them) and the row wraps when it gets too narrow: no sideways scrolling. */}
+        <div className="space-y-2 rounded-card border border-border bg-bg-0 p-3">
+          <div className="flex flex-wrap items-center gap-2">
             <Box name="Senpai" note="your lists" />
             <Arrow label="information" />
             <Box name="AniList" note="anime details" />
             <Box name="TMDB" note="movie and TV details" dot={tmdb ? 'ok' : 'unset'} />
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Box name="Senpai" note="your lists" />
-            <Arrow label="requests, status" />
-            <div className="flex flex-col gap-2">
+            <Arrow label="requests" />
+            <div className="flex min-w-[5.5rem] max-w-[11rem] flex-1 flex-col gap-2">
               <Box name="Sonarr" note="TV and anime" dot={dotOf(live.sonarr)} />
               <Box name="Radarr" note="movies" dot={dotOf(live.radarr)} />
             </div>
             <Arrow />
-            <Box name="Download app" note="set up on the server" />
+            <Box name="Download app" note="on the server" />
             <Arrow />
             <Box name="Files" note="on the server" />
             <Arrow />
