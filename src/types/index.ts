@@ -240,6 +240,8 @@ export interface ServerPlan {
   ok: true; service: 'sonarr' | 'radarr'; folder: string | null; space: ServerFolderSpace | null
   /** Series only. `exists`: already in Sonarr ("Get more seasons") · `entrySeason`: the season an anime entry is (null = not known) · `releasing`: still coming out. */
   seasons?: ServerSeason[]; exists?: boolean; entrySeason?: number | null; releasing?: boolean
+  /** Sonarr 3: seasons cannot be chosen when adding — the whole series is added. */
+  wholeOnly?: boolean
 }
 /** `shared`: it also holds episodes of other entries of the list · `others`: those entries (whole series of an anime entry). */
 export interface ServerRemoveOption { scope: 'movie' | 'season' | 'series'; season?: number; files: number; size: number; shared?: boolean; others?: string[] }

@@ -207,7 +207,7 @@ export function registerSpaceHandlers(ctx: ServerContext, deps: { handle: (chann
       const found = have?.raw ?? await api.lookupSeries(tvdb)
       const choices = seasonChoices(found.seasons, anime, season)
       return {
-        ok: true as const, service: svc, folder, space, exists: !!have, entrySeason: anime ? season : undefined, releasing: isReleasing(row, found),
+        ok: true as const, service: svc, folder, space, exists: !!have, ...(!have && !await api.seasonChoice() ? { wholeOnly: true } : {}), entrySeason: anime ? season : undefined, releasing: isReleasing(row, found),
         seasons: choices.map(s => { const on = have?.info.seasons.find(x => x.season === s.season); return { ...s, ...(have ? { ticked: false, monitored: !!on?.monitored, have: on?.have ?? 0 } : {}) } }),
       }
     } catch (e) { return fail(e) }

@@ -63,9 +63,7 @@ export default function ServerBlock({ anime, onEpisodes }: { anime: Anime; onEpi
       cancel.current?.focus() // never the button that deletes
       window.api.server.removePlan(id).catch(() => failed).then(r => {
         if (shownId.current !== id) return
-        setRemoval(r)
-        // One thing to remove, or an anime entry's own season: chosen. A TV show: the user says which.
-        if (r.ok && (r.options.length === 1 || (kind === 'anime' && r.options[0]?.scope === 'season'))) setChoice(0)
+        setRemoval(r) // nothing is chosen for the user, even when there is one choice: Delete stays off until they pick
       })
     } else {
       box.current?.focus()
@@ -95,7 +93,8 @@ export default function ServerBlock({ anime, onEpisodes }: { anime: Anime; onEpi
   const series = kind !== 'movie'
   const seasons = plan?.ok ? plan.seasons ?? [] : []
   const picked = [...ticked].sort((a, b) => a - b)
-  const request = () => send(id => window.api.server.request(id, series ? { seasons: picked, future } : undefined))
+  const whole = plan?.ok && plan.wholeOnly === true, canAdd = !series || whole || picked.length > 0
+  const request = () => send(id => window.api.server.request(id, series && !whole ? { seasons: picked, future } : undefined))
   const more = () => send(id => window.api.server.moreSeasons(id, picked))
   const option = removal?.ok && choice !== null ? removal.options[choice] : undefined
   const remove = () => option && send(id => window.api.server.remove(id, option.scope, option.season))
@@ -162,12 +161,13 @@ export default function ServerBlock({ anime, onEpisodes }: { anime: Anime; onEpi
           <div ref={box} tabIndex={-1} role="group" aria-label={`Add to ${name}?`} className="space-y-2 border-t border-border pt-2 focus:outline-none">
             <p className="text-xs text-text-2">
               Add <span className="font-semibold text-text-1">{displayTitle(anime)}</span> to {name}? Folder <span className="font-mono text-text-1">{folder}</span>, quality <span className="text-text-1">{target.profileName ?? `profile ${target.profile}`}</span>.
-              {' '}{kind === 'movie' ? `${name} starts looking for it straight away.` : `${name} starts looking for the seasons ticked below straight away; the others are left alone.`}
+              {' '}{kind === 'movie' ? `${name} starts looking for it straight away.` : whole ? `${name} starts looking for the episodes straight away.` : `${name} starts looking for the seasons ticked below straight away; the others are left alone.`}
             </p>
             {!plan && <p className="text-xs text-text-3" role="status">Asking {name}…</p>}
             {plan && !plan.ok && <p className="text-xs text-status-dropped" role="alert">{plan.message}</p>}
             {space}
-            {plan?.ok && series && (<>
+            {plan?.ok && plan.wholeOnly && <p className="text-xs text-status-onhold">Your Sonarr is version 3: season choice needs version 4, the whole series will be added.</p>}
+            {plan?.ok && series && !plan.wholeOnly && (<>
               {seasonList}
               {kind === 'anime' && (plan.entrySeason != null
                 ? <p className="text-xs text-text-3">This entry is {seasonName(plan.entrySeason).toLowerCase()} of the series on the server. The other seasons belong to other entries of your list — tick them only if you want them too.</p>
@@ -181,9 +181,9 @@ export default function ServerBlock({ anime, onEpisodes }: { anime: Anime; onEpi
               )}
             </>)}
             <div className="flex gap-2">
-              <button onClick={request} disabled={busy || !plan?.ok || (series && !picked.length)} className={`${btn} bg-accent text-white hover:bg-accent-hover`}>{busy ? 'Sending…' : `Add to ${name}`}</button>
+              <button onClick={request} disabled={busy || !plan?.ok || !canAdd} className={`${btn} bg-accent text-white hover:bg-accent-hover`}>{busy ? 'Sending…' : `Add to ${name}`}</button>
               <button onClick={() => setPanel(null)} disabled={busy} className={quiet}>Cancel</button>
-              {plan?.ok && series && !picked.length && <span className="self-center text-xs text-text-3">Tick at least one season.</span>}
+              {plan?.ok && !canAdd &&<span className="self-center text-xs text-text-3">Tick at least one season.</span>}
             </div>
           </div>
         )

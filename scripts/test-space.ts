@@ -80,6 +80,9 @@ async function pure() {
     assert.deepEqual(mapSpace([null, 7, { path: 7 }, { path: '' }, { path: '/a', freeSpace: -5, totalSpace: 'big' }, { path: '/b', freeSpace: 10 * GB, totalSpace: 5 * GB }, { path: '/c', freeSpace: Infinity }], 'x'),
       [{ path: '/a', accessible: true, free: null, total: null, low: false }, { path: '/b', accessible: true, free: 10 * GB, total: null, low: true }, { path: '/c', accessible: true, free: null, total: null, low: false }])
     for (const bad of [null, undefined, 'x', {}, 5]) assert.deepEqual(mapSpace(bad, bad), [])
+    // A reported 0 is a value (full disk: a warning); a missing one falls back to the disk, and without one it is unknown.
+    const disk = [{ path: '/', freeSpace: 50 * GB, totalSpace: 100 * GB }]
+    assert.deepEqual([mapSpace([{ path: '/tv', freeSpace: 0 }], disk)[0], mapSpace([{ path: '/tv' }], disk)[0], mapSpace([{ path: '/tv', freeSpace: null }], [])[0]].map(f => [f.free, f.low]), [[0, true], [50 * GB, false], [null, false]])
   })
   await test('the warning: under 20 GB, or under 10 % of the disk; one constant; unknown space never warns', () => {
     assert.deepEqual(LOW_SPACE, { bytes: 20 * GB, share: 0.1 })
@@ -245,12 +248,13 @@ async function handlers() {
 
   // The stubbed servers' state.
   let seriesList: any[] = [], movieList: any[] = [FIGHT()], fileList = [...files(13, [[0, 1], [1, 9], [2, 4]]), ...files(12, [[1, 24], [2, 23]])]
-  let sonarrQueue: any[] = []
+  let sonarrQueue: any[] = [], sonarrVersion = '4.0.9.2244'
   const ENDED = () => ({ ...SEV(), id: 20, title: 'Ended show', status: 'ended', tvdbId: 1399000, seasons: [season(1, true, 2, 2), season(2, true, 2, 2)], statistics: stats(4, 4) })
   const byQuery = (list: () => any[], name: string) => ({ url }: any) => { const id = url.searchParams.get(name); return id ? list().filter(x => String(x[name]) === id) : list() }
   const routes: Record<string, Route> = {
     'GET /api/v3/rootfolder': ({ url }: any) => url.port === '7878' ? [{ id: 1, path: '/movies', accessible: true, freeSpace: 12 * GB }] : [{ id: 1, path: '/tv', accessible: true, freeSpace: 300 * GB, totalSpace: 4000 * GB }, { id: 2, path: '/anime', accessible: true, freeSpace: 900 * GB, totalSpace: 4000 * GB }],
     'GET /api/v3/qualityprofile': [{ id: 4, name: 'HD-1080p' }],
+    'GET /api/v3/system/status': ({ url }: any) => url.port === '7878' ? { appName: 'Radarr', version: '5.2.6.8376' } : { appName: 'Sonarr', version: sonarrVersion },
     'GET /api/v3/diskspace':({ url }: any) => url.port === '7878' ? [{ path: '/', freeSpace: 12 * GB, totalSpace: 500 * GB }] : [],
     'GET /api/v3/series': byQuery(() => seriesList, 'tvdbId'), 'GET /api/v3/movie': byQuery(() => movieList, 'tmdbId'),
     'GET /api/v3/series/lookup': ({ url }: any) => { const id = Number(url.searchParams.get('term').slice(5)); const have = seriesList.find(s => s.tvdbId === id); return have ? [have] : [SEV(), JJK(), ENDED()].filter(s => s.tvdbId === id).map(lookupOf) },
@@ -359,6 +363,24 @@ async function handlers() {
       assert.deepEqual([r.ok, r.reason, sent.length], [false, 'rejected', 0], JSON.stringify(seasons))
     }
     assert.deepEqual([(await body(film)).r.ok, (await body(987654)).r.reason, (await body('x' as any)).r.reason], [false, 'not-found', 'not-found'])
+  })
+
+  await test('Sonarr 3 (or a version that cannot be read) cannot take a season choice: the whole series is added the v3 way, and the confirmation is told', async () => {
+    for (const version of ['3.0.10.1567', '2.0.0.5344', 'nightly', 'v4']) {
+      sonarrVersion = version; ctx.api.clear()
+      const p = await ipc('server:plan', anime)
+      assert.equal(p.wholeOnly, true, version)
+      const { r, sent: [b] } = await body(anime, { seasons: [2], future: false })
+      assert.deepEqual([r.ok, r.message], [true, 'Jujutsu Kaisen was added to Sonarr — the whole series (season choice needs Sonarr 4); it is searching for the episodes now'], version)
+      // Nothing v3 does not know is added: no 'skip'; monitorNewItems and the seasons stay as the lookup itself gave them (future: false is not applied).
+      assert.deepEqual([b.addOptions, b.monitorNewItems !== lookupOf(JJK()).monitorNewItems,b.seasons, b.seriesType, b.rootFolderPath, b.languageProfileId], [{ monitor: 'all', searchForMissingEpisodes: true }, false, lookupOf(JJK()).seasons, 'anime', '/anime', 1], version)
+      assert.equal((await body(spread)).r.ok, true) // no season to pick on v3: not refused
+    }
+    for (const version of ['4.0.0.1', '5.0.0.12', '10.1.0.0']) {
+      sonarrVersion = version; ctx.api.clear()
+      assert.deepEqual([(await ipc('server:plan', anime)).wholeOnly, (await body(anime)).sent[0].addOptions.monitor], [undefined, 'skip'], version)
+    }
+    sonarrVersion = '4.0.9.2244'; ctx.api.clear()
   })
 
   console.log('\n[Handlers: more seasons of a series that is already there]')

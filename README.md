@@ -213,7 +213,8 @@ How big the files are — quality profile, size limits — is set in Sonarr / Ra
   ticked (specials not); an anime entry with its own season only. Only ticked seasons are watched for and searched.
   *Also get new episodes as they air* appears for titles still coming out: off means seasons that start later are
   not picked up (episodes still to come in a ticked season arrive either way). Nothing downloads by itself other
-  than what you ticked and, with that box on, new episodes. Choosing seasons needs **Sonarr v4 or newer**.
+  than what you ticked and, with that box on, new episodes. Choosing seasons needs **Sonarr v4 or newer**: with
+  Sonarr 3 the confirmation says so and the whole series is added, as before.
 - **Get more seasons** — for a series already on the server: tick the seasons to add; Sonarr starts watching for
   them and searches each.
 - **Remove from server** — on the title's page. It asks the server what is there and shows the number of files and

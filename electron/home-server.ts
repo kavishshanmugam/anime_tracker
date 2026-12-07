@@ -433,6 +433,11 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
 
   return {
     test,
+    /**
+     * Can this Sonarr add a series with only some seasons? Version 4 or newer (from its status answer, remembered for
+     * ten minutes). A version that cannot be read counts as older: the whole series is added, as before.
+     */
+    seasonChoice: (): Promise<boolean> => cached('sonarr:v4', 600_000, async () => Number(/^(\d+)\./.exec((await test('sonarr')).version)?.[1]) >= 4),
     /** Root folders (with the room on their disks) and quality profiles to choose from. */
     options: async (svc: 'sonarr' | 'radarr') => {
       const [roots, profiles] = await Promise.all([space(svc), call(svc, '/api/v3/qualityprofile')])
@@ -466,18 +471,21 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
      * rewrites them), each episode is then monitored exactly when its season is, and `searchForMissingEpisodes`
      * searches the monitored episodes that have aired. `monitorNewItems` says whether a season that appears later is
      * monitored ('all') or not ('none'); episodes still to air in a chosen season arrive either way.
-     * ponytail: 'skip' and `monitorNewItems` are Sonarr v4; a v3 server refuses the request (its message is shown).
+     * 'skip' and `monitorNewItems` are Sonarr v4: with `whole` (a v3 server, see seasonChoice) the series is added
+     * the v3 way instead — every season, `monitor: 'all'` — and `seasons` / `future` are not used.
      */
-    addSeries: async (found: any, o: { anime: boolean; root: string; profile: number; seasons: number[]; future: boolean }) => {
+    addSeries: async (found: any, o: { anime: boolean; root: string; profile: number; seasons: number[]; future: boolean; whole?: boolean }) => {
       if (int(found.id, 1, MAX_ID)) throw new ServerError('exists', 'That series is already in Sonarr')
       const picked = new Set(o.seasons)
       // Whatever the answer (a slow add can run out of time and still have gone through), the remembered lists are dropped.
       const added = await call('sonarr', '/api/v3/series', { body: {
         ...found, qualityProfileId: o.profile, rootFolderPath: o.root, seriesType: o.anime ? 'anime' : 'standard', monitored: true, seasonFolder: true,
         languageProfileId: int(found.languageProfileId, 1, MAX_ID) ?? 1, // Sonarr v3 needs one; v4 ignores the field
-        seasons: list(found.seasons, 500).filter(s => int(s?.seasonNumber, 0, 10_000) !== null).map(s => ({ ...s, monitored: picked.has(s.seasonNumber) })),
-        monitorNewItems: o.future ? 'all' : 'none',
-        addOptions: { monitor: 'skip', searchForMissingEpisodes: true, searchForCutoffUnmetEpisodes: false },
+        ...(o.whole ? { addOptions: { monitor: 'all', searchForMissingEpisodes: true } } : {
+          seasons: list(found.seasons, 500).filter(s => int(s?.seasonNumber, 0, 10_000) !== null).map(s => ({ ...s, monitored: picked.has(s.seasonNumber) })),
+          monitorNewItems: o.future ? 'all' : 'none',
+          addOptions: { monitor: 'skip', searchForMissingEpisodes: true, searchForCutoffUnmetEpisodes: false },
+        }),
       } }).finally(() => fresh('sonarr'))
       return { title: text(added.title, 300) ?? text(found.title, 300)! }
     },
@@ -773,6 +781,10 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
         if (!tvdb) throw new ServerError('not-found', unmatched(row).note!)
         const found = await api.lookupSeries(tvdb)
         if (int(found.id, 1, MAX_ID)) throw new ServerError('exists', 'That series is already in Sonarr')
+        if (!await api.seasonChoice()) { // Sonarr 3: the whole series, whatever was ticked (the confirmation said so)
+          title = (await api.addSeries(found, { anime, root, profile: c.profile, seasons: [], future: true, whole: true })).title
+          return { ok: true as const, message: `${title} was added to Sonarr — the whole series (season choice needs Sonarr 4); it is searching for the episodes now` }
+        }
         const choices = seasonChoices(found.seasons, anime, map ? map.season : savedSeason(row))
         const seasons: number[] = o?.seasons === undefined ? choices.filter(s => s.ticked).map(s => s.season) : Array.isArray(o.seasons) ? [...new Set<number>(o.seasons.slice(0, 500))] : [NaN]
         if (seasons.some(n => !choices.some(s => s.season === n))) throw new ServerError('rejected', 'That is not a season of this series')
