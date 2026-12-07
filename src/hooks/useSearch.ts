@@ -33,11 +33,16 @@ export function useSearch() {
         // AniList unavailable, local results only
       }
 
+      // Movies and TV shows from TMDB (nothing without a key, or when TMDB is unreachable)
+      const tmdb: Anime[] = await window.api?.tmdb.search(q).then(r => r.ok ? r.items.slice(0, 8) : []).catch(() => []) ?? []
+
       // Deduplicate: prefer local entries (they have real IDs)
       const seen = new Set(local.map(a => a.anilist_id).filter(Boolean))
+      const seenTmdb = new Set(local.filter(a => a.tmdb_id).map(a => `${a.media_type}-${a.tmdb_id}`))
       const deduped = [
         ...local,
         ...remote.filter(a => a.anilist_id && !seen.has(a.anilist_id)),
+        ...tmdb.filter(a => !seenTmdb.has(`${a.media_type}-${a.tmdb_id}`)),
       ]
 
       setResults(deduped)

@@ -18,6 +18,7 @@ import { announceCompleted } from '@/components/FinishedModal'
 import { watchPath } from '@/lib/watch'
 import { progressAfterWatching } from '@/lib/progress'
 import { useProfile } from '@/hooks/useProfile'
+import { MEDIA_LABEL, MEDIA_TABS, PLAYBACK_LATER, isAnime, mediaTypeOf, parseMediaFilter, type MediaFilter } from '@/lib/media'
 import FilterPanel, { FilterChips } from '@/components/FilterPanel'
 import TagEditor, { TagManager } from '@/components/TagEditor'
 import { LIBRARY_SORTS, NO_FILTERS, activeFilterCount, matchesFilters, parseFilters, bulkPatch, canonicalTag, cleanTag, parseTags, pruneFilters, sortLibrary, tagCounts,
@@ -40,7 +41,7 @@ const STATUS_TABS: { value: MyStatus | 'all'; label: string }[] = [
 export default function Library() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const { entries, loading, updateEntry, deleteEntry, refresh } = useLibrary()
+  const { entries: allEntries, loading, updateEntry, deleteEntry, refresh } = useLibrary()
   const { toast } = useToast()
 
   const urlStatus = (searchParams.get('status') as MyStatus | null) || 'all'
@@ -66,6 +67,11 @@ export default function Library() {
   const [manageTags, setManageTags] = useState(false)
   const dubOf = useDubs()
   const { name } = useProfile()
+
+  // All / Anime / Movies / TV (remembered). Everything below works on the chosen type's rows.
+  const [media, setMediaState] = useState<MediaFilter>(() => parseMediaFilter(stored('library_type')))
+  const setMedia = (m: MediaFilter) => { setMediaState(m); store('library_type', m) }
+  const entries = useMemo(() => media ? allEntries.filter(e => mediaTypeOf(e) === media) : allEntries, [allEntries, media])
 
   const statusCounts = useMemo(() => {
     const counts: Record<string, number> = { all: entries.length }
@@ -138,7 +144,7 @@ export default function Library() {
   }
 
   // Ticks only ever apply to what's on screen: changing the tab, a filter or the search starts over.
-  useEffect(() => { setSelected(new Set()); setConfirmRemove(false) }, [statusFilter, filters, search])
+  useEffect(() => { setSelected(new Set()); setConfirmRemove(false) }, [statusFilter, filters, search, media])
   const picked = filtered.filter(i => selected.has(i.id))
   const allPicked = filtered.length > 0 && picked.length === filtered.length
 
@@ -174,7 +180,9 @@ export default function Library() {
 
   /** +1 episode straight from the list (finishing the last one completes the show). */
   const handlePlusOne = async (anime: Anime & { entry: any }) => {
-    const patch = progressAfterWatching({ entry: anime.entry, episode: (anime.entry.progress ?? 0) + 1, episodesTotal: anime.episodes_total })
+    const patch = progressAfterWatching({ entry: anime.entry, episode: (anime.entry.progress ?? 0) + 1,
+      // A TV show that is still running is not finished by reaching its latest episode.
+      episodesTotal: !isAnime(anime) && anime.airing_status === 'RELEASING' ? null : anime.episodes_total })
     if (!patch) return
     await updateEntry(anime.id, patch)
     if (patch.my_status === 'completed') announceCompleted(anime.id)
@@ -236,6 +244,12 @@ export default function Library() {
 
         {/* Controls row */}
         <div className="flex flex-wrap items-center gap-3">
+          <div className="flex overflow-hidden rounded-card border border-border" role="group" aria-label="Type">
+            {MEDIA_TABS.map(([value, label]) => (
+              <button key={value} onClick={() => setMedia(value)} aria-pressed={media === value}
+                className={`px-3 py-1.5 text-sm font-semibold ${media === value ? 'bg-accent text-white' : 'bg-bg-1 text-text-2 hover:text-text-1'}`}>{label}</button>
+            ))}
+          </div>
           <input
             type="text"
             placeholder="Search library..."
@@ -312,7 +326,7 @@ export default function Library() {
           activeFilterCount(filters) > 0
             ? <EmptyState title="No shows match your filters" description={search ? 'Try a different search, or clear the filters.' : undefined}
                 action={{ label: 'Clear filters', onClick: () => setFilter(NO_FILTERS) }} />
-            : <EmptyState title="No anime found" description={search ? 'Try a different search.' : 'Your library is empty.'} />
+            : <EmptyState title="Nothing here yet" description={search ? 'Try a different search.' : media ? `No ${MEDIA_TABS.find(t => t[0] === media)![1].toLowerCase()} in this list. Find some in Browse.` : 'Your library is empty.'} />
         ) : view === 'grid' ? (
           <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
             {filtered.map(item => (
@@ -414,10 +428,15 @@ export default function Library() {
                   <ProgressBar current={item.entry.progress} total={item.episodes_total}
                     onIncrement={item.entry.my_status !== 'completed' && (!item.episodes_total || item.entry.progress < item.episodes_total) ? () => handlePlusOne(item) : undefined} />
                 </div>
+                {isAnime(item) ? (
                 <button
                   onClick={e => { e.stopPropagation(); const done = item.entry.my_status === 'completed' || (!!item.episodes_total && item.entry.progress >= item.episodes_total); navigate(watchPath(item, done ? 1 : item.entry.progress + 1)) }}
                   className="w-24 shrink-0 rounded-card border border-border px-2 py-1.5 text-xs font-semibold text-text-1 transition-colors hover:border-accent hover:bg-accent"
                 >▶ {item.entry.my_status === 'completed' ? 'Rewatch' : item.entry.progress > 0 ? `Ep ${item.entry.progress + 1}` : 'Watch'}</button>
+                ) : (
+                  // Movies and TV shows are tracked, not played: no Watch button.
+                  <span className="w-24 shrink-0 text-center text-xs text-text-3" title={`${PLAYBACK_LATER}`}>{MEDIA_LABEL[mediaTypeOf(item)]}</span>
+                )}
                 {/* list row menu */}
                 <div className="relative">
                   <button

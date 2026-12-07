@@ -2,7 +2,9 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useSearch } from '@/hooks/useSearch'
 import { displayTitle } from '@/lib/title'
-import { anilistPath } from '@/lib/watch'
+import { anilistPath, tmdbPath } from '@/lib/watch'
+import { MEDIA_LABEL, isAnime, mediaTypeOf } from '@/lib/media'
+import type { Anime } from '@/types'
 import { useLibrary } from '@/hooks/useLibrary'
 import { useToast } from '@/hooks/useToast'
 import type { ScheduleRow } from '@/lib/upnext'
@@ -61,11 +63,12 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   }
 
   const go = useCallback(
-    (a: { id: number; anilist_id: number | null }) => {
+    (a: Anime) => {
       onClose()
-      // Search results from AniList aren't saved yet (id 0) → open them by AniList id.
+      // Search results from AniList / TMDB aren't saved yet (id 0) → open them by AniList / TMDB id.
       if (a.id) navigate(`/anime/${a.id}`)
       else if (a.anilist_id) navigate(anilistPath(a.anilist_id))
+      else if (a.tmdb_id && !isAnime(a)) navigate(tmdbPath(a.media_type as 'movie' | 'tv', a.tmdb_id))
     },
     [navigate, onClose],
   )
@@ -109,7 +112,7 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search anime or type a command..."
+            placeholder="Search or type a command..."
             className="flex-1 bg-transparent px-3 py-4 text-sm text-text-1 placeholder:text-text-3 focus:outline-none"
           />
           <kbd className="rounded bg-bg-2 px-1.5 py-0.5 font-mono text-xs text-text-3">Esc</kbd>
@@ -138,7 +141,7 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
           )}
           {!loading &&
             results.map((anime, i) => (
-              <li key={anime.id}>
+              <li key={anime.id || `${mediaTypeOf(anime)}-${anime.anilist_id ?? anime.tmdb_id}`}>
                 <button
                   onClick={() => go(anime)}
                   data-selected={i + actions.length === selectedIndex || undefined}
@@ -158,7 +161,7 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium text-text-1">{displayTitle(anime)}</p>
                     <p className="text-xs text-text-3">
-                      {[anime.format, anime.season_year].filter(Boolean).join(' · ')}
+                      {[isAnime(anime) ? anime.format : MEDIA_LABEL[mediaTypeOf(anime)], anime.season_year].filter(Boolean).join(' · ')}
                     </p>
                   </div>
                 </button>
