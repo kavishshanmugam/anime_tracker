@@ -10,7 +10,7 @@
 // For the same reason Jellyfin's playback reports (Sessions/Playing…) run in a session without a user and do not move
 // anyone's resume position: the position is written with UserItems/{id}/UserData as well.
 import { getServerRows } from './database'
-import { KEY_OK, ServerError, checkAddress, deviceId, jellyfinAuth, loadConfig, publicConfig, saveConfig, tvdbFor, type ServerConfig, type ServerContext } from './home-server'
+import { KEY_OK, ServerError, checkAddress, deviceId, jellyfinAuth, loadConfig, patchService, publicConfig, tvdbFor, type ServerConfig, type ServerContext } from './home-server'
 import { flattenSeasons, loadSeasons, seasonEpisodeOf } from './tmdb'
 
 const text = (v: unknown, max: number): string | null => typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null
@@ -27,7 +27,7 @@ const seconds = (v: unknown): number | null => typeof v === 'number' && Number.i
 
 // ---------------------------------------------------------------- mapping (server json → checked values)
 
-export interface JfItem { id: string; name: string; /** Seconds. */ position: number; played: boolean; /** Seconds; 0 = not told. */ runtime: number }
+export interface JfItem { id: string; name: string; /** Seconds. */ position: number; played: boolean; /** Seconds; 0 = not told. */ runtime: number; /** Movies: other items with the same TMDB id (another version of the file). */ alt?: JfItem[] }
 export interface JfEpisode extends JfItem { season: number; episode: number; /** Last episode number of a file that holds several. */ end: number }
 export interface JfLibrary { movies: Map<number, JfItem>; tvdb: Map<number, JfItem>; tmdb: Map<number, JfItem> }
 
@@ -54,7 +54,8 @@ function providerId(ids: unknown, name: string): number | null {
 /**
  * GET /Items (movies and series with their ProviderIds) → lookups by TMDB / TVDB id.
  * Jellyfin 10.10 has no query parameter for "the item with this provider id", so the list is read once and matched here.
- * Two items with the same id (the same movie added twice): the first one listed is used.
+ * Two items with the same id: the first one listed is used; for a movie the others are kept as alternatives (`alt`),
+ * tried when the first cannot be played as it is.
  */
 export function mapLibrary(raw: any): JfLibrary {
   const lib: JfLibrary = { movies: new Map(), tvdb: new Map(), tmdb: new Map() }
@@ -62,7 +63,10 @@ export function mapLibrary(raw: any): JfLibrary {
   for (const r of list(raw?.Items, 200_000)) {
     const item = mapItem(r)
     if (!item) continue
-    if (r.Type === 'Movie') put(lib.movies, providerId(r.ProviderIds, 'tmdb'), item)
+    if (r.Type === 'Movie') {
+      const tmdb = providerId(r.ProviderIds, 'tmdb'), first = tmdb ? lib.movies.get(tmdb) : undefined
+      if (first) (first.alt ??= []).push(item); else put(lib.movies, tmdb, item)
+    }
     else if (r.Type === 'Series') { put(lib.tvdb, providerId(r.ProviderIds, 'tvdb'), item); put(lib.tmdb, providerId(r.ProviderIds, 'tmdb'), item) }
   }
   return lib
@@ -154,6 +158,30 @@ export function streamAuth(url: string, method: string, cfg: ServerConfig, devic
   } catch { return null }
 }
 
+/** The user to watch as: the saved one if the server lists it, else the only user there is, else none. */
+export function pickUser(all: { id: string }[], savedIn: unknown): string | null {
+  const saved = guid(savedIn)
+  return saved && all.some(u => u.id === saved) ? saved : all.length === 1 ? all[0].id : null
+}
+
+/**
+ * What main.ts answers to the app session's onBeforeSendHeaders: the request headers to send, or null to leave the
+ * request as it is. Only a media request (a <video>) made by the main window is ever touched — not a webview's, not a
+ * fetch / xhr, not a frame, not with the window gone. One that is a video stream on the saved Jellyfin address gets
+ * the Authorization header; any other gets an Authorization header REMOVED, so a header set for one hop is never
+ * carried to wherever a redirect points. Nothing saved for Jellyfin: answered at once, nothing touched.
+ */
+export function streamHeaders(d: { url: string; method: string; resourceType: string; webContentsId?: number; requestHeaders: Record<string, string> }, windowId: number | null | undefined, config: () => ServerConfig, device?: string): Record<string, string> | null {
+  if (d.resourceType !== 'media' || typeof windowId !== 'number' || d.webContentsId !== windowId) return null
+  const cfg = config()
+  if (!cfg.jellyfin) return null
+  const auth = streamAuth(d.url, d.method, cfg, device)
+  const sent = Object.keys(d.requestHeaders).filter(k => k.toLowerCase() === 'authorization')
+  if (!auth && !sent.length) return null
+  const headers = Object.fromEntries(Object.entries(d.requestHeaders).filter(([k]) => !sent.includes(k)))
+  return auth ? { ...headers, Authorization: auth } : headers
+}
+
 export interface Track { index: number; label: string; default: boolean }
 /**
  * The subtitle and audio tracks of a MediaSource. Only text subtitles can be shown (fetched as WebVTT); picture
@@ -175,12 +203,14 @@ export function mapTracks(source: any): { subtitles: Track[]; imageSubs: number;
 
 /**
  * Where playback starts, in seconds: Senpai's own saved position for the episode when it has one, else Jellyfin's.
- * A position in the first 30 s or the last minute is not resumed (the rule of src/lib/resume.ts).
+ * A position in the first 30 s or the last minute is not resumed (the rule of src/lib/resume.ts), and neither is a
+ * Jellyfin position past the point where the episode counts as watched: starting there would mark it watched at once.
  */
+export const WATCHED_AT = 0.85 // the same number as WATCHED_AT in src/lib/player.ts (main cannot import from src/; the tests compare them)
 export function resumeChoice(app: { t?: unknown; d?: unknown } | null | undefined, jellyfin: number, duration: number): number {
   const ok = (t: unknown, d: number): t is number => typeof t === 'number' && Number.isFinite(t) && t > 30 && t <= MAX_SECONDS && (!d || t < d - 60)
   if (app && ok(app.t, duration || (seconds(app.d) ?? 0))) return Math.floor(app.t)
-  return ok(jellyfin, duration) ? Math.floor(jellyfin) : 0
+  return ok(jellyfin, duration) && !(duration && jellyfin / duration > WATCHED_AT) ? Math.floor(jellyfin) : 0
 }
 
 export interface PlayReport { itemId: string; sourceId: string; playSessionId: string | null; position: number; paused: boolean; mode: 'direct' | 'transcode' }
@@ -211,13 +241,11 @@ export function registerPlayHandlers(ctx: ServerContext, deps: { handle: (channe
   const address = (): string | null => { const c = loadConfig().jellyfin, a = c ? checkAddress(c.url, c.outside === true) : null; return a?.ok ? a.url : null }
 
   const users = () => api.cached('jellyfin:users', 60_000, async () => mapUsers(await api.jf('/Users')))
-  /** Who is watching: the user picked in Settings, or the only user there is. */
-  const userOf = async (): Promise<string | null> => {
-    const saved = guid(loadConfig().jellyfin?.user)
-    if (saved) return saved
-    const all = await users()
-    return all.length === 1 ? all[0].id : null
-  }
+  /**
+   * Who is watching: the user picked in Settings when the server still lists that user, else the only user there is,
+   * else nobody (a saved user who was deleted on the server is not used). One rule for Settings and for playback.
+   */
+  const userOf = async (): Promise<string | null> => pickUser(await users(), loadConfig().jellyfin?.user)
   const library = (user: string) => api.cached(`jellyfin:library:${user}`, 60_000, async () =>
     mapLibrary(await api.jf('/Items', { query: { userId: user, recursive: true, includeItemTypes: 'Movie,Series', fields: 'ProviderIds', enableImages: false, enableTotalRecordCount: false } })))
   const episodes = (user: string, seriesId: string) => api.cached(`jellyfin:episodes:${user}:${seriesId}`, 30_000, async () =>
@@ -237,12 +265,11 @@ export function registerPlayHandlers(ctx: ServerContext, deps: { handle: (channe
     } else {
       if (row.format === 'MOVIE') return no('unmatched', 'Anime movies are not matched with the server yet')
       const { tvdb, map, failed } = await tvdbFor(row, src)
-      // ani.zip not answering, but the row was matched before and is one whole TVDB season (tvdb_season >= 0; -1 = it is
-      // not): the saved season with the same episode number. Anything less certain is not guessed.
-      const season = failed && tvdb ? int(row.tvdb_season, 0, 10_000) : null
-      if (!tvdb || (!map && season === null)) return failed ? no('error', 'Could not look this anime up just now (ani.zip is not answering) — try again in a moment') : no('unmatched', 'No TheTVDB match is known for this anime, so its files cannot be found in Jellyfin')
+      // Without the live mapping nothing is played, also for a row matched earlier: its saved season says which season
+      // the entry is in, not where in that season its episodes start (a "Part 2" is S04E17 onwards).
+      if (!tvdb || !map) return failed ? no('error', 'Could not look this anime up just now (ani.zip is not answering) — try again in a moment') : no('unmatched', 'No TheTVDB match is known for this anime, so its files cannot be found in Jellyfin')
       series = lib.tvdb.get(tvdb)
-      at = map ? map.eps.get(episode) ?? null : { season: season!, episode }
+      at = map.eps.get(episode) ?? null
       // No mapping for this episode: nothing is guessed.
       if (series && !at) return no('unmatched', 'This episode has no known place in the series on TheTVDB, so its file cannot be found')
     }
@@ -252,14 +279,18 @@ export function registerPlayHandlers(ctx: ServerContext, deps: { handle: (channe
 
   deps.handle('play:users', async () => {
     if (!loadConfig().jellyfin) return no('not-set', 'Jellyfin is not set up yet')
-    try { const all = await users(); return { ok: true as const, users: all, user: guid(loadConfig().jellyfin?.user) ?? (all.length === 1 ? all[0].id : null) } } catch (e) { return broken(e) }
+    try {
+      const all = await users()
+      return { ok: true as const, users: all, user: pickUser(all, loadConfig().jellyfin?.user) }
+    } catch (e) { return broken(e) }
   })
   deps.handle('play:setUser', async (_e, id: unknown) => {
     const cfg = loadConfig(), user = guid(id)
     try {
-      if (cfg.jellyfin && user && (await users()).some(u => u.id === user)) { cfg.jellyfin.user = user; saveConfig(cfg); api.clear('jellyfin') }
+      // Only this one field of the stored row is written (patchService): the other services are not rewritten from what could be read just now.
+      if (cfg.jellyfin && user && (await users()).some(u => u.id === user)) { patchService('jellyfin', { user }); api.clear('jellyfin') }
     } catch { /* not saved: the answer shows the old choice */ }
-    return publicConfig(cfg)
+    return publicConfig(loadConfig())
   })
 
   // Which of these rows can be played from Jellyfin: one remembered library list, whatever the number of rows.
@@ -291,18 +322,30 @@ export function registerPlayHandlers(ctx: ServerContext, deps: { handle: (channe
     try {
       const user = await userOf()
       if (!user) return no('no-user', 'Choose who to watch as in Settings → Home server → Jellyfin')
-      const item = await find(row, episode, user)
-      if (!('id' in item)) return item
-      const start = seconds(o?.seek) ?? resumeChoice(o?.resume, item.position, item.runtime)
+      const found = await find(row, episode, user)
+      if (!('id' in found)) return found
       const audio = int(o?.audio, 0, 1000), sourceId = token(o?.sourceId)
-      const info = await api.jf(`/Items/${item.id}/PlaybackInfo`, { query: { userId: user }, body: {
-        UserId: user, DeviceProfile: DEVICE_PROFILE, StartTimeTicks: Math.round(start * TICKS), MaxStreamingBitrate: DEVICE_PROFILE.MaxStreamingBitrate, AutoOpenLiveStream: false,
-        EnableDirectPlay: audio === null && o?.convert !== true, EnableDirectStream: true, EnableTranscoding: true,
-        ...(audio !== null && sourceId ? { AudioStreamIndex: audio, MediaSourceId: sourceId } : {}),
-      } })
-      // The first version of the file that can be played (the one already playing, when a track is being changed).
-      const playable = list(info.MediaSources, 20).map(s => ({ s, stream: chooseStream(base, item.id, s) })).filter(x => x.stream)
-      const picked = playable.find(x => x.s.Id === sourceId) ?? playable[0]
+      // A stream that is being replaced (seek, audio track, conversion) stays with the copy of the file it was.
+      const copies = [found, ...(found.alt ?? []).slice(0, 4)], playing = copies.find(v => v.id === guid(o?.itemId))
+      const start = seconds(o?.seek) ?? resumeChoice(o?.resume, found.position, found.runtime)
+      const ask = async (item: JfItem) => {
+        const info = await api.jf(`/Items/${item.id}/PlaybackInfo`, { query: { userId: user }, body: {
+          UserId: user, DeviceProfile: DEVICE_PROFILE, StartTimeTicks: Math.round(start * TICKS), MaxStreamingBitrate: DEVICE_PROFILE.MaxStreamingBitrate, AutoOpenLiveStream: false,
+          EnableDirectPlay: audio === null && o?.convert !== true, EnableDirectStream: true, EnableTranscoding: true,
+          ...(audio !== null && sourceId ? { AudioStreamIndex: audio, MediaSourceId: sourceId } : {}),
+        } })
+        // Of the item's versions: the one already playing, else one that plays as it is, else the first that can be converted.
+        const playable = list(info.MediaSources, 20).map(s => ({ s, stream: chooseStream(base, item.id, s) })).filter(x => x.stream)
+        return { item, info, picked: playable.find(x => x.s.Id === sourceId) ?? playable.find(x => x.stream!.mode === 'direct') ?? playable[0] }
+      }
+      let got = await ask(playing ?? found)
+      // The same movie a second time in the library: a copy that plays as it is is preferred over converting the first.
+      if (!playing && audio === null && o?.convert !== true && got.picked?.stream?.mode !== 'direct') for (const other of copies.slice(1)) {
+        const alt = await ask(other).catch(() => null)
+        if (alt?.picked && (alt.picked.stream!.mode === 'direct' || !got.picked)) got = alt
+        if (got.picked?.stream?.mode === 'direct') break
+      }
+      const { item, info, picked } = got
       if (!picked?.stream) return no('unsupported', "This file needs a format this player can't handle", item.id)
       const s = picked.s
       return {
@@ -318,12 +361,14 @@ export function registerPlayHandlers(ctx: ServerContext, deps: { handle: (channe
   deps.handle('play:report', async (_e, kind: unknown, input: any): Promise<boolean> => {
     const r = checkReport(input), path = kind === 'start' ? '' : kind === 'progress' ? '/Progress' : kind === 'stop' ? '/Stopped' : null
     if (!r || path === null || !loadConfig().jellyfin) return false
+    // Stopped: the remembered positions are out of date from now on (dropped first, so an episode opened right after does not resume from the old one).
+    if (kind === 'stop') { api.clear('jellyfin', 'library'); api.clear('jellyfin', 'episodes') }
     try {
       const user = await userOf()
       const done = [api.jf(`/Sessions/Playing${path}`, { body: reportBody(r), empty: true })]
       if (user && path && input.watched !== true) done.push(api.jf(`/UserItems/${r.itemId}/UserData`, { query: { userId: user }, body: { PlaybackPositionTicks: Math.round(r.position * TICKS) }, empty: true }))
       const results = await Promise.allSettled(done)
-      if (kind === 'stop') { api.clear('jellyfin', 'library'); api.clear('jellyfin', 'episodes') } // the remembered positions are out of date
+      if (kind === 'stop') { api.clear('jellyfin', 'library'); api.clear('jellyfin', 'episodes') } // again: a list read while the position was being written
       return results.every(x => x.status === 'fulfilled')
     } catch { return false }
   })

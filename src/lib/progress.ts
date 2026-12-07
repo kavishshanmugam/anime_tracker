@@ -13,13 +13,14 @@ export interface ProgressInput {
 
 /**
  * An episode was watched in a player: the history entry, then progress / status / dates. The one path of both players
- * (streaming sites and home server). `total`: the episode count that finishes the title (null = none does).
+ * (streaming sites and home server). `total`: the episode count that finishes the title (null = none does), or a
+ * function that looks it up — called only after the history entry is written, so a failed lookup cannot lose it.
  * Returns what changed in the library entry.
  */
-export async function recordWatched(animeId: number, episode: number, source: WatchEvent['source'], total: number | null | undefined): Promise<Partial<LibraryEntry> | null> {
+export async function recordWatched(animeId: number, episode: number, source: WatchEvent['source'], total: number | null | undefined | (() => Promise<number | null | undefined>)): Promise<Partial<LibraryEntry> | null> {
   await window.api?.db.addWatchEvent({ anime_id: animeId, episode, source, watched_at: new Date().toISOString() })
   const entry = await window.api?.db.getLibraryEntry(animeId)
-  const update = progressAfterWatching({ entry, episode, episodesTotal: total })
+  const update = progressAfterWatching({ entry, episode, episodesTotal: typeof total === 'function' ? await total() : total })
   if (update) await window.api?.db.upsertLibraryEntry({ anime_id: animeId, ...(entry ? {} : { source: 'in-app' }), ...update })
   return update
 }

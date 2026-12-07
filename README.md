@@ -235,20 +235,22 @@ Jellyfin library needs its usual metadata (TMDB / TheTVDB ids on the items), whi
 
 **Known limits**
 
-- In a converted stream, moving to another position restarts the stream from there (a short wait each time); the
-  buffered part is only what is ahead of the current position.
+- In a converted stream, moving to another position restarts the stream from there (a short wait each time; held
+  arrow keys add up and restart it once); the buffered part is only what is ahead of the current position.
 - Subtitles: text subtitles only (SRT, ASS — shown as plain text, without ASS styling). Picture-based subtitles
   (PGS, VobSub) cannot be shown; burning them in is not supported yet.
 - Whether a show is "on the server" is decided per series in lists; whether one episode's file exists is only known
   when you open it. If it is missing, an anime episode plays from the streaming sites instead (a short note says
   so) and a movie / TV episode takes you back to its page.
-- If ani.zip cannot be reached, an anime that was matched before still plays when its entry is one whole season
-  of the series; otherwise the player says it could not look the anime up.
-- For TV shows the episode is looked up by season / episode number as TMDB lists it; a show that Jellyfin numbers
-  differently can open the wrong episode or none. Anime **movies** are not matched yet.
+- If ani.zip cannot be reached, an anime episode is not played from the server (the player says it could not look
+  the anime up — try again in a moment): where an episode sits in the series is never guessed.
+- For TV shows the episode is looked up by the season / episode number TMDB gives it, in a Jellyfin library that
+  usually follows TheTVDB's numbering. A show the two number differently (other season splits, specials, DVD
+  order) can show an episode as not on the server, or open a different one. Anime **movies** are not matched yet.
 - Jellyfin 10.9 or newer is needed. Jellyfin's dashboard shows the playback under the API key's name rather than
   the user's; the resume position and played mark still go to the chosen user.
-- A second version of the same movie in Jellyfin is ignored (the first one listed is played). No intro skipping,
+- The same movie twice in Jellyfin: the first one listed is played, unless only another copy plays without
+  converting. No intro skipping,
   autoplay countdown, sleep timer or remembered speed in this player yet (those belong to the streaming player).
 
 This has been built against the Sonarr / Radarr API documentation and Jellyfin's server source, and tested with

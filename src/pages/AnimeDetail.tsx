@@ -343,6 +343,9 @@ export default function AnimeDetail() {
     : anime.airing_status === 'RELEASING' ? Math.min(metaAired ?? Infinity, Number.isFinite(scheduleAired) ? scheduleAired : Infinity)
     : (total || metaAired || 0)
   const airedCount = Number.isFinite(aired) ? aired : (metaAired ?? total)
+  // The episode a movie / TV show's Watch button plays from the home server: the next one, not past what is out
+  // (when the count of aired episodes is not known, simply the next one).
+  const localNext = movie || entry?.my_status === 'completed' ? 1 : Math.max(1, Math.min(progress + 1, airedCount || progress + 1))
   const listed = audio === 'dub' && dubCount != null ? Math.min(airedCount, dubCount) : airedCount
   const nextAiring = [...epMeta.values()].filter(e => e.airAt && e.airAt > Date.now()).sort((a, b) => a.number - b.number)[0]
     ?? (() => { const r = schedule.filter(x => Date.parse(x.airing_at) > Date.now()).sort((a, b) => a.episode - b.episode)[0]; return r ? { number: r.episode, airAt: Date.parse(r.airing_at) } : undefined })()
@@ -439,11 +442,11 @@ export default function AnimeDetail() {
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
               {tmdb && local && (
-                <button onClick={() => playEp(movie || entry?.my_status === 'completed' ? 1 : Math.max(1, Math.min(progress + 1, airedCount || 1)))}
+                <button onClick={() => playEp(localNext)}
                   title="Plays the file from your home server"
                   className="flex items-center gap-2 rounded-[4px] bg-accent px-6 py-3 text-sm font-bold uppercase tracking-wide text-white hover:bg-accent-hover">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>
-                  {movie ? 'Watch' : `Watch ${epLabel(entry?.my_status === 'completed' ? 1 : Math.max(1, Math.min(progress + 1, airedCount || 1)))}`}
+                  {movie ? 'Watch' : `Watch ${epLabel(localNext)}`}
                 </button>
               )}
               {movie ? (

@@ -361,8 +361,8 @@ function WatchPlayer() {
     try {
       // One progress per show regardless of Sub/Dub; the language is only noted in the history.
       // The count that finishes the show: the one the page was opened with, else the shared rule (for an anime: its episode count, as before).
-      const row = totalEps ? null : await window.api?.db.getAnime(Number(id))
-      const total = totalEps ?? (row ? completionTotal(row) : null)
+      // (Asked for only after the history row is written, inside recordWatched: a failed lookup cannot lose that row.)
+      const total = async () => { const row = totalEps ? null : await window.api?.db.getAnime(Number(id)); return totalEps ?? (row ? completionTotal(row) : null) }
       const update = await recordWatched(Number(id), epNum, `in-app · ${audioRef.current}`, total) // shared with the home-server player
       if (update?.my_status === 'completed') { setNotice('Series completed 🎉 — marked as Completed in your lists'); announceCompleted(Number(id)) }
     } catch { /* non-fatal */ }

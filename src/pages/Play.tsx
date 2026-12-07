@@ -55,6 +55,9 @@ export default function Play() {
   const watchedRef = useRef(false)
   const startedMark = useRef(false) // "started watching" was recorded for this episode
   const lastSave = useRef(0)
+  const asking = useRef(false) // a stream has been asked for and not answered yet
+  const firstOpen = useRef(true) // no stream of this episode has played yet
+  const pending = useRef<{ to: number; timer: ReturnType<typeof setTimeout> } | null>(null) // a seek in a converted stream, waiting for the keys to settle
   const audio = useRef<number | null>(null) // an audio track picked by hand
   const convert = useRef(false) // the file as it is did not play: only converted streams from now on
   const prefs = useRef({ volume: 1, muted: false, rate: 1 })
@@ -68,29 +71,33 @@ export default function Play() {
 
   /** Ask the main process for a stream. `seek`: from that second (also how a converted stream is seeked). */
   const open = useCallback(async (seek?: number) => {
-    const mine = ++gen.current
+    const mine = ++gen.current, old = live.current
+    // From here until the answer the old <video> is still on the page while its stream is being ended on the server:
+    // whatever it fires (an error, "ended") is about the stream that is going away and is ignored.
+    asking.current = true
     report('stop') // ends the server's conversion of the stream being replaced
-    if (live.current) setBusy(true)
+    if (old) setBusy(true)
     await loadResume()
     const r = await window.api.play.open(animeId, epNum, {
       resume: getResume(animeId, epNum) ?? null, ...(seek != null ? { seek } : {}), ...(convert.current ? { convert: true } : {}),
-      ...(audio.current != null && live.current ? { audio: audio.current, sourceId: live.current.sourceId } : {}),
+      ...(old ? { itemId: old.itemId } : {}), ...(audio.current != null && old ? { audio: audio.current, sourceId: old.sourceId } : {}),
     }).catch(() => FAILED)
     if (mine !== gen.current) return
+    asking.current = false
     // The series is on the server but this file is not: an anime goes on to the streaming player, a movie / TV show back to its page.
     const away = !r.ok && animeRef.current ? missingFileRoute(animeRef.current, epNum, r.reason) : null
     if (away) { toast(away.message); navigate(away.to, { replace: true }); return }
-    const first = !live.current
     live.current = r.ok ? r : null
     if (r.ok) { pos.current = r.start; setTime(r.start); setLength(r.duration); setEnded(false) }
-    if (r.ok && first) setSub(r.subtitles.find(s => s.default)?.index ?? null)
+    // The default subtitles once per episode, not again when the stream is replaced (a seek, another audio track).
+    if (r.ok && firstOpen.current) { firstOpen.current = false; setSub(r.subtitles.find(s => s.default)?.index ?? null) }
     setInfo(r); setBusy(false)
   }, [animeId, epNum, report]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // A new title / episode: everything starts over. Leaving reports "stopped" (which also ends a conversion).
   useEffect(() => {
     if (!window.api) return
-    live.current = null; animeRef.current = null; started.current = false; startedMark.current = false; watchedRef.current = false; audio.current = null; convert.current = false; lastSave.current = 0
+    live.current = null; animeRef.current = null; started.current = false; startedMark.current = false; watchedRef.current = false; audio.current = null; convert.current = false; lastSave.current = 0; asking.current = false; firstOpen.current = true
     setAnime(null); setInfo(null); setBusy(false); setWatched(false); setNotice(null); setSub(null); setEnded(false); setTime(0); setLength(0); setBuffered(0)
     const mine = ++gen.current
     window.api.db.getAnime(animeId).then(a => {
@@ -99,7 +106,14 @@ export default function Play() {
       animeRef.current = a; setAnime(a)
       open()
     }, () => { if (mine === gen.current) setInfo(FAILED) })
-    return () => { gen.current++; report('stop'); live.current = null }
+    // Closing the window: one last "stopped" (best effort — the app may be gone before it is sent).
+    const onClose = () => report('stop')
+    window.addEventListener('beforeunload', onClose)
+    return () => {
+      window.removeEventListener('beforeunload', onClose)
+      if (pending.current) { clearTimeout(pending.current.timer); pending.current = null }
+      gen.current++; report('stop'); live.current = null
+    }
   }, [animeId, epNum]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const ok = info?.ok ? info : null
@@ -119,7 +133,8 @@ export default function Play() {
 
   const onTime = () => {
     const v = video.current
-    if (!v || !live.current) return
+    // An element that is being replaced still fires with the old stream's times (and the old offset): not counted.
+    if (!v || !live.current || asking.current || v.getAttribute('src') !== live.current.url) return
     const t = offset + v.currentTime, d = length || (Number.isFinite(v.duration) ? offset + v.duration : 0)
     pos.current = t; setTime(t)
     if (!length && d) setLength(d)
@@ -146,9 +161,15 @@ export default function Play() {
     const v = video.current, i = live.current
     if (!v || !i) return
     const t = Math.max(0, Math.min(to, (length || to) - 1))
-    if (i.mode === 'direct') v.currentTime = t
-    else open(t)
+    if (i.mode === 'direct') { v.currentTime = t; return }
+    // A converted stream is asked for again from the new position: once, when the key presses have stopped coming
+    // (a held arrow key would otherwise start a conversion per repeat). The target adds up meanwhile (seekFrom).
+    if (pending.current) clearTimeout(pending.current.timer)
+    setScrub(t)
+    pending.current = { to: t, timer: setTimeout(() => { pending.current = null; setScrub(null); open(t) }, 300) }
   }, [length, open])
+  /** Where a relative seek counts from: the position already asked for, else where playback is. */
+  const seekFrom = () => pending.current?.to ?? pos.current
 
   const toggle = useCallback(() => { const v = video.current; if (v) v.paused ? v.play().catch(() => {}) : v.pause() }, [])
   const toggleFs = useCallback(() => { document.fullscreenElement ? document.exitFullscreen().catch(() => {}) : box.current?.requestFullscreen().catch(() => {}) }, [])
@@ -169,8 +190,8 @@ export default function Play() {
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'A') return
       const v = video.current
       if (e.key === ' ') toggle()
-      else if (e.key === 'ArrowLeft') seekTo(pos.current - 10)
-      else if (e.key === 'ArrowRight') seekTo(pos.current + 10)
+      else if (e.key === 'ArrowLeft') seekTo(seekFrom() - 10)
+      else if (e.key === 'ArrowRight') seekTo(seekFrom() + 10)
       else if (e.key === 'ArrowUp') setVol((v?.volume ?? 1) + 0.1)
       else if (e.key === 'ArrowDown') setVol((v?.volume ?? 1) - 0.1)
       else if (e.key.toLowerCase() === 'f') toggleFs()
@@ -194,7 +215,8 @@ export default function Play() {
       url = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }))
       setSubUrl(url)
     }, () => {})
-    return () => { on = false; if (url) URL.revokeObjectURL(url) }
+    // The track is taken off the page before its address is given back, so a remounted <track> never points at a revoked one.
+    return () => { on = false; setSubUrl(null); if (url) URL.revokeObjectURL(url) }
   }, [subKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -205,9 +227,10 @@ export default function Play() {
 
   const onError = () => {
     const i = live.current
-    if (!i) return
+    if (!i || asking.current) return // nothing playing, or the stream that failed is the one being replaced
     // The file as it is did not play here after all: ask the server to convert it, once.
     if (i.mode === 'direct' && !convert.current) { convert.current = true; open(pos.current); return }
+    report('stop') // the server's session and conversion are ended before the stream is given up
     live.current = null
     setInfo({ ok: false, reason: 'unsupported', message: "This file needs a format this player can't handle", itemId: i.itemId })
   }
@@ -239,7 +262,7 @@ export default function Play() {
                 onPlaying={() => { setPaused(false); setEnded(false); if (!started.current) { started.current = true; report('start') } }}
                 onPause={() => { setPaused(true); report('progress') }}
                 // A converted stream that stops early (the server gave up) has "ended" too: only the real end counts as watched.
-                onEnded={() => { setEnded(true); if (live.current?.mode === 'direct' || isWatched(pos.current, length)) markWatched() }}
+                onEnded={() => { if (asking.current) return; setEnded(true); if (live.current?.mode === 'direct' || isWatched(pos.current, length)) markWatched() }}
                 onVolumeChange={e => { const v = e.currentTarget; prefs.current.volume = v.volume; prefs.current.muted = v.muted; setVolume(v.volume); setMuted(v.muted) }}
                 onRateChange={e => { prefs.current.rate = e.currentTarget.playbackRate; setRate(e.currentTarget.playbackRate) }}
                 onError={onError}>
@@ -278,8 +301,8 @@ export default function Play() {
                   <input type="range" aria-label="Position" min={0} max={Math.max(1, Math.floor(length))} step={1} value={Math.floor(shown)} disabled={!length}
                     aria-valuetext={`${fmtTime(shown)} of ${fmtTime(length)}`}
                     onChange={e => setScrub(Number(e.target.value))}
-                    onPointerUp={() => { if (scrub != null) { seekTo(scrub); setScrub(null) } }}
-                    onKeyUp={() => { if (scrub != null) { seekTo(scrub); setScrub(null) } }}
+                    onPointerUp={() => { if (scrub != null) { setScrub(null); seekTo(scrub) } }}
+                    onKeyUp={() => { if (scrub != null) { setScrub(null); seekTo(scrub) } }}
                     onBlur={() => setScrub(null)}
                     className="absolute inset-0 h-4 w-full cursor-pointer opacity-0 focus-visible:opacity-40" />
                 </div>
@@ -288,7 +311,7 @@ export default function Play() {
                   {hasPrev && <button onClick={() => goEp(epNum - 1)} aria-label="Previous episode" className={ctl}>⏮</button>}
                   {hasNext && <button onClick={() => goEp(epNum + 1)} aria-label="Next episode" className={ctl}>⏭</button>}
                   <span className="px-2 font-mono text-xs text-white">{fmtTime(shown)} / {length ? fmtTime(length) : '–'}</span>
-                  <button onClick={toggleMute} aria-label={muted ? 'Unmute' : 'Mute'} className={ctl}>{muted || !volume ? 'Muted' : 'Sound'}</button>
+                  <button onClick={toggleMute} aria-pressed={muted} className={ctl}>{muted ? 'Unmute' : 'Mute'}</button>
                   <input type="range" aria-label="Volume" min={0} max={1} step={0.05} value={muted ? 0 : volume} onChange={e => setVol(Number(e.target.value))} className="w-20 accent-accent" />
                   <span className="flex-1" />
                   {ok.audio.length > 1 && (
@@ -312,7 +335,7 @@ export default function Play() {
             )}
           </div>
 
-          {notice && <div className="rounded-[4px] border border-yellow-500/20 bg-yellow-500/10 px-3 py-2 text-sm text-yellow-300" role="status">{notice}</div>}
+          {notice && <div className="rounded-[4px] border border-status-onhold/30 bg-status-onhold/10 px-3 py-2 text-sm text-text-1" role="status">{notice}</div>}
 
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="min-w-0">

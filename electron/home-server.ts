@@ -488,6 +488,20 @@ export function loadConfig(): ServerConfig {
 export function saveConfig(cfg: ServerConfig) {
   setAppState(SERVER_STATE, JSON.stringify(Object.fromEntries(Object.entries(cfg).map(([svc, c]) => [svc, { ...c, key: enc(`${c!.url}\n${c!.key}`) }]))))
 }
+/**
+ * Change some fields of ONE saved service, in the stored row itself. The other services (and this one's encrypted key)
+ * are not rewritten from what loadConfig could read: a service whose key cannot be decrypted just now is left out by
+ * loadConfig, and saving that view back would delete it for good. Nothing is written when the service is not saved.
+ * Read, change and write happen in one synchronous run (sql.js is synchronous; keep it free of any await), so two
+ * changes made at the same time cannot overwrite each other.
+ */
+export function patchService(svc: Service, patch: Record<string, string | number | undefined>) {
+  let saved: any
+  try { saved = JSON.parse(getAppState(SERVER_STATE) ?? '{}') } catch { return }
+  if (!saved || typeof saved !== 'object' || !saved[svc] || typeof saved[svc] !== 'object') return
+  saved[svc] = { ...saved[svc], ...patch }
+  setAppState(SERVER_STATE, JSON.stringify(saved))
+}
 /** What the renderer gets: everything but the key. */
 export function publicConfig(cfg: ServerConfig) {
   return Object.fromEntries(SERVICES.map(svc => { const { key, ...rest } = cfg[svc] ?? {}; return [svc, cfg[svc] ? { ...rest, hasKey: !!key } : null] }))
@@ -612,12 +626,11 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
   })
   // Where new titles go: root folder(s) and quality profile, as picked from the server's own lists.
   deps.handle('server:setOptions', (_e, svcIn: unknown, o: any) => {
-    const svc = service(svcIn), cfg = loadConfig()
-    if (svc && svc !== 'jellyfin' && cfg[svc]) {
-      cfg[svc] = { ...cfg[svc], root: text(o?.root, 500) ?? undefined, rootAnime: svc === 'sonarr' ? text(o?.rootAnime, 500) ?? undefined : undefined, profile: int(o?.profile, 1, MAX_ID) ?? undefined, profileName: text(o?.profileName, 100) ?? undefined }
-      saveConfig(cfg)
-    }
-    return publicConfig(cfg)
+    const svc = service(svcIn)
+    // Only these fields of this one stored row are written (patchService), not the whole config as it could be read just now.
+    if (svc && svc !== 'jellyfin' && loadConfig()[svc])
+      patchService(svc, { root: text(o?.root, 500) ?? undefined, rootAnime: svc === 'sonarr' ? text(o?.rootAnime, 500) ?? undefined : undefined, profile: int(o?.profile, 1, MAX_ID) ?? undefined, profileName: text(o?.profileName, 100) ?? undefined })
+    return publicConfig(loadConfig())
   })
   deps.handle('server:test', async (_e, svcIn: unknown) => {
     const svc = service(svcIn)

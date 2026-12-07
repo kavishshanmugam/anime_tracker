@@ -474,8 +474,8 @@ export interface ElectronAPI {
     setUser: (userId: string) => Promise<ServerConfigView>
     /** Which of these rows are in the Jellyfin library. {} when Jellyfin is not set up, has no user chosen or does not answer. */
     available: (animeIds: number[]) => Promise<Record<number, true>>
-    /** `resume`: Senpai's saved position · `seek`: start there instead · `audio` + `sourceId`: switch the audio track · `convert`: never the file as it is. */
-    open: (animeId: number, episode: number, options?: { resume?: { t: number; d: number } | null; seek?: number; audio?: number; sourceId?: string; convert?: boolean }) => Promise<PlayInfo | PlayFail>
+    /** `resume`: Senpai's saved position · `seek`: start there instead · `itemId`: the copy that is playing (a stream being replaced stays with it) · `audio` + `sourceId`: switch the audio track · `convert`: never the file as it is. */
+    open: (animeId: number, episode: number, options?: { resume?: { t: number; d: number } | null; seek?: number; itemId?: string; audio?: number; sourceId?: string; convert?: boolean }) => Promise<PlayInfo | PlayFail>
     report: (kind: 'start' | 'progress' | 'stop', report: { itemId: string; sourceId: string; playSessionId: string | null; position: number; paused: boolean; mode: 'direct' | 'transcode'; watched?: boolean }) => Promise<boolean>
     played: (itemId: string) => Promise<boolean>
     /** A text subtitle track as WebVTT (null = could not be loaded). `from`: second the stream was started at. */

@@ -7,9 +7,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { getAnimeRow, initDatabase, registerAllHandlers, setAppState, setTvdbId } from '../electron/database'
+import { getAnimeRow, getAppState, initDatabase, registerAllHandlers, setAppState, setTvdbId } from '../electron/database'
 import { deviceId, jellyfinAuth, loadConfig, registerServerHandlers, saveService, type ServerConfig } from '../electron/home-server'
-import { DEVICE_PROFILE, checkReport, chooseStream, findEpisode, guid, mapJfEpisodes, mapLibrary, mapTracks, mapUsers, registerPlayHandlers, reportBody, resumeChoice, streamAuth, webUrl } from '../electron/jellyfin-play'
+import { DEVICE_PROFILE, WATCHED_AT as MAIN_WATCHED_AT, checkReport, chooseStream, findEpisode, guid, mapJfEpisodes, mapLibrary, mapTracks, mapUsers, pickUser, registerPlayHandlers, reportBody, resumeChoice, streamAuth, streamHeaders, webUrl } from '../electron/jellyfin-play'
 import { completionTotal } from '../src/lib/media'
 import { RESUME_DONE_AT, STARTED_AFTER, WATCHED_AT, isWatched, resumeDone } from '../src/lib/player'
 import { recordStarted, recordWatched } from '../src/lib/progress'
@@ -27,6 +27,7 @@ const CFG: ServerConfig = { jellyfin: { url: BASE, key: KEY } }
 const DEVICE = '3f2b8c1e-5a4d-4e6f-9a7b-0c1d2e3f4a5b'
 const id = (c: string) => c.repeat(32)
 const USER = id('1'), USER2 = id('2'), MOVIE = id('a'), MOVIE_DUP = id('b'), SHOW = id('c'), ANIME = id('d'), HEVC = id('e'), PGS = id('f')
+const TWO_A = 'ab'.repeat(16), TWO_B = 'cd'.repeat(16) // one movie twice: the first copy has to be converted, the second plays as it is
 const TICKS = 10_000_000
 
 // ---------------------------------------------------------------- fixtures
@@ -37,6 +38,7 @@ const ITEMS = { TotalRecordCount: 0, StartIndex: 0, Items: [
   item(MOVIE_DUP, 'Movie', 'Fight Club (4K)', { Tmdb: '550' }), // the same movie a second time
   item(HEVC, 'Movie', 'Dune: Part Two', { tmdb: '693134' }), // provider names in another case
   item(PGS, 'Movie', 'Only HLS', { Tmdb: '9001' }),
+  item(TWO_A, 'Movie', 'Oppenheimer (4K HEVC)', { Tmdb: '7777' }), item(TWO_B, 'Movie', 'Oppenheimer (1080p)', { Tmdb: '7777' }),
   item(SHOW, 'Series', 'Severance', { Tvdb: '371980', Tmdb: '95396' }),
   item(ANIME, 'Series', 'Jujutsu Kaisen', { Tvdb: '377543' }),
   // hostile / malformed
@@ -85,12 +87,13 @@ async function pure() {
     const lib = mapLibrary(ITEMS)
     assert.equal(lib.movies.get(550)!.id, MOVIE) // not the 4K duplicate listed after it
     assert.equal(lib.movies.get(550)!.position, 1200)
+    assert.deepEqual([lib.movies.get(550)!.alt!.map(a => a.id), lib.movies.get(693134)!.alt], [[MOVIE_DUP], undefined]) // the other copy is kept as an alternative
     assert.equal(lib.movies.get(693134)!.id, HEVC)
     assert.deepEqual([lib.tvdb.get(371980)!.id, lib.tmdb.get(95396)!.id, lib.tvdb.get(377543)!.id, lib.tmdb.has(377543)], [SHOW, SHOW, ANIME, false])
   })
   await test('hostile and malformed items are left out: bad ids, ids that are not plain numbers, other item types, no name', () => {
     const lib = mapLibrary(ITEMS)
-    assert.deepEqual([...lib.movies.keys()].sort((a, b) => a - b), [550, 9001, 693134])
+    assert.deepEqual([...lib.movies.keys()].sort((a, b) => a - b), [550, 7777, 9001, 693134])
     assert.deepEqual([lib.tvdb.size, lib.tmdb.size], [2, 1])
     for (const bad of [null, undefined, 7, 'x', [], { Items: 'x' }, { Items: { length: 3 } }]) assert.equal(mapLibrary(bad).movies.size, 0)
     assert.deepEqual([guid('../../Users'), guid(id('a') + '/x'), guid(7), guid(id('A')), guid('3F2B8C1E-5A4D-4E6F-9A7B-0C1D2E3F4A5B')], [null, null, null, id('a'), DEVICE])
@@ -167,6 +170,33 @@ async function pure() {
     assert.equal(streamAuth(`http://nas.local${V}`, 'GET', based, DEVICE), null)
     assert.equal(streamAuth(`http://nas.local/jellyfinx${V}`, 'GET', based, DEVICE), null)
   })
+  await test('the whole rule of the request hook: only a media request of the app window; a header that does not belong is taken off', () => {
+    const auth = jellyfinAuth(KEY, DEVICE)
+    let read = 0
+    const cfg = (c: ServerConfig = CFG) => () => { read++; return c }
+    const req = (over: any = {}) => ({ url: BASE + V, method: 'GET', resourceType: 'media', webContentsId: 7, requestHeaders: { Range: 'bytes=0-', 'User-Agent': 'x' }, ...over })
+    const run = (over: any = {}, win: number | null | undefined = 7, c?: ServerConfig) => streamHeaders(req(over), win, cfg(c), DEVICE)
+    assert.deepEqual(run(), { Range: 'bytes=0-', 'User-Agent': 'x', Authorization: auth })
+    assert.deepEqual(run({ method: 'HEAD' })!.Authorization, auth)
+    // Not the app window's own media request: untouched, and the saved settings are not even read.
+    read = 0
+    for (const over of [{ webContentsId: 8 }, { webContentsId: undefined }, { resourceType: 'xhr' }, { resourceType: 'subFrame' }, { resourceType: 'mainFrame' }, { resourceType: 'image' }, { resourceType: 'other' }, { resourceType: 'webSocket' }])
+      assert.equal(run(over), null, JSON.stringify(over))
+    for (const win of [null, undefined]) for (const webContentsId of [7, undefined]) assert.equal(streamHeaders(req({ webContentsId }), win, cfg(), DEVICE), null) // the window is gone / not made yet
+    assert.equal(read, 0)
+    // Nothing saved for Jellyfin: answered at once, also when the request carries a header of its own.
+    assert.equal(run({ requestHeaders: { Authorization: 'x' } }, 7, {}), null)
+    assert.equal(run({ requestHeaders: { Authorization: 'x' } }, 7, { sonarr: { url: BASE, key: KEY } }), null)
+    // A media request of the window that is not a stream of the saved server: nothing added, and an Authorization
+    // header it carries (in any case) is removed — e.g. after a redirect away from the server.
+    for (const over of [{ method: 'POST' }, { method: 'DELETE' }, { url: `http://192.168.1.50.evil.example:8096${V}` }, { url: `http://192.168.1.50:8096@evil.example${V}` }, { url: `http://192.168.1.5:8096${V}` }, { url: `https://192.168.1.50:8096${V}` }, { url: `${BASE}/Users` }, { url: `http://evil.example/?x=${BASE}${V}` }, { url: 'not a url' }]) {
+      assert.equal(run(over), null, JSON.stringify(over)) // nothing to take off: left as it is
+      for (const name of ['Authorization', 'authorization', 'AUTHORIZATION'])
+        assert.deepEqual(run({ ...over, requestHeaders: { Range: 'bytes=0-', [name]: auth } }), { Range: 'bytes=0-' }, `${JSON.stringify(over)} ${name}`)
+    }
+    // A matching request that already has one (any case): replaced by exactly one.
+    assert.deepEqual(run({ requestHeaders: { authorization: 'Bearer other', Range: 'bytes=0-' } }), { Range: 'bytes=0-', Authorization: auth })
+  })
   await test('the header carries what Jellyfin\'s session calls need: Client, Device, DeviceId, Version, Token', () => {
     const fields = Object.fromEntries([...jellyfinAuth(KEY, DEVICE).replace(/^MediaBrowser /, '').matchAll(/(\w+)="([^"]*)"/g)].map(m => [m[1], m[2]]))
     assert.deepEqual(fields, { Client: 'Senpai', Device: 'Senpai', DeviceId: DEVICE, Version: '1', Token: KEY })
@@ -187,6 +217,10 @@ async function pure() {
     assert.equal(resumeChoice({ t: 10, d: 1440 }, 900, 1440), 900) // too early to be a real position
     assert.equal(resumeChoice({ t: 1400, d: 1440 }, 20, 1440), 0) // both useless
     assert.equal(resumeChoice(null, 1400, 1440), 0)
+    // Jellyfin's position past the point where the episode counts as watched: from the beginning (it would be marked watched at once).
+    assert.equal(MAIN_WATCHED_AT, WATCHED_AT)
+    assert.deepEqual([resumeChoice(null, 1220, 1440), resumeChoice(null, 1230, 1440), resumeChoice(null, 1300, 1440), resumeChoice({ t: 10, d: 1440 }, 1300, 1440)], [1220, 0, 0, 0])
+    assert.equal(resumeChoice(null, 1300, 0), 1300) // length not told: nothing to measure against
     assert.equal(resumeChoice({ t: 400, d: 1440 }, 0, 0), 400) // length not told by the server: Senpai's own
     for (const bad of [{ t: '400' }, { t: NaN }, { t: Infinity }, { t: -5 }, { t: 1e12 }, {}, 'x', 7]) assert.equal(resumeChoice(bad as any, 0, 1440), 0)
   })
@@ -460,18 +494,91 @@ async function handlers() {
     routes['GET /mappings'] = 'throw'
     const offline = call('db:upsertAnime', { anilist_id: 999003, title: 'Asked while offline', episodes_total: 12, format: 'TV' })
     assert.equal((await ipc('play:open', offline, 1)).reason, 'error') // could not ask is not "no match"
-    // ...but a row matched earlier that is one whole TVDB season still plays: the saved season, the same episode number.
+    // ...also for a row matched earlier, whatever season was saved with it: without the live mapping nothing is
+    // guessed (the saved season does not say where in it the entry's episodes start), and no file is asked for.
     const saved = call('db:upsertAnime', { anilist_id: 999004, title: 'Matched earlier, one season', episodes_total: 23, format: 'TV' })
     setTvdbId(saved, 377543, 2)
-    const viaSaved = await ipc('play:open', saved, 3)
-    assert.deepEqual([viaSaved.ok, viaSaved.itemId], [true, eps[0].id])
-    assert.equal((await ipc('play:open', saved, 4)).reason, 'absent')
     const spread = call('db:upsertAnime', { anilist_id: 999005, title: 'Matched earlier, not one season', episodes_total: 23, format: 'TV' })
-    setTvdbId(spread, 377543, -1) // -1 = the entry is not one single season: nothing is guessed
+    setTvdbId(spread, 377543, -1)
     const noSeason = call('db:upsertAnime', { anilist_id: 999006, title: 'Matched before the season was kept', episodes_total: 23, format: 'TV' })
     setTvdbId(noSeason, 377543)
-    assert.deepEqual([(await ipc('play:open', spread, 3)).reason, (await ipc('play:open', noSeason, 3)).reason], ['error', 'error'])
+    const mark = stub.calls.length
+    for (const row of [saved, spread, noSeason]) {
+      const r = await ipc('play:open', row, 3)
+      assert.deepEqual([r.ok, r.reason, /ani\.zip is not answering/.test(r.message)], [false, 'error', true], String(row))
+    }
+    assert.ok(stub.calls.slice(mark).every(c => !c.path.includes('PlaybackInfo')))
     assert.deepEqual([(await ipc('play:open', gone, 1)).reason, (await ipc('play:open', 999999, 1)).reason, (await ipc('play:open', movie, 0)).reason, (await ipc('play:open', movie, 'x')).reason], ['absent', 'error', 'error', 'error'])
+  })
+  await test('the same movie twice on the server: a copy that plays as it is is preferred to converting the first; a stream being replaced stays with its copy', async () => {
+    const two = call('db:upsertAnime', { media_type: 'movie', tmdb_id: 7777, title: 'Oppenheimer', episodes_total: 1 })
+    routes[`POST /Items/${TWO_A}/PlaybackInfo`] = ({ body }: any) => ({ MediaSources: [transcoded(TWO_A, body.StartTimeTicks)], PlaySessionId: 'sessA' })
+    routes[`POST /Items/${TWO_B}/PlaybackInfo`] = ({ body }: any) => ({ MediaSources: body.EnableDirectPlay ? [source(TWO_B)] : [transcoded(TWO_B, body.StartTimeTicks)], PlaySessionId: 'sessB' })
+    const r = await ipc('play:open', two, 1)
+    assert.deepEqual([r.ok, r.itemId, r.mode, r.playSessionId, r.sourceId], [true, TWO_B, 'direct', 'sessB', TWO_B])
+    // Seeking / another audio track / conversion of the copy that is playing: that copy only.
+    stub.calls.length = 0
+    const again = await ipc('play:open', two, 1, { itemId: TWO_B, convert: true, seek: 100 })
+    assert.deepEqual([again.itemId, again.mode, again.start], [TWO_B, 'transcode', 100])
+    assert.deepEqual(stub.calls.filter(c => c.path.includes('PlaybackInfo')).map(c => c.path), [`/Items/${TWO_B}/PlaybackInfo`])
+    assert.equal((await ipc('play:open', two, 1, { itemId: '../x' })).itemId, TWO_B) // not an id of this movie: chosen as on a first open
+    // The other copy cannot be asked about / can only be converted too: the first one listed, converted.
+    routes[`POST /Items/${TWO_B}/PlaybackInfo`] = 500
+    assert.deepEqual([(await ipc('play:open', two, 1)).itemId, (await ipc('play:open', two, 1)).mode], [TWO_A, 'transcode'])
+    routes[`POST /Items/${TWO_B}/PlaybackInfo`] = ({ body }: any) => ({ MediaSources: [transcoded(TWO_B, body.StartTimeTicks)], PlaySessionId: 'sessB' })
+    assert.equal((await ipc('play:open', two, 1)).itemId, TWO_A)
+    // Several versions inside ONE item (MediaSources): the one that plays as it is, not the first listed.
+    const V2 = 'ef'.repeat(16)
+    routes[`POST /Items/${TWO_A}/PlaybackInfo`] = { MediaSources: [transcoded(TWO_A), source(V2)], PlaySessionId: 'sessA' }
+    const multi = await ipc('play:open', two, 1)
+    assert.deepEqual([multi.itemId, multi.sourceId, multi.mode], [TWO_A, V2, 'direct'])
+  })
+  await test('settings are changed one field at a time: a service whose key cannot be read just now is not lost; a saved user the server no longer has is not shown as chosen', async () => {
+    const raw = () => JSON.parse(getAppState('home_server')!)
+    const broken = { url: 'http://192.168.1.60:8989', key: 'enc:AAAA', root: '/tv' } // e.g. the keychain did not open this time
+    setAppState('home_server', JSON.stringify({ ...raw(), sonarr: broken }))
+    assert.equal(loadConfig().sonarr, undefined)
+    const key = raw().jellyfin.key
+    assert.equal((await ipc('play:setUser', USER2)).jellyfin.user, USER2)
+    assert.deepEqual([raw().sonarr, raw().jellyfin.user, raw().jellyfin.key, loadConfig().jellyfin!.key], [broken, USER2, key, KEY])
+    saveService(loadConfig(), 'radarr', { url: 'http://192.168.1.60:7878', key: KEY }) // (saving a whole service does rewrite: put the row back)
+    setAppState('home_server', JSON.stringify({ ...raw(), sonarr: broken }))
+    await h['server:setOptions'](null, 'radarr', { root: '/movies', profile: 6, profileName: 'HD' })
+    assert.deepEqual([raw().sonarr, raw().radarr.root, raw().radarr.profile, loadConfig().radarr!.key, raw().jellyfin.user], [broken, '/movies', 6, KEY, USER2])
+    await h['server:setOptions'](null, 'radarr', {}) // cleared again
+    assert.deepEqual([raw().radarr.root, raw().radarr.profile, loadConfig().radarr!.key], [undefined, undefined, KEY])
+    await h['server:setOptions'](null, 'sonarr', { root: '/x' }) // not readable = not set up: nothing written
+    assert.deepEqual(raw().sonarr, broken)
+    // Two changes at the same moment (the user while the folders are being saved, several times over): all of them land.
+    await ipc('play:setUser', USER)
+    await Promise.all([
+      ipc('play:setUser', USER2), h['server:setOptions'](null, 'radarr', { root: '/a', profile: 1 }), ipc('play:setUser', USER2),
+      h['server:setOptions'](null, 'radarr', { root: '/films', profile: 9, profileName: 'UHD' }), ipc('play:setUser', USER2),
+    ])
+    assert.deepEqual([raw().jellyfin.user, raw().radarr.root, raw().radarr.profile, raw().radarr.profileName, raw().sonarr, loadConfig().jellyfin!.key, loadConfig().radarr!.key], [USER2, '/films', 9, 'UHD', broken, KEY, KEY])
+    setAppState('home_server', JSON.stringify({ jellyfin: raw().jellyfin }))
+  })
+  await test('a saved user the server no longer has is not used: not shown as chosen, not played as; the only user left is, with several nobody', async () => {
+    assert.deepEqual([pickUser([{ id: USER }, { id: USER2 }], USER), pickUser([{ id: USER }, { id: USER2 }], id('9')), pickUser([{ id: USER2 }], USER), pickUser([{ id: USER }, { id: USER2 }], null), pickUser([{ id: USER }], undefined), pickUser([], USER), pickUser([{ id: USER }, { id: USER2 }], '../x')], [USER, null, USER2, null, USER, null, null])
+    await ipc('play:setUser', USER)
+    // (Saving the server again drops the remembered user list and keeps the choice.)
+    const again = async () => { await h['server:save'](null, 'jellyfin', { url: BASE, key: '' }) }
+    const third = { Id: id('3'), Name: 'kid', Policy: {} }
+    routes['GET /Users'] = [users[1], third]; await again()
+    assert.equal(loadConfig().jellyfin!.user, USER) // still saved, no longer on the server
+    const u = await ipc('play:users')
+    assert.deepEqual([u.users.map((x: any) => x.name), u.user], [['guest', 'kid'], null])
+    stub.calls.length = 0
+    assert.equal((await ipc('play:open', movie, 1)).reason, 'no-user')
+    assert.deepEqual([await ipc('play:available', [movie]), await ipc('play:played', MOVIE)], [{}, false])
+    assert.ok(stub.calls.every(c => !c.url.includes(USER) && c.path === '/Users'), stub.calls.map(c => c.key).join())
+    // Only one user left: that one, for Settings and for playback alike.
+    routes['GET /Users'] = [users[1]]; await again()
+    assert.equal((await ipc('play:users')).user, USER2)
+    assert.equal((await ipc('play:open', movie, 1)).ok, true)
+    assert.deepEqual([last(`POST /Items/${MOVIE}/PlaybackInfo`).body.UserId, last('GET /Items').query.get('userId')], [USER2, USER2])
+    routes['GET /Users'] = users; await again()
+    assert.equal((await ipc('play:users')).user, USER)
   })
   await test('reports: start / progress / stopped to the session, and the position to the user\'s data (an API-key session has no user)', async () => {
     const r = { itemId: MOVIE, sourceId: MOVIE, playSessionId: 'sess1', position: 90, paused: false, mode: 'direct' }
