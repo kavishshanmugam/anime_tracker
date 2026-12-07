@@ -115,6 +115,16 @@ contextBridge.exposeInMainWorld('api', {
       return () => { ipcRenderer.removeListener('server:changed', fn) }
     },
   },
+  play: {
+    users: () => ipcRenderer.invoke('play:users'),
+    setUser: (userId: string) => ipcRenderer.invoke('play:setUser', userId),
+    available: (animeIds: number[]) => ipcRenderer.invoke('play:available', animeIds),
+    open: (animeId: number, episode: number, options?: unknown) => ipcRenderer.invoke('play:open', animeId, episode, options),
+    report: (kind: string, report: unknown) => ipcRenderer.invoke('play:report', kind, report),
+    played: (itemId: string) => ipcRenderer.invoke('play:played', itemId),
+    subtitle: (itemId: string, sourceId: string, index: number, from?: number) => ipcRenderer.invoke('play:subtitle', itemId, sourceId, index, from),
+    openWeb: (itemId: string) => ipcRenderer.invoke('play:openWeb', itemId),
+  },
   update: {
     state: () => ipcRenderer.invoke('update:state'),
     check: () => ipcRenderer.invoke('update:check'),

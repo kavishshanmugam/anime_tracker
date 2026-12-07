@@ -7,11 +7,11 @@ import AudioToggle from '@/components/AudioToggle'
 import EpisodeCard from '@/components/EpisodeCard'
 import { airedFromMeta, getEpisodeFlags, getEpisodeMeta, withFlags, type EpisodeMeta } from '@/lib/episodes'
 import { stripHtml } from '@/lib/watch'
-import { progressAfterWatching } from '@/lib/progress'
+import { recordWatched } from '@/lib/progress'
 import { clearResume, fmtTime, getResume, loadResume, setResume } from '@/lib/resume'
 import { displayTitle } from '@/lib/title'
 import { getShowPrefs, loadShowPrefs, setShowPrefs, withShowPrefs } from '@/lib/showprefs'
-import { SLEEP_CHOICES, STILL_WATCHING_AFTER, bingeStep, episodeTag, shouldAskStillWatching, sleepChoiceLabel, sleepDue, sleepRemaining, startSleep, type SleepChoice, type SleepTimer } from '@/lib/player'
+import { SLEEP_CHOICES, STILL_WATCHING_AFTER, bingeStep, isWatched, episodeTag, shouldAskStillWatching, sleepChoiceLabel, sleepDue, sleepRemaining, startSleep, type SleepChoice, type SleepTimer } from '@/lib/player'
 import { announceCompleted } from '@/components/FinishedModal'
 import { PLAYBACK_LATER, isAnime } from '@/lib/media'
 
@@ -360,13 +360,8 @@ function WatchPlayer() {
     setWatchedSet(prev => new Set(prev).add(epNum))
     try {
       // One progress per show regardless of Sub/Dub; the language is only noted in the history.
-      await window.api?.db.addWatchEvent({
-        anime_id: Number(id), episode: epNum, source: `in-app · ${audioRef.current}`, watched_at: new Date().toISOString(),
-      })
-      const entry = await window.api?.db.getLibraryEntry(Number(id))
       const total = totalEps ?? (await window.api?.db.getAnime(Number(id)))?.episodes_total
-      const update = progressAfterWatching({ entry, episode: epNum, episodesTotal: total })
-      if (update) await window.api?.db.upsertLibraryEntry({ anime_id: Number(id), ...(entry ? {} : { source: 'in-app' }), ...update })
+      const update = await recordWatched(Number(id), epNum, `in-app · ${audioRef.current}`, total) // shared with the home-server player
       if (update?.my_status === 'completed') { setNotice('Series completed 🎉 — marked as Completed in your lists'); announceCompleted(Number(id)) }
     } catch { /* non-fatal */ }
   }, [id, epNum, totalEps])
@@ -472,7 +467,7 @@ function WatchPlayer() {
       setActiveSkip(skips.find(sk => info.time >= sk.startTime && info.time < sk.endTime) ?? null)
       if (resumeTargetRef.current !== undefined) { // undefined = a pre-roll ad is still in front of the episode
         if (!info.paused && info.time > 20) markStarted()
-        if (info.time / info.duration > 0.85) markWatched()
+        if (isWatched(info.time, info.duration)) markWatched()
         if (info.time / info.duration > 0.92) clearResume(animeId, epNum)
       }
       setNearEnd(info.duration - info.time < 30)

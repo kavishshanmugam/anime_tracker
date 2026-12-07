@@ -1,6 +1,6 @@
 // Home server: Sonarr (TV + anime), Radarr (movies) and Jellyfin running on the user's own network.
 // Senpai shows what the server has, what is downloading, and can ask Sonarr / Radarr to add a title. Playing files
-// (through Jellyfin) is the next phase: this module only checks the Jellyfin connection and lists its libraries.
+// through Jellyfin is in electron/jellyfin-play.ts; this module checks the Jellyfin connection and lists its libraries.
 //
 // Everything runs in the main process. API keys are stored encrypted (safeStorage, like the TMDB key) and never go to
 // the renderer; they are sent only as a request header, only to the address the user saved, and that address is
@@ -10,8 +10,9 @@
 // Parts: address check (pure) · mapping of answers (pure) · a client that takes its fetch as a parameter (tests stub
 // it) · matching a library row to a server title (TVDB / TMDB ids) · the IPC handlers.
 import { ipcMain, net } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { dec, enc } from './accounts'
-import { SERVER_STATE, getAnimeRow, getAppState, getServerRows, setAppState, setTvdbId } from './database'
+import { DEVICE_STATE, SERVER_STATE, getAnimeRow, getAppState, getServerRows, setAppState, setTvdbId } from './database'
 import { absoluteOf, flattenSeasons, loadSeasons, type Tmdb } from './tmdb'
 
 export type Service = 'sonarr' | 'radarr' | 'jellyfin'
@@ -252,6 +253,8 @@ export interface ServiceConfig {
   rootAnime?: string
   profile?: number
   profileName?: string
+  /** Jellyfin only: the user files are played as (an API key belongs to no user). */
+  user?: string
 }
 export type ServerConfig = Partial<Record<Service, ServiceConfig>>
 
@@ -260,7 +263,24 @@ type FetchLike = (url: string, init: { method: string; headers: Record<string, s
 
 /** No answer is read past this (a big Sonarr library's series list is a few megabytes). */
 export const MAX_BYTES = 32 * 1024 * 1024
-const KEY_OK = /^[A-Za-z0-9_-]{8,200}$/
+export const KEY_OK = /^[A-Za-z0-9_-]{8,200}$/
+/**
+ * Jellyfin's Authorization header. Client / Device / DeviceId / Version are needed by its session calls (playback
+ * reports, mark as played): with an API key they would otherwise fail on an empty value.
+ */
+export const jellyfinAuth = (key: string, device = deviceId()) => `MediaBrowser Client="Senpai", Device="Senpai", DeviceId="${device}", Version="1", Token="${key}"`
+/**
+ * This install's device id towards Jellyfin: random, made once and kept (app_state, left out of backups and imports),
+ * so two PCs on one server are two devices and do not touch each other's session or conversions. Read back through a
+ * strict pattern: whatever is stored, only a UUID ever reaches a header or an address.
+ */
+export function deviceId(): string {
+  const saved = getAppState(DEVICE_STATE)
+  if (saved && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(saved)) return saved
+  const id = randomUUID()
+  setAppState(DEVICE_STATE, id)
+  return id
+}
 const TOO_LARGE = new Error('answer too large')
 /** A response body as text, read in pieces and given up on (throws TOO_LARGE) past MAX_BYTES — by its declared length or while streaming. */
 async function readCapped(res: Awaited<ReturnType<FetchLike>>): Promise<string> {
@@ -283,7 +303,7 @@ export function validationMessage(body: unknown): { message: string | null; exis
   return { message: lines.length ? lines.join(' · ') : null, exists }
 }
 
-export function createServers(deps: { fetch: FetchLike; config: () => ServerConfig; now?: () => number; timeoutMs?: number }) {
+export function createServers(deps: { fetch: FetchLike; config: () => ServerConfig; now?: () => number; timeoutMs?: number; /** This install's Jellyfin device id (tests pass their own). */ device?: () => string }) {
   const now = deps.now ?? Date.now
   const cache = new Map<string, { at: number; data: Promise<any> }>()
   /** A short memory of read requests: one answer serves the title page, My List and the downloads view. A failed request is not kept. */
@@ -296,7 +316,8 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
     return data
   }
 
-  async function call(svc: Service, path: string, opts: { query?: Record<string, string | number | boolean>; body?: unknown } = {}): Promise<any> {
+  /** `empty`: an answer without a body is fine (Jellyfin's 204s) · `raw`: the answer is text, returned as it is (subtitles). */
+  async function call(svc: Service, path: string, opts: { query?: Record<string, string | number | boolean>; body?: unknown; empty?: boolean; raw?: boolean } = {}): Promise<any> {
     const c = deps.config()[svc], name = NAME[svc]
     if (!c?.url || !c.key) throw new ServerError('not-set', `${name} is not set up yet`)
     // Checked again on every request: the saved value is not trusted more than a typed one.
@@ -305,7 +326,7 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
     const key = c.key
     const url = new URL(address.url + path)
     for (const [k, v] of Object.entries(opts.query ?? {})) url.searchParams.set(k, String(v))
-    const headers: Record<string, string> = { Accept: 'application/json', ...(svc === 'jellyfin' ? { Authorization: `MediaBrowser Token="${key}"` } : { 'X-Api-Key': key }) }
+    const headers: Record<string, string> = { Accept: opts.raw ? '*/*' : 'application/json', ...(svc === 'jellyfin' ? { Authorization: jellyfinAuth(key, deps.device?.()) } : { 'X-Api-Key': key }) }
     if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
     const unreachable = () => new ServerError('unreachable', `Could not reach ${name} at ${address.url} — is it running, and is the address right?`)
     let res: Awaited<ReturnType<FetchLike>>
@@ -329,6 +350,8 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
     }
     if (res.status === 404) throw new ServerError('not-found', `${name} has nothing at that address`)
     if (res.status < 200 || res.status >= 300) throw new ServerError('unreachable', `${name} answered with an error (HTTP ${res.status})`)
+    if (opts.raw) return body
+    if (opts.empty && !body.trim()) return {}
     if (data === null || typeof data !== 'object') throw new ServerError('not-app', `That address did not answer like ${name}`)
     return data
   }
@@ -403,6 +426,9 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
         counts: { movies: int(counts.MovieCount, 0, 1e9) ?? 0, series: int(counts.SeriesCount, 0, 1e9) ?? 0, episodes: int(counts.EpisodeCount, 0, 1e9) ?? 0 },
       }
     },
+    /** A Jellyfin request and the short memory, for playback (electron/jellyfin-play.ts). */
+    jf: (path: string, opts?: Parameters<typeof call>[2]) => call('jellyfin', path, opts),
+    cached,
     /** Forget remembered answers: all, one service's, or one kind of one service ('queue'). */
     clear: (svc?: Service, only?: string) => svc ? fresh(svc, only) : cache.clear(),
   }
@@ -454,12 +480,12 @@ export function loadConfig(): ServerConfig {
       // rewritten with another address (and the old ciphertext) gives no key at all.
       const c = saved?.[svc], url = text(c?.url, 300), [bound, key] = (dec(typeof c?.key === 'string' ? c.key : undefined) ?? '').split('\n')
       if (!url || !key || bound !== url) continue
-      out[svc] = { url, key, outside: c.outside === true, root: text(c.root, 500) ?? undefined, rootAnime: text(c.rootAnime, 500) ?? undefined, profile: int(c.profile, 1, MAX_ID) ?? undefined, profileName: text(c.profileName, 100) ?? undefined }
+      out[svc] = { url, key, outside: c.outside === true, root: text(c.root, 500) ?? undefined, rootAnime: text(c.rootAnime, 500) ?? undefined, profile: int(c.profile, 1, MAX_ID) ?? undefined, profileName: text(c.profileName, 100) ?? undefined, user: typeof c.user === 'string' && /^[0-9a-f-]{32,36}$/i.test(c.user) ? c.user : undefined }
     }
   } catch { /* nothing saved */ }
   return out
 }
-function saveConfig(cfg: ServerConfig) {
+export function saveConfig(cfg: ServerConfig) {
   setAppState(SERVER_STATE, JSON.stringify(Object.fromEntries(Object.entries(cfg).map(([svc, c]) => [svc, { ...c, key: enc(`${c!.url}\n${c!.key}`) }]))))
 }
 /** What the renderer gets: everything but the key. */
@@ -670,4 +696,7 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
     await Promise.all(svcs.map(async s => { try { items.push(...await api.queue(s)) } catch (e) { errors.push({ service: NAME[s], message: fail(e).message }) } }))
     return { configured: svcs.length > 0, items: items.sort((a, b) => b.percent - a.percent), errors }
   })
+  // What the playback handlers (electron/jellyfin-play.ts) share with these.
+  return { api, src, rowOf, fillTvdb, fail }
 }
+export type ServerContext = ReturnType<typeof registerServerHandlers>

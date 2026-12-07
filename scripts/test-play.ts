@@ -1,0 +1,490 @@
+// Tests for playing the user's own files from Jellyfin: matching a library row to a Jellyfin item, choosing the stream,
+// that the API key never reaches an address or the renderer, where the Authorization header may be added, resume,
+// the playback reports, the per-install device id, and where "Watch" leads. Stubbed fetch only — no server is contacted.
+// Fixtures are written from Jellyfin's server source, release 10.10 (BaseItemDto, UserDto, PlaybackInfoResponse,
+// MediaSourceInfo, MediaStream, PlaybackProgressInfo). Run: npm run test:play
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { getAnimeRow, getAppState, initDatabase, registerAllHandlers, setAppState } from '../electron/database'
+import { deviceId, jellyfinAuth, loadConfig, registerServerHandlers, saveService, type ServerConfig } from '../electron/home-server'
+import { DEVICE_PROFILE, checkReport, chooseStream, findEpisode, guid, mapJfEpisodes, mapLibrary, mapTracks, mapUsers, registerPlayHandlers, reportBody, resumeChoice, streamAuth, webUrl } from '../electron/jellyfin-play'
+import { completionTotal } from '../src/lib/media'
+import { WATCHED_AT, isWatched } from '../src/lib/player'
+import { recordWatched } from '../src/lib/progress'
+import { checkLocal, hasLocal, serverConfigChanged } from '../src/lib/server'
+import { watchPath } from '../src/lib/watch'
+
+let passed = 0, failed = 0
+async function test(name: string, fn: () => void | Promise<void>) {
+  try { await fn(); passed++; console.log(`  ✓ ${name}`) } catch (e: any) { failed++; console.log(`  ✕ ${name}\n      ${e?.message ?? e}`) }
+}
+
+const KEY = 'fedcba9876543210fedcba9876543210'
+const BASE = 'http://192.168.1.50:8096'
+const CFG: ServerConfig = { jellyfin: { url: BASE, key: KEY } }
+const DEVICE = '3f2b8c1e-5a4d-4e6f-9a7b-0c1d2e3f4a5b'
+const id = (c: string) => c.repeat(32)
+const USER = id('1'), USER2 = id('2'), MOVIE = id('a'), MOVIE_DUP = id('b'), SHOW = id('c'), ANIME = id('d'), HEVC = id('e'), PGS = id('f')
+const TICKS = 10_000_000
+
+// ---------------------------------------------------------------- fixtures
+
+const item = (Id: string, Type: string, Name: string, ProviderIds: any, extra: any = {}) => ({ Id, Type, Name, ProviderIds, ServerId: 'x', IsFolder: Type === 'Series', UserData: { PlaybackPositionTicks: 0, PlayCount: 0, IsFavorite: false, Played: false, Key: 'k' }, RunTimeTicks: 8340 * TICKS, ...extra })
+const ITEMS = { TotalRecordCount: 0, StartIndex: 0, Items: [
+  item(MOVIE, 'Movie', 'Fight Club', { Tmdb: '550', Imdb: 'tt0137523' }, { UserData: { PlaybackPositionTicks: 1200 * TICKS, Played: false } }),
+  item(MOVIE_DUP, 'Movie', 'Fight Club (4K)', { Tmdb: '550' }), // the same movie a second time
+  item(HEVC, 'Movie', 'Dune: Part Two', { tmdb: '693134' }), // provider names in another case
+  item(PGS, 'Movie', 'Only HLS', { Tmdb: '9001' }),
+  item(SHOW, 'Series', 'Severance', { Tvdb: '371980', Tmdb: '95396' }),
+  item(ANIME, 'Series', 'Jujutsu Kaisen', { Tvdb: '377543' }),
+  // hostile / malformed
+  item('../../Users', 'Movie', 'Bad id', { Tmdb: '1' }), item(id('9'), 'Movie', 'Bad provider', { Tmdb: '2; DROP' }), item(id('8'), 'Movie', 'Number id', { Tmdb: 3 }),
+  item(id('7'), 'Movie', 'No ids', null), item(id('6'), 'Movie', 'Ids are a string', 'Tmdb=4'), item(id('5'), 'BoxSet', 'Not a movie', { Tmdb: '5' }), item(id('4'), 'Movie', '', { Tmdb: '6' }),
+  item(id('3'), 'Movie', 'Huge id', { Tmdb: '99999999999' }), null, 7, 'x', { Id: id('0'), Type: 'Movie', Name: 'Zero', ProviderIds: { Tmdb: '0' } },
+] }
+const epItem = (n: number, season: number, episode: number, extra: any = {}) => item(guid(`${String(season).padStart(2, '0')}${String(episode).padStart(2, '0')}${'0'.repeat(27)}${n}`)!, 'Episode', `E${episode}`, {}, { ParentIndexNumber: season, IndexNumber: episode, LocationType: 'FileSystem', RunTimeTicks: 1440 * TICKS, ...extra })
+const SHOW_EPS = { Items: [epItem(1, 1, 1), epItem(2, 1, 2, { IndexNumberEnd: 3 }), epItem(3, 2, 1), epItem(4, 1, 9, { LocationType: 'Virtual' }), { Id: 'nope', ParentIndexNumber: 1, IndexNumber: 4 }, null] }
+const ANIME_EPS = { Items: [epItem(5, 2, 3, { UserData: { PlaybackPositionTicks: 600 * TICKS, Played: false } }), epItem(6, 0, 4)] }
+const stream = (Index: number, Type: string, extra: any = {}) => ({ Index, Type, Codec: 'x', IsDefault: false, IsForced: false, IsExternal: false, ...extra })
+const STREAMS = [
+  stream(0, 'Video', { Codec: 'h264' }), stream(1, 'Audio', { Codec: 'aac', Language: 'jpn', DisplayTitle: 'Japanese - AAC - Stereo', IsDefault: true }), stream(2, 'Audio', { Codec: 'aac', Language: 'eng', DisplayTitle: 'English - AAC - Stereo' }),
+  stream(3, 'Subtitle', { Codec: 'ass', Language: 'eng', DisplayTitle: 'English - ASS', IsTextSubtitleStream: true, IsDefault: true }), stream(4, 'Subtitle', { Codec: 'subrip', Language: 'ger', IsTextSubtitleStream: true }),
+  stream(5, 'Subtitle', { Codec: 'pgssub', DisplayTitle: 'English - PGS', IsTextSubtitleStream: false }), stream(6, 'Subtitle', { Codec: 'dvdsub' }),
+  stream('7', 'Subtitle', { IsTextSubtitleStream: true }), stream(-1, 'Audio'), stream(8, 'EmbeddedImage'), null,
+]
+const source = (Id: string, extra: any = {}) => ({ Id, Protocol: 'File', Container: 'mkv', RunTimeTicks: 8340 * TICKS, ETag: 'abc123', SupportsDirectPlay: true, SupportsDirectStream: true, SupportsTranscoding: true, MediaStreams: STREAMS, DefaultAudioStreamIndex: 1, ...extra })
+// As StreamInfo.ToUrl builds it: the token of the request is in the address.
+const transcodingUrl = (Id: string, start = 0) => `/videos/${Id}/stream.mp4?DeviceId=${DEVICE}&MediaSourceId=${Id}&VideoCodec=h264&AudioCodec=aac&AudioStreamIndex=1&VideoBitrate=139616000&PlaySessionId=sess1&api_key=${KEY}${start ? `&StartTimeTicks=${start}` : ''}&TranscodeReasons=VideoCodecNotSupported`
+const transcoded = (Id: string, start = 0) => source(Id, { SupportsDirectPlay: false, SupportsDirectStream: false, TranscodingUrl: transcodingUrl(Id, start), TranscodingSubProtocol: 'http', TranscodingContainer: 'mp4' })
+
+type Route = unknown | ((req: { url: URL; body: any }) => unknown)
+function stubFetch(routes: Record<string, Route>) {
+  const calls: { url: string; key: string; path: string; method: string; headers: Record<string, string>; body: any; query: URLSearchParams }[] = []
+  const fetch = async (url: string, init: any) => {
+    const u = new URL(url), key = `${init.method ?? 'GET'} ${u.pathname}`, body = init.body ? JSON.parse(init.body) : undefined
+    calls.push({ url, key, path: u.pathname, method: init.method ?? 'GET', headers: init.headers ?? {}, body, query: u.searchParams })
+    let r = routes[key]
+    if (typeof r === 'function') r = (r as any)({ url: u, body })
+    if (r === 'throw') throw new TypeError('fetch failed')
+    if (r instanceof Response) return r
+    if (r === 204) return new Response(null, { status: 204 })
+    if (r === undefined || typeof r === 'number') return new Response(JSON.stringify({ message: 'NotFound' }), { status: (r as number) ?? 404 })
+    if (typeof r === 'string') return new Response(r, { status: 200, headers: { 'content-type': 'text/vtt' } })
+    return new Response(JSON.stringify(r), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  return { fetch, calls }
+}
+
+// ---------------------------------------------------------------- pure parts
+
+async function pure() {
+  console.log('\n[Matching by provider id]')
+  await test('movies by TMDB id, series by TVDB and TMDB id; the provider name in any case; the first of two duplicates', () => {
+    const lib = mapLibrary(ITEMS)
+    assert.equal(lib.movies.get(550)!.id, MOVIE) // not the 4K duplicate listed after it
+    assert.equal(lib.movies.get(550)!.position, 1200)
+    assert.equal(lib.movies.get(693134)!.id, HEVC)
+    assert.deepEqual([lib.tvdb.get(371980)!.id, lib.tmdb.get(95396)!.id, lib.tvdb.get(377543)!.id, lib.tmdb.has(377543)], [SHOW, SHOW, ANIME, false])
+  })
+  await test('hostile and malformed items are left out: bad ids, ids that are not plain numbers, other item types, no name', () => {
+    const lib = mapLibrary(ITEMS)
+    assert.deepEqual([...lib.movies.keys()].sort((a, b) => a - b), [550, 9001, 693134])
+    assert.deepEqual([lib.tvdb.size, lib.tmdb.size], [2, 1])
+    for (const bad of [null, undefined, 7, 'x', [], { Items: 'x' }, { Items: { length: 3 } }]) assert.equal(mapLibrary(bad).movies.size, 0)
+    assert.deepEqual([guid('../../Users'), guid(id('a') + '/x'), guid(7), guid(id('A')), guid('3F2B8C1E-5A4D-4E6F-9A7B-0C1D2E3F4A5B')], [null, null, null, id('a'), DEVICE])
+  })
+  await test('episodes: by season and episode number; a file that holds two episodes answers for both; missing (virtual) ones are not files', () => {
+    const eps = mapJfEpisodes(SHOW_EPS)
+    assert.equal(eps.length, 3)
+    assert.deepEqual([findEpisode(eps, 1, 1)?.name, findEpisode(eps, 1, 2)?.name, findEpisode(eps, 1, 3)?.name, findEpisode(eps, 2, 1)?.name], ['E1', 'E2', 'E2', 'E1'])
+    assert.deepEqual([findEpisode(eps, 1, 4), findEpisode(eps, 1, 9), findEpisode(eps, 3, 1), findEpisode(mapJfEpisodes(null), 1, 1)], [null, null, null, null])
+  })
+  await test('users: id and name, disabled ones and junk left out', () => {
+    assert.deepEqual(mapUsers([{ Id: USER, Name: 'kavish', Policy: { IsDisabled: false } }, { Id: USER2, Name: 'guest', Policy: { IsDisabled: true } }, { Id: 'x', Name: 'bad' }, { Id: id('3') }, null]), [{ id: USER, name: 'kavish' }])
+    assert.deepEqual(mapUsers({ Id: USER }), [])
+  })
+
+  console.log('\n[Stream choice]')
+  await test('a file the player can take is played as it is: a static stream address without any key', () => {
+    const s = chooseStream(BASE, MOVIE, source(MOVIE), DEVICE)!
+    assert.equal(s.mode, 'direct')
+    assert.equal(s.url, `${BASE}/Videos/${MOVIE}/stream.mkv?static=true&mediaSourceId=${MOVIE}&deviceId=${DEVICE}&Tag=abc123`)
+    assert.equal(chooseStream(BASE, MOVIE, source(MOVIE, { Container: 'mov,mp4,m4a,3gp' }), DEVICE)!.url.split('?')[0], `${BASE}/Videos/${MOVIE}/stream.mov`)
+    assert.equal(chooseStream(BASE, MOVIE, source(MOVIE, { Container: '../x', ETag: '"><' }), DEVICE)!.url, `${BASE}/Videos/${MOVIE}/stream?static=true&mediaSourceId=${MOVIE}&deviceId=${DEVICE}`)
+    assert.equal(chooseStream(`${BASE}/jellyfin`, MOVIE, source(MOVIE), DEVICE)!.url.split('?')[0], `${BASE}/jellyfin/Videos/${MOVIE}/stream.mkv`)
+  })
+  await test('otherwise the server converts it into one http stream: its address is used with the key taken out', () => {
+    const s = chooseStream(BASE, HEVC, transcoded(HEVC, 600 * TICKS), DEVICE)!
+    assert.equal(s.mode, 'transcode')
+    const u = new URL(s.url)
+    assert.deepEqual([u.origin, u.pathname, u.searchParams.get('PlaySessionId'), u.searchParams.get('StartTimeTicks'), u.searchParams.has('api_key')], [BASE, `/videos/${HEVC}/stream.mp4`, 'sess1', String(600 * TICKS), false])
+    assert.ok(!s.url.includes(KEY))
+    for (const name of ['ApiKey', 'API_KEY', 'apikey', 'Token', 'X-Emby-Token']) assert.ok(!chooseStream(BASE, HEVC, transcoded(HEVC, 0), DEVICE)!.url.includes('secret') && !chooseStream(BASE, HEVC, { ...transcoded(HEVC), TranscodingUrl: `/videos/${HEVC}/stream.mp4?${name}=secret&x=1` }, DEVICE)!.url.includes('secret'), name)
+  })
+  await test('what a plain <video> cannot take is refused: HLS playlists, addresses that are not a video stream of this server', () => {
+    const none = (extra: any) => chooseStream(BASE, HEVC, { ...transcoded(HEVC), ...extra }, DEVICE)
+    assert.equal(none({ TranscodingUrl: `/videos/${HEVC}/master.m3u8?api_key=${KEY}`, TranscodingSubProtocol: 'hls' }), null)
+    assert.equal(none({ TranscodingSubProtocol: 'hls' }), null)
+    for (const TranscodingUrl of [`/videos/${HEVC}/master.m3u8`, '/Users', `/videos/${HEVC}/stream.mp4/../../Users`, `//evil.example/videos/${HEVC}/stream.mp4`, `http://evil.example/videos/${HEVC}/stream.mp4`, `@evil.example/videos/${HEVC}/stream.mp4`, '', 7, null, `/videos/${HEVC}/stream.mp4?x=${'a'.repeat(5000)}`])
+      assert.equal(none({ TranscodingUrl }), null, String(TranscodingUrl).slice(0, 60))
+    assert.equal(none({ SupportsTranscoding: false }), null)
+    assert.equal(chooseStream(BASE, HEVC, source(HEVC, { SupportsDirectPlay: false }), DEVICE), null) // nothing offered
+    assert.equal(chooseStream(BASE, '../x', source(MOVIE), DEVICE), null)
+    assert.equal(chooseStream(BASE, MOVIE, source('a/b'), DEVICE), null)
+    assert.equal(chooseStream(BASE, MOVIE, null, DEVICE), null)
+  })
+  await test('the device profile asks for one progressive mp4 stream (no HLS) and keeps 10-bit h264 out of direct play', () => {
+    assert.deepEqual(DEVICE_PROFILE.TranscodingProfiles.map(p => [p.Container, p.Protocol, p.VideoCodec, p.AudioCodec, p.Context]), [['mp4', 'http', 'h264', 'aac', 'Streaming']])
+    assert.ok(DEVICE_PROFILE.CodecProfiles[0].Conditions.some(c => c.Property === 'VideoBitDepth' && c.Value === '8'))
+    assert.ok(!JSON.stringify(DEVICE_PROFILE).includes('hevc'))
+  })
+
+  console.log('\n[Where the key may go]')
+  const V = `/Videos/${MOVIE}/stream.mkv?static=true`
+  await test('the header is added for a video stream on exactly the saved address, and nowhere else', () => {
+    const auth = jellyfinAuth(KEY, DEVICE)
+    const at = (url: string, method = 'GET', cfg = CFG) => streamAuth(url, method, cfg, DEVICE)
+    assert.equal(at(BASE + V), auth)
+    assert.equal(at(`${BASE}/videos/${HEVC}/stream.mp4?PlaySessionId=1`), auth)
+    assert.equal(at(`${BASE}/Videos/${MOVIE}/stream`, 'HEAD'), auth)
+    for (const url of [
+      `http://192.168.1.50.evil.example:8096${V}`, `http://192.168.1.50:8096.evil.example${V}`, `http://192.168.1.5:8096${V}`, `http://192.168.1.50:8097${V}`, `http://192.168.1.50${V}`, `https://192.168.1.50:8096${V}`,
+      `http://192.168.1.50:8096@evil.example${V}`, `http://user:pass@192.168.1.50:8096${V}`, `http://user@192.168.1.50:8096${V}`, `http://evil.example/?x=${BASE}${V}`, `http://evil.example/${BASE}${V}`,
+      `${BASE}/Users`, `${BASE}/Items?x=/Videos/${MOVIE}/stream`, `${BASE}/Videos/${MOVIE}/stream/../../../Users`, `${BASE}/Videos/${MOVIE}/Subtitles/3/Stream.vtt`, `${BASE}/x/Videos/${MOVIE}/stream`, `${BASE}/Videos/nope/stream`,
+      'file:///C:/x', 'not a url', '',
+    ]) assert.equal(at(url), null, url)
+    for (const method of ['POST', 'DELETE', 'PUT', 'OPTIONS']) assert.equal(at(BASE + V, method), null, method)
+  })
+  await test('no saved Jellyfin, a broken saved address or key: no header; a URL base is part of the match', () => {
+    assert.equal(streamAuth(BASE + V, 'GET', {}), null)
+    assert.equal(streamAuth(BASE + V, 'GET', { sonarr: { url: BASE, key: KEY } }), null)
+    assert.equal(streamAuth(BASE + V, 'GET', { jellyfin: { url: BASE, key: 'x y' } }), null)
+    assert.equal(streamAuth(`https://jf.example.com${V}`, 'GET', { jellyfin: { url: 'https://jf.example.com', key: KEY } }), null) // outside the home network without the switch
+    const based: ServerConfig = { jellyfin: { url: 'http://nas.local/jellyfin', key: KEY } }
+    assert.ok(streamAuth(`http://nas.local/jellyfin${V}`, 'GET', based, DEVICE)?.includes(`Token="${KEY}"`))
+    assert.equal(streamAuth(`http://nas.local${V}`, 'GET', based, DEVICE), null)
+    assert.equal(streamAuth(`http://nas.local/jellyfinx${V}`, 'GET', based, DEVICE), null)
+  })
+  await test('the header carries what Jellyfin\'s session calls need: Client, Device, DeviceId, Version, Token', () => {
+    const fields = Object.fromEntries([...jellyfinAuth(KEY, DEVICE).replace(/^MediaBrowser /, '').matchAll(/(\w+)="([^"]*)"/g)].map(m => [m[1], m[2]]))
+    assert.deepEqual(fields, { Client: 'Senpai', Device: 'Senpai', DeviceId: DEVICE, Version: '1', Token: KEY })
+  })
+
+  console.log('\n[Tracks, resume, reports]')
+  await test('subtitles: only text tracks can be picked; picture tracks are counted; audio tracks are listed', () => {
+    const t = mapTracks(source(MOVIE))
+    assert.deepEqual(t.subtitles, [{ index: 3, label: 'English - ASS', default: true }, { index: 4, label: 'ger', default: false }])
+    assert.equal(t.imageSubs, 2)
+    assert.deepEqual(t.audio.map(a => [a.index, a.label, a.default]), [[1, 'Japanese - AAC - Stereo', true], [2, 'English - AAC - Stereo', false]])
+    assert.deepEqual(mapTracks(null), { subtitles: [], imageSubs: 0, audio: [] })
+  })
+  await test('resume: Senpai\'s own position first, else Jellyfin\'s; nothing in the first 30 s or the last minute', () => {
+    assert.equal(resumeChoice({ t: 400, d: 1440 }, 900, 1440), 400)
+    assert.equal(resumeChoice(null, 900.7, 1440), 900)
+    assert.equal(resumeChoice(undefined, 0, 1440), 0)
+    assert.equal(resumeChoice({ t: 10, d: 1440 }, 900, 1440), 900) // too early to be a real position
+    assert.equal(resumeChoice({ t: 1400, d: 1440 }, 20, 1440), 0) // both useless
+    assert.equal(resumeChoice(null, 1400, 1440), 0)
+    assert.equal(resumeChoice({ t: 400, d: 1440 }, 0, 0), 400) // length not told by the server: Senpai's own
+    for (const bad of [{ t: '400' }, { t: NaN }, { t: Infinity }, { t: -5 }, { t: 1e12 }, {}, 'x', 7]) assert.equal(resumeChoice(bad as any, 0, 1440), 0)
+  })
+  await test('a report from the renderer is checked; its body is what Jellyfin expects', () => {
+    const r = checkReport({ itemId: MOVIE, sourceId: MOVIE, playSessionId: 'sess1', position: 61.5, paused: false, mode: 'transcode' })!
+    assert.deepEqual(reportBody(r), { ItemId: MOVIE, MediaSourceId: MOVIE, PlaySessionId: 'sess1', PositionTicks: 615_000_000, IsPaused: false, CanSeek: true, PlayMethod: 'Transcode' })
+    assert.deepEqual(reportBody(checkReport({ itemId: MOVIE, sourceId: MOVIE, playSessionId: null, position: 0, paused: true, mode: 'direct' })!), { ItemId: MOVIE, MediaSourceId: MOVIE, PositionTicks: 0, IsPaused: true, CanSeek: true, PlayMethod: 'DirectPlay' })
+    for (const bad of [null, {}, { itemId: '../x', sourceId: MOVIE, position: 1 }, { itemId: MOVIE, sourceId: 'a/b', position: 1 }, { itemId: MOVIE, sourceId: MOVIE, position: -1 }, { itemId: MOVIE, sourceId: MOVIE, position: 'x' }, { itemId: MOVIE, sourceId: MOVIE, position: 1e9 }]) assert.equal(checkReport(bad), null)
+    assert.equal(checkReport({ itemId: MOVIE, sourceId: MOVIE, position: 1, playSessionId: 'a b/../c' })!.playSessionId, null)
+    assert.equal(webUrl(BASE, MOVIE), `${BASE}/web/#/details?id=${MOVIE}`)
+  })
+}
+
+// ---------------------------------------------------------------- renderer rules
+
+async function renderer() {
+  console.log('\n[Where Watch leads]')
+  const row = (media_type: any, n = 5) => ({ id: n, title: 'T', title_en: null, mal_id: null, episodes_total: 12, media_type })
+  await test('every type × on the server or not: a file on the server → the home-server player; a movie / TV show never gets the streaming route', () => {
+    assert.equal(watchPath(row('movie'), 1, true), '/play/5/1')
+    assert.equal(watchPath(row('tv'), 7, true), '/play/5/7')
+    assert.equal(watchPath(row('anime'), 3, true), '/play/5/3')
+    assert.equal(watchPath(row(undefined), 3, true), '/play/5/3')
+    assert.equal(watchPath(row('movie'), 1, false), '/anime/5')
+    assert.equal(watchPath(row('tv'), 7, false), '/anime/5')
+    assert.ok(watchPath(row('anime'), 3, false).startsWith('/watch/5/3?'))
+    assert.ok(watchPath(row(undefined), 3, false).startsWith('/watch/5/3?'))
+    for (const type of ['movie', 'tv']) for (const local of [true, false, undefined]) assert.ok(!watchPath(row(type), 2, local).startsWith('/watch'), `${type} ${local}`)
+  })
+  const calls: string[] = []
+  const api = (jellyfin: boolean, found: Record<number, true> | 'throw') => {
+    (globalThis as any).window = { api: {
+      server: { config: async () => ({ sonarr: null, radarr: null, jellyfin: jellyfin ? { url: BASE, hasKey: true, outside: false } : null }), onChanged: () => () => {} },
+      play: { available: async (ids: number[]) => { calls.push(`available ${ids.join()}`); if (found === 'throw') throw new Error('x'); return found } },
+    } }
+    serverConfigChanged()
+  }
+  await test('Jellyfin not set up: nothing is asked and every route is as before', async () => {
+    api(false, { 5: true })
+    await checkLocal([5, 6])
+    assert.deepEqual(calls, [])
+    assert.deepEqual([hasLocal(5), watchPath(row('movie'), 1), watchPath(row('anime'), 1).split('?')[0]], [false, '/anime/5', '/watch/5/1'])
+  })
+  await test('Jellyfin set up: one batch request, remembered; unknown (no answer) behaves as without a server', async () => {
+    api(true, 'throw')
+    await checkLocal([5, 6])
+    assert.deepEqual([hasLocal(5), watchPath(row('tv'), 1)], [false, '/anime/5'])
+    calls.length = 0
+    api(true, { 5: true })
+    await checkLocal([5, 6]); await checkLocal([5, 6])
+    assert.deepEqual(calls, ['available 5,6'])
+    assert.deepEqual([hasLocal(5), hasLocal(6)], [true, false])
+    assert.deepEqual([watchPath(row('movie'), 1), watchPath(row('tv'), 4), watchPath(row('anime'), 2), watchPath(row('movie', 6), 1), watchPath(row('anime', 6), 2).split('?')[0]], ['/play/5/1', '/play/5/4', '/play/5/2', '/anime/6', '/watch/6/2'])
+    assert.ok(watchPath(row('anime'), 2, false).startsWith('/watch/5/2?')) // "Play from sites instead"
+    api(false, {}) // the server was removed in Settings
+    assert.equal(hasLocal(5), false)
+  })
+
+  console.log('\n[Watched]')
+  await test('the threshold is the streaming player\'s (85 %), and a watched episode goes through the shared progress path', async () => {
+    assert.equal(WATCHED_AT, 0.85)
+    assert.deepEqual([isWatched(1223, 1440), isWatched(1225, 1440), isWatched(100, 0), isWatched(1440, 1440)], [false, true, false, true])
+    const written: any[] = []
+    let entry: any = { my_status: 'plan_to_watch', progress: 0, started_at: null, finished_at: null }
+    ;(globalThis as any).window = { api: { db: {
+      addWatchEvent: async (e: any) => { written.push(['event', e.anime_id, e.episode, e.source]) }, getLibraryEntry: async () => entry,
+      upsertLibraryEntry: async (e: any) => { written.push(['entry', e.my_status ?? null, e.progress]); entry = { ...entry, ...e } },
+    } } }
+    const tv = { media_type: 'tv', airing_status: 'RELEASING', episodes_total: 9 }
+    const first = await recordWatched(7, 1, 'in-app · home server', completionTotal(tv))
+    assert.deepEqual([first!.my_status, first!.progress], ['watching', 1])
+    // The latest episode of a show that is still running does not complete it (completionTotal), a finished one does.
+    assert.equal((await recordWatched(7, 9, 'in-app · home server', completionTotal(tv)))!.my_status, undefined)
+    assert.equal((await recordWatched(7, 9, 'in-app · home server', completionTotal({ ...tv, airing_status: 'FINISHED' })))!.my_status, 'completed')
+    entry = null // a movie that is not in the library yet
+    assert.equal((await recordWatched(8, 1, 'in-app · home server', completionTotal({ media_type: 'movie', airing_status: 'FINISHED', episodes_total: 1 })))!.my_status, 'completed')
+    assert.deepEqual(written.filter(w => w[0] === 'event').map(w => w.slice(1)), [[7, 1, 'in-app · home server'], [7, 9, 'in-app · home server'], [7, 9, 'in-app · home server'], [8, 1, 'in-app · home server']])
+  })
+}
+
+// ---------------------------------------------------------------- handlers, end to end
+
+async function handlers() {
+  const wasm = path.join(process.cwd(), 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'senpai-play-test-'))
+  const db: Record<string, (...a: any[]) => any> = {}
+  const call = (name: string, ...args: any[]) => db[name](null, ...args)
+
+  console.log('\n[Device id]')
+  await test('made once per install, the same on every call and after a restart, different in another profile, not in backups', async () => {
+    await initDatabase(wasm, path.join(dir, 'other.db'))
+    const other = deviceId()
+    await initDatabase(wasm, path.join(dir, 'senpai.db'))
+    registerAllHandlers({ handle: (name: string, fn: any) => { db[name] = fn } } as any)
+    const mine = deviceId()
+    assert.match(mine, /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
+    assert.equal(deviceId(), mine)
+    assert.notEqual(mine, other)
+    assert.ok(jellyfinAuth(KEY).includes(`DeviceId="${mine}"`))
+    await initDatabase(wasm, path.join(dir, 'senpai.db'))
+    assert.equal(deviceId(), mine)
+    assert.ok(!call('db:exportData').includes(mine))
+    call('db:importData', JSON.stringify({ app_state: [{ key: 'device_id', value: other }] })) // a backup made by hand on another PC
+    assert.equal(deviceId(), mine)
+    setAppState('device_id', 'x", Token="evil') // whatever is stored, only a UUID reaches the header
+    const fresh = deviceId()
+    assert.match(fresh, /^[0-9a-f-]{36}$/)
+    assert.equal(deviceId(), fresh)
+  })
+
+  const movie = call('db:upsertAnime', { media_type: 'movie', tmdb_id: 550, title: 'Fight Club', episodes_total: 1, airing_status: 'FINISHED' })
+  const hevc = call('db:upsertAnime', { media_type: 'movie', tmdb_id: 693134, title: 'Dune: Part Two', episodes_total: 1 })
+  const hls = call('db:upsertAnime', { media_type: 'movie', tmdb_id: 9001, title: 'Only HLS', episodes_total: 1 })
+  const gone = call('db:upsertAnime', { media_type: 'movie', tmdb_id: 4242, title: 'Not on the server', episodes_total: 1 })
+  const tv = call('db:upsertAnime', { media_type: 'tv', tmdb_id: 95396, title: 'Severance', episodes_total: 12 })
+  const anime = call('db:upsertAnime', { anilist_id: 145064, title: 'Jujutsu Kaisen 2nd Season', episodes_total: 23, format: 'TV' })
+  const unmapped = call('db:upsertAnime', { anilist_id: 999001, title: 'Obscure OVA', episodes_total: 2, format: 'OVA' })
+  const animeMovie = call('db:upsertAnime', { anilist_id: 999002, title: 'Jujutsu Kaisen 0', episodes_total: 1, format: 'MOVIE' })
+  // The show's seasons as the TMDB client saves them: season 1 has 9 episodes, season 2 three.
+  setAppState('tmdb_tv_95396', JSON.stringify({ seasons: [{ season: 1, episodes: Array.from({ length: 9 }, (_, i) => ({ episode: i + 1 })) }, { season: 2, episodes: [1, 2, 3].map(episode => ({ episode })) }] }))
+
+  const users = [{ Id: USER, Name: 'kavish', Policy: {} }, { Id: USER2, Name: 'guest', Policy: {} }]
+  const routes: Record<string, Route> = {
+    'GET /System/Info': { ProductName: 'Jellyfin Server', Version: '10.10.7' },
+    'GET /Users': users,
+    'GET /Items': ITEMS,
+    [`GET /Shows/${SHOW}/Episodes`]: SHOW_EPS, [`GET /Shows/${ANIME}/Episodes`]: ANIME_EPS,
+    'GET /mappings': ({ url }: any) => url.searchParams.get('anilist_id') === '145064' ? { episodes: Object.fromEntries(Array.from({ length: 23 }, (_, i) => [String(i + 1), { seasonNumber: 2, episodeNumber: i + 1 }])), mappings: { thetvdb_id: 377543 } } : 404,
+    [`POST /Items/${MOVIE}/PlaybackInfo`]: ({ body }: any) => ({ MediaSources: body.EnableDirectPlay ? [source(MOVIE)] : [transcoded(MOVIE, body.StartTimeTicks)], PlaySessionId: 'sess1' }),
+    [`POST /Items/${HEVC}/PlaybackInfo`]: ({ body }: any) => ({ MediaSources: [transcoded(HEVC, body.StartTimeTicks)], PlaySessionId: 'sess2' }),
+    [`POST /Items/${PGS}/PlaybackInfo`]: { MediaSources: [source(PGS, { SupportsDirectPlay: false, TranscodingUrl: `/videos/${PGS}/master.m3u8?api_key=${KEY}`, TranscodingSubProtocol: 'hls' })], PlaySessionId: 'sess3' },
+    'POST /Sessions/Playing': 204, 'POST /Sessions/Playing/Progress': 204, 'POST /Sessions/Playing/Stopped': 204,
+  }
+  const stub = stubFetch(routes)
+  const sent: unknown[] = [], opened: string[] = []
+  const h: Record<string, (...a: any[]) => any> = {}
+  const handle = (c: string, fn: any) => { h[c] = fn }
+  registerPlayHandlers(registerServerHandlers({ tvdbId: async () => null }, undefined, { handle, fetch: stub.fetch }), { handle, openExternal: url => { opened.push(url) } })
+  const ipc = async (name: string, ...args: any[]) => { const r = await h[name](null, ...args); sent.push(r); return r }
+  const last = (key: string) => stub.calls.filter(c => c.key === key).at(-1)!
+
+  console.log('\n[Handlers, end to end (stubbed fetch)]')
+  await test('without Jellyfin set up nothing is asked and nothing is available', async () => {
+    assert.deepEqual(await ipc('play:available', [movie, tv, anime]), {})
+    assert.deepEqual([(await ipc('play:open', movie, 1)).reason, (await ipc('play:users')).reason], ['not-set', 'not-set'])
+    assert.deepEqual([await ipc('play:report', 'start', { itemId: MOVIE, sourceId: MOVIE, position: 0 }), await ipc('play:played', MOVIE), await ipc('play:subtitle', MOVIE, MOVIE, 3), await ipc('play:openWeb', MOVIE)], [false, false, null, false])
+    assert.equal(stub.calls.length, 0)
+  })
+  await test('"Watch as": with two users one has to be picked; the choice is saved with the server and survives; an unknown user is not saved', async () => {
+    assert.equal(saveService(loadConfig(), 'jellyfin', { url: BASE, key: KEY }).ok, true)
+    const u = await ipc('play:users')
+    assert.deepEqual([u.ok, u.users.map((x: any) => x.name), u.user], [true, ['kavish', 'guest'], null])
+    assert.equal((await ipc('play:open', movie, 1)).reason, 'no-user')
+    assert.deepEqual(await ipc('play:available', [movie]), {})
+    assert.equal((await ipc('play:setUser', id('9'))).jellyfin.user, undefined)
+    assert.equal((await ipc('play:setUser', '../x')).jellyfin.user, undefined)
+    assert.equal((await ipc('play:setUser', USER)).jellyfin.user, USER)
+    assert.deepEqual([loadConfig().jellyfin!.user, loadConfig().jellyfin!.key, (await ipc('play:users')).user], [USER, KEY, USER])
+    // Another address: the user ids belong to the old server.
+    const cfg = loadConfig()
+    saveService(cfg, 'jellyfin', { url: 'http://192.168.1.51:8096', key: KEY })
+    assert.equal(loadConfig().jellyfin!.user, undefined)
+    saveService(cfg, 'jellyfin', { url: BASE, key: KEY }); await ipc('play:setUser', USER)
+  })
+  await test('exactly one user: that one, without picking', async () => {
+    routes['GET /Users'] = [users[0]]
+    await h['server:save'](null, 'jellyfin', { url: 'http://192.168.1.51:8096', key: KEY }) // another address forgets the user and the remembered lists
+    await h['server:save'](null, 'jellyfin', { url: BASE, key: KEY })
+    assert.equal(loadConfig().jellyfin!.user, undefined)
+    assert.equal((await ipc('play:users')).user, USER)
+    assert.equal((await ipc('play:open', movie, 1)).ok, true)
+    routes['GET /Users'] = users
+    await ipc('play:setUser', USER)
+  })
+  await test('availability: one library request for any number of rows, asked as the chosen user, with provider ids', async () => {
+    stub.calls.length = 0
+    assert.deepEqual(await ipc('play:available', [movie, hevc, hls, gone, tv, anime, unmapped, animeMovie, 999999, 'x', null]), { [movie]: true, [hevc]: true, [hls]: true, [tv]: true })
+    const items = stub.calls.filter(c => c.path === '/Items')
+    assert.equal(items.length, 1)
+    assert.deepEqual([items[0].query.get('userId'), items[0].query.get('recursive'), items[0].query.get('includeItemTypes'), items[0].query.get('fields')], [USER, 'true', 'Movie,Series', 'ProviderIds'])
+    await ipc('play:available', [movie]); await ipc('play:available', [tv, anime])
+    assert.equal(stub.calls.filter(c => c.path === '/Items').length, 1) // remembered
+    // The anime had no TheTVDB id yet: it is looked up in the background (ani.zip), after which it is available too.
+    for (let i = 0; i < 40 && !getAnimeRow(anime).tvdb_id; i++) await new Promise(r => setTimeout(r, 50))
+    assert.deepEqual([getAnimeRow(anime).tvdb_id, getAnimeRow(anime).tvdb_season], [377543, 2])
+    assert.deepEqual(await ipc('play:available', [anime, unmapped, animeMovie]), { [anime]: true })
+    routes['GET /Items'] = 'throw'; await h['server:save'](null, 'jellyfin', { url: BASE, key: '' }) // remembered lists dropped
+    await ipc('play:setUser', USER)
+    assert.deepEqual(await ipc('play:available', [movie, tv]), {}) // not answering → unknown → as without a server
+    routes['GET /Items'] = ITEMS
+  })
+  await test('a movie that plays as it is: found by TMDB id, key-less address, Jellyfin\'s position when Senpai has none', async () => {
+    const r = await ipc('play:open', movie, 1)
+    assert.deepEqual([r.ok, r.itemId, r.mode, r.start, r.duration, r.playSessionId, r.sourceId, r.audioIndex], [true, MOVIE, 'direct', 1200, 8340, 'sess1', MOVIE, 1])
+    assert.equal(r.url, `${BASE}/Videos/${MOVIE}/stream.mkv?static=true&mediaSourceId=${MOVIE}&deviceId=${deviceId()}&Tag=abc123`)
+    assert.deepEqual([r.subtitles.length, r.imageSubs, r.audio.length], [2, 2, 2])
+    const asked = last(`POST /Items/${MOVIE}/PlaybackInfo`)
+    assert.deepEqual([asked.query.get('userId'), asked.body.UserId, asked.body.EnableDirectPlay, asked.body.StartTimeTicks, asked.body.DeviceProfile.Name], [USER, USER, true, 1200 * TICKS, 'Senpai'])
+    assert.equal((await ipc('play:open', movie, 1, { resume: { t: 300, d: 8340 } })).start, 300) // Senpai's own position wins
+    assert.equal((await ipc('play:open', movie, 1, { resume: { t: 300, d: 8340 }, seek: 4000 })).start, 4000)
+  })
+  await test('a file that has to be converted: one progressive stream from the wanted position, the key taken out of its address', async () => {
+    const r = await ipc('play:open', hevc, 1, { seek: 600 })
+    assert.deepEqual([r.ok, r.mode, r.start, r.playSessionId], [true, 'transcode', 600, 'sess2'])
+    const u = new URL(r.url)
+    assert.deepEqual([u.origin, u.pathname, u.searchParams.get('StartTimeTicks'), u.searchParams.has('api_key')], [BASE, `/videos/${HEVC}/stream.mp4`, String(600 * TICKS), false])
+    assert.ok(!r.url.includes(KEY) && !r.url.includes('***'))
+    // The file as it is did not play / another audio track: the server is asked for a stream instead.
+    assert.equal((await ipc('play:open', movie, 1, { convert: true })).mode, 'transcode')
+    const audio = await ipc('play:open', movie, 1, { audio: 2, sourceId: MOVIE, seek: 50 })
+    const asked = last(`POST /Items/${MOVIE}/PlaybackInfo`)
+    assert.deepEqual([audio.mode, audio.audioIndex, asked.body.EnableDirectPlay, asked.body.AudioStreamIndex, asked.body.MediaSourceId], ['transcode', 2, false, 2, MOVIE])
+  })
+  await test('only an HLS playlist on offer: "needs a format this player can\'t handle", with the item for Open in Jellyfin', async () => {
+    const r = await ipc('play:open', hls, 1)
+    assert.deepEqual([r.ok, r.reason, r.message, r.itemId], [false, 'unsupported', "This file needs a format this player can't handle", PGS])
+    assert.equal(await ipc('play:openWeb', PGS), true)
+    assert.deepEqual(opened, [`${BASE}/web/#/details?id=${PGS}`])
+    assert.deepEqual([await ipc('play:openWeb', 'https://evil.example'), await ipc('play:openWeb', '../x'), opened.length], [false, false, 1])
+  })
+  await test('a TV episode: the series by TVDB / TMDB id, the file by season and episode number', async () => {
+    assert.equal((await ipc('play:open', tv, 1)).reason, 'error') // no PlaybackInfo route for it in the stub: found, then the server said no
+    const asked = stub.calls.filter(c => /\/Items\/[0-9a-f]+\/PlaybackInfo/.test(c.path)).at(-1)!
+    assert.equal(asked.path, `/Items/${mapJfEpisodes(SHOW_EPS)[0].id}/PlaybackInfo`)
+    await ipc('play:open', tv, 3) // S01E03 is in the file E02-E03
+    assert.equal(stub.calls.at(-1)!.path, `/Items/${mapJfEpisodes(SHOW_EPS)[1].id}/PlaybackInfo`)
+    await ipc('play:open', tv, 10) // absolute 10 = S02E01
+    assert.equal(stub.calls.at(-1)!.path, `/Items/${mapJfEpisodes(SHOW_EPS)[2].id}/PlaybackInfo`)
+    assert.deepEqual([(await ipc('play:open', tv, 4)).reason, (await ipc('play:open', tv, 9)).reason], ['absent', 'absent']) // no file / only listed as missing
+    assert.equal((await ipc('play:open', tv, 13)).reason, 'unmatched') // Senpai has no such episode
+    assert.equal(last(`GET /Shows/${SHOW}/Episodes`).query.get('userId'), USER)
+  })
+  await test('an anime episode: through the ani.zip mapping to its place in the TVDB series; no mapping → not matched, never guessed', async () => {
+    const eps = mapJfEpisodes(ANIME_EPS)
+    routes[`POST /Items/${eps[0].id}/PlaybackInfo`] = { MediaSources: [source(eps[0].id, { RunTimeTicks: 1440 * TICKS })], PlaySessionId: 'sess4' }
+    const r = await ipc('play:open', anime, 3) // entry episode 3 = S02E03
+    assert.deepEqual([r.ok, r.itemId, r.start, r.duration], [true, eps[0].id, 600, 1440])
+    assert.equal((await ipc('play:open', anime, 4)).reason, 'absent') // mapped, no file
+    assert.equal((await ipc('play:open', anime, 30)).reason, 'unmatched') // the mapping has no episode 30
+    const before = stub.calls.length
+    assert.deepEqual([(await ipc('play:open', unmapped, 1)).reason, (await ipc('play:open', animeMovie, 1)).reason], ['unmatched', 'unmatched'])
+    assert.ok(stub.calls.slice(before).every(c => !c.path.includes('PlaybackInfo') && !c.path.includes('/Shows/')))
+    routes['GET /mappings'] = 'throw'
+    const offline = call('db:upsertAnime', { anilist_id: 999003, title: 'Asked while offline', episodes_total: 12, format: 'TV' })
+    assert.equal((await ipc('play:open', offline, 1)).reason, 'error') // could not ask is not "no match"
+    assert.deepEqual([(await ipc('play:open', gone, 1)).reason, (await ipc('play:open', 999999, 1)).reason, (await ipc('play:open', movie, 0)).reason, (await ipc('play:open', movie, 'x')).reason], ['absent', 'error', 'error', 'error'])
+  })
+  await test('reports: start / progress / stopped to the session, and the position to the user\'s data (an API-key session has no user)', async () => {
+    const r = { itemId: MOVIE, sourceId: MOVIE, playSessionId: 'sess1', position: 90, paused: false, mode: 'direct' }
+    stub.calls.length = 0
+    assert.equal(await ipc('play:report', 'start', r), true)
+    assert.deepEqual(stub.calls.map(c => c.key), ['POST /Sessions/Playing'])
+    assert.deepEqual(stub.calls[0].body, { ItemId: MOVIE, MediaSourceId: MOVIE, PlaySessionId: 'sess1', PositionTicks: 90 * TICKS, IsPaused: false, CanSeek: true, PlayMethod: 'DirectPlay' })
+    routes[`POST /UserItems/${MOVIE}/UserData`] = { PlaybackPositionTicks: 100 * TICKS, Played: false }
+    assert.equal(await ipc('play:report', 'progress', { ...r, position: 100, paused: true }), true)
+    assert.deepEqual(last('POST /Sessions/Playing/Progress').body.IsPaused, true)
+    assert.deepEqual([last(`POST /UserItems/${MOVIE}/UserData`).body, last(`POST /UserItems/${MOVIE}/UserData`).query.get('userId')], [{ PlaybackPositionTicks: 100 * TICKS }, USER])
+    stub.calls.length = 0
+    assert.equal(await ipc('play:report', 'stop', { ...r, position: 8000, watched: true }), true) // marked as played: the position is not written over it
+    assert.deepEqual(stub.calls.map(c => c.key), ['POST /Sessions/Playing/Stopped'])
+    assert.equal(stub.calls[0].body.PlaySessionId, 'sess1') // what ends a conversion
+    routes['POST /Sessions/Playing/Progress'] = 500
+    assert.equal(await ipc('play:report', 'progress', r), false)
+    assert.deepEqual([await ipc('play:report', 'delete', r), await ipc('play:report', 'progress', { ...r, itemId: '../../Users' }), await ipc('play:report', 'progress', null)], [false, false, false])
+  })
+  await test('watched: marked as played for the chosen user', async () => {
+    routes[`POST /UserPlayedItems/${MOVIE}`] = { Played: true, PlaybackPositionTicks: 0 }
+    assert.equal(await ipc('play:played', MOVIE), true)
+    assert.equal(last(`POST /UserPlayedItems/${MOVIE}`).query.get('userId'), USER)
+    assert.deepEqual([await ipc('play:played', HEVC), await ipc('play:played', '../x')], [false, false]) // the server said no / not an id
+  })
+  await test('subtitles: a text track as WebVTT, moved when the stream was started later; anything else is not handed on', async () => {
+    const vtt = 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n'
+    routes[`GET /Videos/${MOVIE}/${MOVIE}/Subtitles/3/Stream.vtt`] = vtt
+    assert.equal(await ipc('play:subtitle', MOVIE, MOVIE, 3), vtt)
+    assert.equal(last(`GET /Videos/${MOVIE}/${MOVIE}/Subtitles/3/Stream.vtt`).query.has('startPositionTicks'), false)
+    await ipc('play:subtitle', MOVIE, MOVIE, 3, 600)
+    assert.equal(last(`GET /Videos/${MOVIE}/${MOVIE}/Subtitles/3/Stream.vtt`).query.get('startPositionTicks'), String(600 * TICKS))
+    routes[`GET /Videos/${MOVIE}/${MOVIE}/Subtitles/4/Stream.vtt`] = '<html>login</html>'
+    assert.deepEqual([await ipc('play:subtitle', MOVIE, MOVIE, 4), await ipc('play:subtitle', MOVIE, MOVIE, 5), await ipc('play:subtitle', MOVIE, '../x', 3), await ipc('play:subtitle', MOVIE, MOVIE, '3')], [null, null, null, null])
+  })
+  await test('the key never leaves the main process: not in any answer to the renderer, not in any address; only in the header, only to Jellyfin', () => {
+    assert.ok(sent.length > 40)
+    assert.ok(!JSON.stringify(sent).includes(KEY))
+    assert.ok(stub.calls.every(c => !c.url.includes(KEY) && !JSON.stringify(c.body ?? '').includes(KEY)))
+    for (const c of stub.calls) assert.equal(JSON.stringify(c.headers).includes(KEY), !c.url.includes('ani.zip'), c.url) // ani.zip never sees it
+    assert.ok(!opened.join().includes(KEY))
+  })
+  fs.rmSync(dir, { recursive: true, force: true })
+}
+
+async function main() {
+  await pure()
+  await renderer()
+  await handlers()
+}
+
+main().catch(e => { failed++; console.log(`  ✕ tests crashed\n      ${e?.stack ?? e}`) }).finally(() => {
+  console.log(`\n${passed} passed, ${failed} failed`)
+  process.exit(failed ? 1 : 0)
+})

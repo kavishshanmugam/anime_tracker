@@ -5,7 +5,31 @@ import type { ServerConfigView, ServerQueueItem, ServerStatus } from '@/types'
 let config: Promise<ServerConfigView | null> | null = null
 /** The saved servers (asked once; Settings calls serverConfigChanged after saving). null = none / not available. */
 export const serverConfig = (): Promise<ServerConfigView | null> => config ??= Promise.resolve(window.api?.server.config()).then(c => c ?? null, () => null)
-export const serverConfigChanged = () => { config = null; batch = null }
+export const serverConfigChanged = () => { config = null; batch = null; asked.clear(); local = new Set(); listeners.forEach(l => l()) }
+
+// Which rows can be played from the user's own Jellyfin (window.api.play). Filled by one batch request per list of
+// rows; read synchronously by watchPath. Empty while unknown, so everything behaves as without a server until told.
+let local = new Set<number>()
+const asked = new Map<string, number>()
+const listeners = new Set<() => void>()
+export const hasLocal = (id: number): boolean => local.has(id)
+/** For useSyncExternalStore: the set is replaced, never changed in place. */
+export const localSet = () => local
+export const subscribeLocal = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb) } }
+/** Ask which of these rows are on Jellyfin (remembered for a minute per list; `force` asks anyway). Without Jellyfin set up nothing is asked. Never rejects. */
+export async function checkLocal(ids: number[], force = false): Promise<void> {
+  const c = await serverConfig()
+  if (!c?.jellyfin || !ids.length) return
+  const key = ids.join()
+  if (!force && Date.now() - (asked.get(key) ?? 0) < 60_000) return
+  if (asked.size > 50) asked.clear()
+  asked.set(key, Date.now())
+  const found = await window.api.play.available(ids).catch(() => null)
+  if (!found) return
+  const next = new Set(local)
+  for (const id of ids) if (found[id]) next.add(id); else next.delete(id)
+  if (next.size !== local.size || [...next].some(id => !local.has(id))) { local = next; listeners.forEach(l => l()) }
+}
 
 let batch: { at: number; ids: string; data: Promise<Record<number, ServerStatus>> } | null = null
 /**

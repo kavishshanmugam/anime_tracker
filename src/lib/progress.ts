@@ -1,7 +1,7 @@
 // Episode-watched → library update. Progress is per show, never per language:
 // watching E1–3 in sub and E4+ in dub is one continuous progress, and finishing in
 // either language completes the show.
-import type { LibraryEntry } from '@/types'
+import type { LibraryEntry, WatchEvent } from '@/types'
 import { dayKey } from '@/lib/stats'
 
 export interface ProgressInput {
@@ -9,6 +9,19 @@ export interface ProgressInput {
   episode: number
   episodesTotal: number | null | undefined
   now?: Date
+}
+
+/**
+ * An episode was watched in a player: the history entry, then progress / status / dates. The one path of both players
+ * (streaming sites and home server). `total`: the episode count that finishes the title (null = none does).
+ * Returns what changed in the library entry.
+ */
+export async function recordWatched(animeId: number, episode: number, source: WatchEvent['source'], total: number | null | undefined): Promise<Partial<LibraryEntry> | null> {
+  await window.api?.db.addWatchEvent({ anime_id: animeId, episode, source, watched_at: new Date().toISOString() })
+  const entry = await window.api?.db.getLibraryEntry(animeId)
+  const update = progressAfterWatching({ entry, episode, episodesTotal: total })
+  if (update) await window.api?.db.upsertLibraryEntry({ anime_id: animeId, ...(entry ? {} : { source: 'in-app' }), ...update })
+  return update
 }
 
 /** Library fields to update after watching `episode`, or null if nothing changes. */

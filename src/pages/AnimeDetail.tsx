@@ -1,5 +1,6 @@
 import { useParams, useNavigate, Link } from 'react-router-dom'
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useSyncExternalStore } from 'react'
+import { checkLocal, localSet, subscribeLocal } from '@/lib/server'
 import { dayKey } from '@/lib/stats'
 import { useAnimeDetail } from '@/hooks/useAnimeDetail'
 import { useToast } from '@/hooks/useToast'
@@ -57,6 +58,9 @@ export default function AnimeDetail() {
   const { anime, entry, events, loading, problem, updateEntry, deleteEntry, refresh } = useAnimeDetail(id)
   // Movies and TV shows (TMDB rows): no player, no AniList extras; a show's episodes come with season numbers.
   const kind = mediaTypeOf(anime), tmdb = kind !== 'anime', movie = kind === 'movie'
+  // The title is in the user's Jellyfin library: Watch plays the file from the home server (any type).
+  const local = useSyncExternalStore(subscribeLocal, localSet).has(anime?.id ?? -1)
+  useEffect(() => { if (anime?.id) checkLocal([anime.id]) }, [anime?.id])
   /** TV: absolute episode number → season number (for the SxxEyy label and the season grouping). */
   const [seasonOf, setSeasonOf] = useState<Map<number, { season: number; episode: number }>>(new Map())
   const [seasonPick, setSeasonPick] = useState<number | null>(null)
@@ -321,9 +325,10 @@ export default function AnimeDetail() {
     : undefined
   // Paid service you subscribe to → open it in your browser; otherwise the in-app player.
   const playEp = (ep: number) => {
-    if (tmdb) return // movies and TV shows are tracked, not played: never sent to the player / streaming sources
+    if (local) { navigate(watchPath(anime, ep, true)); return } // your own file, from the home server
+    if (tmdb) return // movies and TV shows without a file are tracked, not played: never sent to the player / streaming sources
     if (paidLink) { window.open(paidLink.url, '_blank'); return }
-    navigate(watchPath(anime, ep))
+    navigate(watchPath(anime, ep, false))
   }
   let genres: string[] = []
   try { genres = anime.genres ? (JSON.parse(anime.genres) as string[]) : [] } catch { genres = (anime.genres ?? '').split(',').map(g => g.trim()).filter(Boolean) }
@@ -433,6 +438,14 @@ export default function AnimeDetail() {
             )}
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
+              {tmdb && local && (
+                <button onClick={() => playEp(movie || entry?.my_status === 'completed' ? 1 : Math.max(1, Math.min(progress + 1, airedCount || 1)))}
+                  title="Plays the file from your home server"
+                  className="flex items-center gap-2 rounded-[4px] bg-accent px-6 py-3 text-sm font-bold uppercase tracking-wide text-white hover:bg-accent-hover">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>
+                  {movie ? 'Watch' : `Watch ${epLabel(entry?.my_status === 'completed' ? 1 : Math.max(1, Math.min(progress + 1, airedCount || 1)))}`}
+                </button>
+              )}
               {movie ? (
                 // A movie is one "episode": watched or not.
                 <button onClick={() => setWatchedUpTo(entry?.my_status === 'completed' ? 0 : 1)}
@@ -450,8 +463,11 @@ export default function AnimeDetail() {
               <button onClick={() => playEp(entry?.my_status === 'completed' ? 1 : nextEp)}
                 className="flex items-center gap-2 rounded-[4px] bg-accent px-6 py-3 text-sm font-bold uppercase tracking-wide text-white hover:bg-accent-hover">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>
-                {primaryLabel}{paidLink ? ` on ${paidLink.site}` : ''}
+                {primaryLabel}{local ? '' : paidLink ? ` on ${paidLink.site}` : ''}
               </button>
+              )}
+              {!tmdb && local && (
+                <button onClick={() => navigate(watchPath(anime, entry?.my_status === 'completed' ? 1 : nextEp, false))} className="text-xs text-text-3 underline hover:text-text-1">Play from sites instead</button>
               )}
               <div className="relative">
                 <button onClick={() => setActionsOpen(v => !v)} title="More actions"
@@ -504,7 +520,8 @@ export default function AnimeDetail() {
                 <span className="font-mono text-sm text-text-3">{progress}/{total} watched</span>
               )}
             </div>
-            {tmdb && <p className="text-xs text-text-3">{PLAYBACK_LATER}.</p>}
+            {tmdb && !local && <p className="text-xs text-text-3">{PLAYBACK_LATER}.</p>}
+            {!tmdb && local && <p className="text-xs text-text-3">This anime is on your home server: Watch plays your own file.</p>}
             <ServerBlock anime={anime} onEpisodes={setOnServer} />
           </div>
         </div>
@@ -535,7 +552,7 @@ export default function AnimeDetail() {
                     {seasons.map(n => <option key={n} value={n}>Season {n}</option>)}
                   </select>
                 ) : <span className="text-sm font-semibold text-text-1">Season {season}</span>)}
-                {tmdb && <span className="text-xs text-text-3">Click an episode to mark everything up to it watched.</span>}
+                {tmdb && !local && <span className="text-xs text-text-3">Click an episode to mark everything up to it watched.</span>}
                 {season == null && pages > 1 && (
                   <select value={epPage} onChange={e => setEpPage(Number(e.target.value))}
                     className="rounded-[4px] border border-border bg-bg-1 px-3 py-2 text-sm font-semibold text-text-1">
@@ -570,12 +587,12 @@ export default function AnimeDetail() {
                   // Watch events of a TV show are not per-episode truth (marking "up to here" logs one event): progress decides.
                   const watched = ep <= progress || (!tmdb && watchedEps.has(ep))
                   return (
-                    <EpisodeCard key={ep} episode={ep} episodeTitle={meta?.title} label={epLabel(ep)} playable={!tmdb}
+                    <EpisodeCard key={ep} episode={ep} episodeTitle={meta?.title} label={epLabel(ep)} playable={!tmdb || local}
                       thumbnail={meta?.thumbnail} fallback={anime.banner_url ?? anime.cover_url}
                       watched={watched} tag={[episodeTag(meta), onServer.has(ep) ? '✓ On server' : null].filter(Boolean).join(' · ') || null}
                       onToggleWatched={() => setWatchedUpTo(watched ? ep - 1 : ep)}
                       badge={ep === nextEp && entry && !watched ? <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">Up next</span> : undefined}
-                      onClick={() => tmdb ? setWatchedUpTo(watched ? ep - 1 : ep) : playEp(ep)} />
+                      onClick={() => tmdb && !local ? setWatchedUpTo(watched ? ep - 1 : ep) : playEp(ep)} />
                   )
                 })}
               </div>

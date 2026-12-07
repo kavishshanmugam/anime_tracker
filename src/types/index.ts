@@ -198,7 +198,18 @@ export interface TmdbEpisode { number: number; season: number; episode: number; 
 
 // Home server — mirrors electron/home-server.ts.
 export type ServerName = 'sonarr' | 'radarr' | 'jellyfin'
-export interface ServerServiceView { url: string; hasKey: boolean; outside: boolean; root?: string; rootAnime?: string; profile?: number; profileName?: string }
+export interface ServerServiceView { url: string; hasKey: boolean; outside: boolean; root?: string; rootAnime?: string; profile?: number; profileName?: string; /** Jellyfin: who is watching. */ user?: string }
+// Playback from Jellyfin — mirrors electron/jellyfin-play.ts.
+export interface PlayTrack { index: number; label: string; default: boolean }
+export interface PlayInfo {
+  ok: true; itemId: string; name: string; sourceId: string; playSessionId: string | null
+  /** direct = the file as it is · transcode = converted by the server: one stream that cannot be seeked in. */
+  mode: 'direct' | 'transcode'; url: string
+  /** Seconds: where to start, and the length (0 = not known). */
+  start: number; duration: number
+  subtitles: PlayTrack[]; imageSubs: number; audio: PlayTrack[]; audioIndex: number | null
+}
+export interface PlayFail { ok: false; reason: 'not-set' | 'no-user' | 'unmatched' | 'absent' | 'unsupported' | 'error'; message: string; itemId?: string }
 export type ServerConfigView = Record<ServerName, ServerServiceView | null>
 export interface ServerFail { ok: false; reason: 'not-set' | 'unreachable' | 'bad-key' | 'not-app' | 'not-found' | 'rejected' | 'exists' | 'bad-response'; message: string }
 export interface ServerStatus {
@@ -260,7 +271,7 @@ export interface WatchEvent {
   id: number
   anime_id: number
   episode: number
-  source: 'browser' | 'manual' | 'file' | 'bulk' | 'history' | 'in-app' | 'in-app · sub' | 'in-app · dub'
+  source: 'browser' | 'manual' | 'file' | 'bulk' | 'history' | 'in-app' | 'in-app · sub' | 'in-app · dub' | 'in-app · home server'
   watched_at: string
 }
 
@@ -455,6 +466,21 @@ export interface ElectronAPI {
     queue: (fresh?: boolean) => Promise<{ configured: boolean; items: ServerQueueItem[]; errors: { service: string; message: string }[] }>
     /** Titles were matched with the server in the background: an earlier `statuses` answer is out of date. Returns the unsubscribe. */
     onChanged: (callback: () => void) => () => void
+  }
+  /** Playing your own files from Jellyfin. The stream address has no key in it: the main process adds it to the request. */
+  play: {
+    /** Jellyfin's users and who is watching (the one picked, or the only one). */
+    users: () => Promise<{ ok: true; users: { id: string; name: string }[]; user: string | null } | PlayFail>
+    setUser: (userId: string) => Promise<ServerConfigView>
+    /** Which of these rows are in the Jellyfin library. {} when Jellyfin is not set up, has no user chosen or does not answer. */
+    available: (animeIds: number[]) => Promise<Record<number, true>>
+    /** `resume`: Senpai's saved position · `seek`: start there instead · `audio` + `sourceId`: switch the audio track · `convert`: never the file as it is. */
+    open: (animeId: number, episode: number, options?: { resume?: { t: number; d: number } | null; seek?: number; audio?: number; sourceId?: string; convert?: boolean }) => Promise<PlayInfo | PlayFail>
+    report: (kind: 'start' | 'progress' | 'stop', report: { itemId: string; sourceId: string; playSessionId: string | null; position: number; paused: boolean; mode: 'direct' | 'transcode'; watched?: boolean }) => Promise<boolean>
+    played: (itemId: string) => Promise<boolean>
+    /** A text subtitle track as WebVTT (null = could not be loaded). `from`: second the stream was started at. */
+    subtitle: (itemId: string, sourceId: string, index: number, from?: number) => Promise<string | null>
+    openWeb: (itemId: string) => Promise<boolean>
   }
   update: {
     state: () => Promise<UpdateState>

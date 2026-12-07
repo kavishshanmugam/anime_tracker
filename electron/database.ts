@@ -150,7 +150,9 @@ export async function initDatabase(wasmPath: string, path: string): Promise<void
 export const MEDIA_TYPES = ['anime', 'tv', 'movie'] as const
 /** app_state keys holding sign-in tokens / API keys, encrypted for this machine: never exported, never imported. */
 export const SERVER_STATE = 'home_server'
-const SECRET_STATE = ['accounts', 'tmdb', SERVER_STATE]
+/** This install's id towards Jellyfin (home-server.ts deviceId). Not secret, but it must not travel in a backup: a restore on another PC would clone it. */
+export const DEVICE_STATE = 'device_id'
+const SECRET_STATE = ['accounts', 'tmdb', SERVER_STATE, DEVICE_STATE]
 /**
  * A settings key that may come from outside the main process (the renderer, a backup file): a plain, non-empty string
  * without control characters. SQLite gets a bound string as a C string, so "home_server\0" would pass a === check

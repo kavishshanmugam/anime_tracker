@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback, useRef, createContext, useContext, createElement } from 'react'
+import { useState, useEffect, useCallback, useRef, createContext, useContext, createElement, useSyncExternalStore } from 'react'
 import type { Anime, LibraryEntry } from '@/types'
+import { checkLocal, localSet, onServerChanged, subscribeLocal } from '@/lib/server'
 
 type AnimeWithEntry = Anime & { entry: LibraryEntry }
 
@@ -41,6 +42,19 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   useEffect(() => { refresh() }, [refresh])
+
+  // Which titles can be played from the home server (nothing is asked unless Jellyfin is set up). When the answer
+  // changes this provider renders again, and with it every screen that shows a Watch button.
+  useSyncExternalStore(subscribeLocal, localSet)
+  const ids = entries.map(e => e.id).join()
+  useEffect(() => {
+    const list = ids ? ids.split(',').map(Number) : []
+    checkLocal(list)
+    const offChanged = onServerChanged(() => { checkLocal(list, true) })
+    // Emptied = the server settings changed (address, key, who is watching): ask again. An answer that really is empty is remembered, so this does not loop.
+    const offReset = subscribeLocal(() => { if (!localSet().size) checkLocal(list) })
+    return () => { offChanged(); offReset() }
+  }, [ids])
 
   const updateEntry = useCallback(async (animeId: number, partial: Partial<LibraryEntry>) => {
     writes.current++

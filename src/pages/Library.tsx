@@ -18,7 +18,7 @@ import { announceCompleted } from '@/components/FinishedModal'
 import { watchPath } from '@/lib/watch'
 import { progressAfterWatching } from '@/lib/progress'
 import { useProfile } from '@/hooks/useProfile'
-import { onServerChanged, serverLabel, serverScope, serverStatuses } from '@/lib/server'
+import { hasLocal, onServerChanged, serverLabel, serverScope, serverStatuses } from '@/lib/server'
 import type { ServerStatus } from '@/types'
 import { MEDIA_LABEL, MEDIA_TABS, PLAYBACK_LATER, completionTotal, isAnime, mediaTypeOf, parseMediaFilter, type MediaFilter } from '@/lib/media'
 import FilterPanel, { FilterChips } from '@/components/FilterPanel'
@@ -444,13 +444,13 @@ export default function Library() {
                   <ProgressBar current={item.entry.progress} total={item.episodes_total}
                     onIncrement={item.entry.my_status !== 'completed' && (!item.episodes_total || item.entry.progress < item.episodes_total) ? () => handlePlusOne(item) : undefined} />
                 </div>
-                {isAnime(item) ? (
+                {isAnime(item) || hasLocal(item.id) /* a movie / TV show whose file is on the home server */ ? (
                 <button
                   onClick={e => { e.stopPropagation(); const done = item.entry.my_status === 'completed' || (!!item.episodes_total && item.entry.progress >= item.episodes_total); navigate(watchPath(item, done ? 1 : item.entry.progress + 1)) }}
                   className="w-24 shrink-0 rounded-card border border-border px-2 py-1.5 text-xs font-semibold text-text-1 transition-colors hover:border-accent hover:bg-accent"
                 >▶ {item.entry.my_status === 'completed' ? 'Rewatch' : item.entry.progress > 0 ? `Ep ${item.entry.progress + 1}` : 'Watch'}</button>
                 ) : (
-                  // Movies and TV shows are tracked, not played: no Watch button.
+                  // Movies and TV shows without a file on the home server are tracked, not played: no Watch button.
                   <span className="w-24 shrink-0 text-center text-xs text-text-3" title={`${PLAYBACK_LATER}`}>{MEDIA_LABEL[mediaTypeOf(item)]}</span>
                 )}
                 {/* list row menu */}

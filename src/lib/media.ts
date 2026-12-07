@@ -28,7 +28,8 @@ export type MediaFilter = '' | MediaType
 export const MEDIA_TABS: [MediaFilter, string][] = [['', 'All'], ['anime', 'Anime'], ['movie', 'Movies'], ['tv', 'TV']]
 export const parseMediaFilter = (v: string | null | undefined): MediaFilter => v === 'anime' || v === 'tv' || v === 'movie' ? v : ''
 
-export const PLAYBACK_LATER = 'Playback for movies and TV comes in a later update'
+/** Why a movie / TV show has no Watch button: they only ever play from the user's own server. */
+export const PLAYBACK_LATER = 'Movies and TV shows play from your own home server (Jellyfin) once the file is there'
 
 /** "S02E05". */
 export const seasonEpisode = (season: number, episode: number) => `S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`

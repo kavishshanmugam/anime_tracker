@@ -22,6 +22,7 @@ const Works = lazy(() => import('@/pages/Works'))
 const Settings = lazy(() => import('@/pages/Settings'))
 const Downloads = lazy(() => import('@/pages/Downloads'))
 const Watch = lazy(() => import('@/pages/Watch'))
+const Play = lazy(() => import('@/pages/Play'))
 const Layout = lazy(() => import('@/components/Layout'))
 
 /** `hero`: shown under the floating nav of a hero page, so it stays dark like the hero that replaces it. */
@@ -47,6 +48,9 @@ function AppRoutes() {
       } />
       <Route path="/watch/:id/:ep" element={
         <Suspense fallback={<LoadingFallback />}><Watch /></Suspense>
+      } />
+      <Route path="/play/:id/:ep?" element={
+        <Suspense fallback={<LoadingFallback />}><Play /></Suspense>
       } />
       <Route element={
         <Suspense fallback={<LoadingFallback />}><Layout /></Suspense>

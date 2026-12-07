@@ -1,8 +1,14 @@
 import type { AniListMedia, Anime } from '@/types'
 import { mapAniListToAnime } from './anilist'
+import { hasLocal } from './server'
 
-/** Route to the in-app player for an episode. Movies and TV shows have no player: every "play" button leads to their page instead. */
-export function watchPath(anime: Pick<Anime, 'id' | 'title' | 'title_en' | 'mal_id' | 'episodes_total' | 'media_type'>, ep: number): string {
+/**
+ * Where "play" leads for an episode. `local` (the title is in the user's Jellyfin library; unknown counts as no):
+ * the home-server player, for any type. Otherwise an anime goes to the streaming player as before, and a movie / TV
+ * show to its own page — those are NEVER sent to the streaming player.
+ */
+export function watchPath(anime: Pick<Anime, 'id' | 'title' | 'title_en' | 'mal_id' | 'episodes_total' | 'media_type'>, ep: number, local = hasLocal(anime.id)): string {
+  if (local) return `/play/${anime.id}/${ep}`
   if (anime.media_type && anime.media_type !== 'anime') return `/anime/${anime.id}`
   const params = new URLSearchParams({ title: anime.title })
   if (anime.title_en) params.set('titleEn', anime.title_en)

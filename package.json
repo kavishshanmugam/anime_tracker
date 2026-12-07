@@ -18,6 +18,7 @@
     "test:theme": "esbuild scripts/test-theme.ts --bundle --platform=node --format=cjs --outfile=dist-test/test-theme.cjs --log-level=warning && node dist-test/test-theme.cjs",
     "test:media": "esbuild scripts/test-media.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-test/test-media.cjs --log-level=warning && node dist-test/test-media.cjs",
     "test:server": "esbuild scripts/test-server.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-test/test-server.cjs --log-level=warning && node dist-test/test-server.cjs",
+    "test:play": "esbuild scripts/test-play.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-test/test-play.cjs --log-level=warning && node dist-test/test-play.cjs",
     "test:sources": "esbuild scripts/test-sources.ts --bundle --platform=node --format=cjs --outfile=dist-test/test-sources.cjs --log-level=warning && node dist-test/test-sources.cjs"
   },
   "dependencies": {

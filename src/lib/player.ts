@@ -1,5 +1,11 @@
 // Pure logic for the Watch page (no DOM, no IPC) — covered by scripts/test-player.ts.
 
+// ---------- Watched ----------
+
+/** An episode counts as watched once this share of it has played (both players: the sites' and the home server's). */
+export const WATCHED_AT = 0.85
+export const isWatched = (time: number, duration: number): boolean => duration > 0 && time / duration > WATCHED_AT
+
 // ---------- "Still watching?" ----------
 
 /** ponytail: fixed at 3 episodes — turn it into a setting if anyone asks. */

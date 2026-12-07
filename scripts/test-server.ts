@@ -153,7 +153,8 @@ async function address() {
 
 async function client() {
   console.log('\n[Client (stubbed fetch)]')
-  const make = (routes: Record<string, Route>, cfg: ServerConfig = CFG, extra: any = {}) => { const s = stubFetch(routes); return { ...s, api: createServers({ fetch: s.fetch as any, config: () => cfg, ...extra }) } }
+  const make = (routes: Record<string, Route>, cfg: ServerConfig = CFG, extra: any = {}) => { const s = stubFetch(routes); return { ...s, api: createServers({ fetch: s.fetch as any, config: () => cfg, device: () => DEVICE, ...extra }) } }
+  const DEVICE = '3f2b8c1e-5a4d-4e6f-9a7b-0c1d2e3f4a5b' // no database here: the per-install id is covered in test-play.ts
 
   await test('test connection: name and version; the key goes in a header, never in the URL; redirects are not followed; every request has a time limit', async () => {
     const { api, calls } = make(FULL)
@@ -163,7 +164,7 @@ async function client() {
     assert.deepEqual(calls.map(c => c.url), ['http://192.168.1.50:8989/api/v3/system/status', 'http://192.168.1.50:7878/api/v3/system/status', 'http://192.168.1.50:8096/System/Info'])
     assert.equal(calls[0].headers['X-Api-Key'], KEY)
     assert.equal(calls[0].headers.Authorization, undefined)
-    assert.equal(calls[2].headers.Authorization, `MediaBrowser Token="${KEY2}"`)
+    assert.equal(calls[2].headers.Authorization, `MediaBrowser Client="Senpai", Device="Senpai", DeviceId="${DEVICE}", Version="1", Token="${KEY2}"`) // Jellyfin's session calls need all five
     assert.equal(calls[2].headers['X-Api-Key'], undefined)
     for (const c of calls) { assert.equal(c.redirect, 'error'); assert.ok(c.signal instanceof AbortSignal); assert.ok(!c.url.includes(KEY) && !c.url.includes(KEY2)) }
   })

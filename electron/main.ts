@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, session, shell } from 'electron'
 import path from 'path'
 import fs from 'fs'
 import { initDatabase, registerAllHandlers, getAppState, setAppState } from './database'
@@ -6,7 +6,8 @@ import { registerStreamHandlers, guardWebview, getEngine, flushStreamState, STRE
 import { registerAccountHandlers } from './accounts'
 import { initUpdater } from './updater'
 import { registerTmdbHandlers } from './tmdb'
-import { registerServerHandlers } from './home-server'
+import { loadConfig, registerServerHandlers } from './home-server'
+import { registerPlayHandlers, streamAuth } from './jellyfin-play'
 
 const isDev = !app.isPackaged
 
@@ -182,7 +183,16 @@ app.whenReady().then(async () => {
   registerAllHandlers(ipcMain)
   registerStreamHandlers(getAppState, setAppState)
   registerAccountHandlers(backupDb)
-  registerServerHandlers(registerTmdbHandlers(), () => mainWindow?.webContents.send('server:changed'))
+  const servers = registerServerHandlers(registerTmdbHandlers(), () => mainWindow?.webContents.send('server:changed'))
+  registerPlayHandlers(servers, { handle: (channel, fn) => ipcMain.handle(channel, fn), openExternal: url => shell.openExternal(url) })
+  // Playing from Jellyfin: the app window's <video> asks for key-less stream addresses, and the key is added here, as a
+  // header, only to a media request of that window for a video stream on exactly the saved Jellyfin address
+  // (streamAuth). The player webviews live in their own session and never pass through this.
+  session.defaultSession.webRequest.onBeforeSendHeaders((details, done) => {
+    const auth = details.resourceType === 'media' && mainWindow && !mainWindow.isDestroyed() && details.webContentsId === mainWindow.webContents.id
+      ? streamAuth(details.url, details.method, loadConfig()) : null
+    done({ requestHeaders: auth ? { ...details.requestHeaders, Authorization: auth } : details.requestHeaders })
+  })
   ipcMain.handle('app:setFullscreen', (_e, on: boolean) => { mainWindow?.setFullScreen(!!on) })
   // Window background follows the app theme (bg-0 of each palette in src/lib/theme.ts); the renderer sends the
   // resolved theme. nativeTheme.themeSource is deliberately left alone: it would change prefers-color-scheme for
