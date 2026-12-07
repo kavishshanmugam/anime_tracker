@@ -168,6 +168,8 @@ export interface Anime {
   media_type?: MediaType
   /** TMDB id of a movie / TV row (unique per media_type); anime rows have none. */
   tmdb_id?: number | null
+  /** TheTVDB series id of a TV / anime row (what Sonarr knows it by), once looked up. Several anime rows can share one. */
+  tvdb_id?: number | null
 }
 
 export interface LibraryEntry {
@@ -191,6 +193,32 @@ export interface TmdbFail { ok: false; reason: 'no-key' | 'bad-key' | 'not-found
 export interface TmdbList { ok: true; items: Anime[]; hasNext: boolean }
 /** `number` is the absolute episode number progress is counted in; season / episode are for the SxxEyy label. */
 export interface TmdbEpisode { number: number; season: number; episode: number; title: string | null; thumbnail: string | null; airAt: number | null }
+
+// Home server — mirrors electron/home-server.ts.
+export type ServerName = 'sonarr' | 'radarr' | 'jellyfin'
+export interface ServerServiceView { url: string; hasKey: boolean; outside: boolean; root?: string; rootAnime?: string; profile?: number; profileName?: string }
+export type ServerConfigView = Record<ServerName, ServerServiceView | null>
+export interface ServerFail { ok: false; reason: 'not-set' | 'unreachable' | 'bad-key' | 'not-app' | 'not-found' | 'rejected' | 'exists' | 'bad-response'; message: string }
+export interface ServerStatus {
+  service: 'sonarr' | 'radarr'
+  /** off = that service is not set up · unmatched = no id to look the title up by · absent = not on the server. */
+  state: 'off' | 'unmatched' | 'absent' | 'present' | 'error'
+  note?: string
+  monitored?: boolean
+  have?: number
+  total?: number
+  /** What have / total count: the whole series, one season of it, exactly this entry's episodes, or a movie. */
+  scope?: 'series' | 'season' | 'entry' | 'movie'
+  season?: number
+  /** Percent done of what is downloading for it; null = nothing is. */
+  downloading?: number | null
+  /** Episode numbers whose file is on the server (title page only). */
+  episodes?: number[]
+}
+export interface ServerQueueItem {
+  service: 'sonarr' | 'radarr'; id: number; refId: number | null; season: number | null; title: string; detail: string | null
+  percent: number; timeleft: string | null; status: string; warning: boolean; message: string | null
+}
 
 export interface AnimeWithEntry extends Anime {
   entry?: LibraryEntry
@@ -404,6 +432,23 @@ export interface ElectronAPI {
     episodes: (animeId: number) => Promise<TmdbEpisode[]>
     /** Refresh the library's unfinished movies / shows (air and release dates). Does nothing without a key. */
     sync: () => Promise<{ synced: number; notifications: { title: string; body: string; animeId: number }[] }>
+  }
+  /** Home server (Sonarr, Radarr, Jellyfin). Requests are made by the main process; API keys never reach the renderer. */
+  server: {
+    config: () => Promise<ServerConfigView>
+    /** Saves the address and key ('' address removes the service; '' key keeps the saved one while the address is unchanged) and tries them. */
+    save: (service: ServerName, input: { url: string; key?: string; outside?: boolean }) => Promise<{ ok: boolean; message: string; config: ServerConfigView }>
+    setOptions: (service: 'sonarr' | 'radarr', options: { root?: string; rootAnime?: string; profile?: number; profileName?: string }) => Promise<ServerConfigView>
+    /** Is it reachable, is the key right, is it that app. For Jellyfin also its libraries. */
+    test: (service: ServerName) => Promise<{ ok: true; name: string; version: string; jellyfin?: { libraries: { name: string; type: string | null }[]; counts: { movies: number; series: number; episodes: number } } } | ServerFail>
+    options: (service: 'sonarr' | 'radarr') => Promise<{ ok: true; roots: { path: string; accessible: boolean; freeSpace: number | null }[]; profiles: { id: number; name: string }[] } | ServerFail>
+    /** One title (local row id), fully looked up. null = no such row. */
+    status: (animeId: number) => Promise<ServerStatus | null>
+    /** Many titles in one go; only those that are on the server are in the answer. {} when no server is set up. */
+    statuses: (animeIds: number[]) => Promise<Record<number, ServerStatus>>
+    /** Add the title to Sonarr / Radarr and start a search. Ask the user first. */
+    request: (animeId: number) => Promise<{ ok: true; message: string } | ServerFail>
+    queue: (fresh?: boolean) => Promise<{ configured: boolean; items: ServerQueueItem[]; errors: { service: string; message: string }[] }>
   }
   update: {
     state: () => Promise<UpdateState>

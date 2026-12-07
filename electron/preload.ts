@@ -99,6 +99,17 @@ contextBridge.exposeInMainWorld('api', {
     episodes: (animeId: number) => ipcRenderer.invoke('tmdb:episodes', animeId),
     sync: () => ipcRenderer.invoke('tmdb:sync'),
   },
+  server: {
+    config: () => ipcRenderer.invoke('server:config'),
+    save: (service: string, input: { url: string; key?: string; outside?: boolean }) => ipcRenderer.invoke('server:save', service, input),
+    setOptions: (service: string, options: unknown) => ipcRenderer.invoke('server:setOptions', service, options),
+    test: (service: string) => ipcRenderer.invoke('server:test', service),
+    options: (service: string) => ipcRenderer.invoke('server:options', service),
+    status: (animeId: number) => ipcRenderer.invoke('server:status', animeId),
+    statuses: (animeIds: number[]) => ipcRenderer.invoke('server:statuses', animeIds),
+    request: (animeId: number) => ipcRenderer.invoke('server:request', animeId),
+    queue: (fresh?: boolean) => ipcRenderer.invoke('server:queue', fresh),
+  },
   update: {
     state: () => ipcRenderer.invoke('update:state'),
     check: () => ipcRenderer.invoke('update:check'),

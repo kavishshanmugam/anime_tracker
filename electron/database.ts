@@ -35,7 +35,8 @@ CREATE TABLE IF NOT EXISTS anime (
   external_links TEXT,
   updated_at TEXT DEFAULT (datetime('now')),
   media_type TEXT NOT NULL DEFAULT 'anime',
-  tmdb_id INTEGER
+  tmdb_id INTEGER,
+  tvdb_id INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS library_entry (
@@ -147,7 +148,8 @@ export async function initDatabase(wasmPath: string, path: string): Promise<void
 
 export const MEDIA_TYPES = ['anime', 'tv', 'movie'] as const
 /** app_state keys holding sign-in tokens / API keys, encrypted for this machine: never exported, never imported. */
-const SECRET_STATE = ['accounts', 'tmdb']
+export const SERVER_STATE = 'home_server'
+const SECRET_STATE = ['accounts', 'tmdb', SERVER_STATE]
 
 /**
  * Additive changes for databases made before a column existed (CREATE TABLE IF NOT EXISTS leaves an old table as it is).
@@ -158,6 +160,9 @@ function migrate(): void {
   const cols = new Set(query('PRAGMA table_info(anime)').map((r: any) => r.name))
   if (!cols.has('media_type')) db.run("ALTER TABLE anime ADD COLUMN media_type TEXT NOT NULL DEFAULT 'anime'")
   if (!cols.has('tmdb_id')) db.run('ALTER TABLE anime ADD COLUMN tmdb_id INTEGER')
+  // TheTVDB series id (what Sonarr knows a show by): filled in for TV and anime rows once a home server is set up. Not unique:
+  // AniList lists each season of an anime as its own entry, TVDB has one series for all of them.
+  if (!cols.has('tvdb_id')) db.run('ALTER TABLE anime ADD COLUMN tvdb_id INTEGER')
   // A TMDB movie and a TMDB show can share a number, so the id is unique per type.
   db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_anime_tmdb ON anime(media_type, tmdb_id) WHERE tmdb_id IS NOT NULL')
 }
@@ -275,6 +280,8 @@ export function getEntryRow(animeId: number): any | null { return query('SELECT 
 export function getAllEntryAnimeIds(): number[] { return query("SELECT le.anime_id FROM library_entry le JOIN anime a ON a.id = le.anime_id WHERE a.media_type = 'anime'").map((r: any) => r.anime_id) }
 /** Library rows that came from TMDB (movies and TV shows), with their entry status. */
 export function getTmdbLibrary(): any[] { return query("SELECT a.*, le.my_status, le.progress FROM library_entry le JOIN anime a ON a.id = le.anime_id WHERE a.media_type != 'anime' AND a.tmdb_id IS NOT NULL") }
+/** Record a row's TheTVDB id. `updated_at` is left alone (it says when the title's details were last fetched). */
+export function setTvdbId(id: number, tvdbId: number): void { run('UPDATE anime SET tvdb_id = ? WHERE id = ?', [tvdbId, id]) }
 export function findTmdbRow(type: string, tmdbId: number): any | null { return query('SELECT * FROM anime WHERE media_type = ? AND tmdb_id = ?', [type, tmdbId])[0] ?? null }
 
 /** Default minutes per episode when a row has no runtime: a movie, a TV episode, an anime episode. */
@@ -753,12 +760,17 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
     return { years, events, shows }
   })
 
+  // The home-server blob (addresses + API keys) is read and written by the main process only: a renderer that could
+  // write it could point a saved key at another address.
+  // ponytail: 'accounts' and 'tmdb' stay readable here as before (ciphertext); move them behind the same guard if that matters.
   ipcMain.handle('db:getAppState', (_e, key: string) => {
+    if (key === SERVER_STATE) return null
     const rows = query('SELECT value FROM app_state WHERE key = ?', [key])
     return rows[0]?.value ?? null
   })
 
   ipcMain.handle('db:setAppState', (_e, key: string, value: string) => {
+    if (key === SERVER_STATE) return false
     run('INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)', [key, value])
     return true
   })

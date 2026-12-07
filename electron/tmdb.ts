@@ -263,6 +263,8 @@ export function createTmdb(deps: { fetch: FetchLike; key: () => string | null; n
       return t
     },
     season: async (id: number, season: number) => mapSeason(await get(`/tv/${id}/season/${season}`), season),
+    /** A show's TheTVDB id (what Sonarr knows it by), or null when TMDB lists none. Only asked for once a home server is set up. */
+    tvdbId: async (id: number) => int((await get(`/tv/${id}/external_ids`)).tvdb_id, 1, MAX_ID),
     clear: () => cache.clear(),
   }
 }
@@ -416,4 +418,5 @@ export function registerTmdbHandlers() {
   })
   let syncing: ReturnType<typeof syncLibrary> | null = null
   ipcMain.handle('tmdb:sync', () => loadKey() ? syncing ??= syncLibrary(api).finally(() => { syncing = null }) : { synced: 0, notifications: [] })
+  return api // the home-server module asks it for TVDB ids
 }
