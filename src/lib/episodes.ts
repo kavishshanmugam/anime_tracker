@@ -111,8 +111,18 @@ export function airedCount(anime: { airing_status?: string | null; episodes_tota
   return Number.isFinite(aired) ? aired : (metaAired ?? total)
 }
 
-/** Whether the episode after `ep` can be offered: inside the title and already out (`aired` 0 = not known: only the total counts). */
-export const nextIsOut = (ep: number, aired: number, total: number | null | undefined) => (!total || ep < total) && (!aired || ep < aired)
+/**
+ * airedCount with "none are out" (0) kept apart from "not known" (null). A 0 is known when the title has not started,
+ * when its episode list is dated and nothing has aired, or when a running anime's schedule says so; any other 0 only
+ * means there was nothing to count from.
+ */
+export function airedKnown(anime: Parameters<typeof airedCount>[0], metaAired: number | null, scheduleAired: number): number | null {
+  const n = airedCount(anime, metaAired, scheduleAired), tmdb = !!anime.media_type && anime.media_type !== 'anime'
+  return n > 0 || metaAired === 0 || anime.airing_status === 'NOT_YET_RELEASED' || (!tmdb && anime.airing_status === 'RELEASING') ? n : null
+}
+
+/** Whether the episode after `ep` can be offered: inside the title and already out (`aired` null = not known: only the total counts; 0 = none is). */
+export const nextIsOut = (ep: number, aired: number | null, total: number | null | undefined) => (!total || ep < total) && (aired == null || ep < aired)
 
 // ---------- Filler / recap flags (Jikan) ----------
 

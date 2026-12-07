@@ -10,7 +10,7 @@ import path from 'node:path'
 import { getAnimeRow, getAppState, initDatabase, registerAllHandlers, setAppState, setTvdbId } from '../electron/database'
 import { deviceId, jellyfinAuth, loadConfig, registerServerHandlers, saveService, type ServerConfig } from '../electron/home-server'
 import { DEVICE_PROFILE, WATCHED_AT as MAIN_WATCHED_AT, checkReport, chooseStream, findEpisode, guid, mapJfEpisodes, mapLibrary, mapTracks, mapUsers, pickUser, registerPlayHandlers, reportBody, resumeChoice, streamAuth, streamHeaders, webUrl } from '../electron/jellyfin-play'
-import { airedCount, nextIsOut } from '../src/lib/episodes'
+import { airedCount, airedKnown, nextIsOut } from '../src/lib/episodes'
 import { completionTotal } from '../src/lib/media'
 import { RESUME_DONE_AT, STARTED_AFTER, WATCHED_AT, isWatched, resumeDone } from '../src/lib/player'
 import { recordStarted, recordWatched } from '../src/lib/progress'
@@ -299,7 +299,20 @@ async function renderer() {
     assert.deepEqual([airedCount(tv, 6, 10), airedCount(tv, null, 10), airedCount({ ...tv, airing_status: 'FINISHED' }, 6, 0), airedCount({ ...tv, airing_status: 'NOT_YET_RELEASED' }, 6, 10)], [6, 0, 10, 0])
     const anime = { media_type: 'anime', airing_status: 'RELEASING', episodes_total: 12 }
     assert.deepEqual([airedCount(anime, 7, 8), airedCount(anime, null, 5), airedCount(anime, 7, Infinity), airedCount({ ...anime, episodes_total: null }, null, Infinity)], [7, 5, 7, 0])
-    assert.deepEqual([nextIsOut(5, 6, 10), nextIsOut(6, 6, 10), nextIsOut(9, 10, 10), nextIsOut(10, 10, 10), nextIsOut(6, 0, 10), nextIsOut(10, 0, 10), nextIsOut(40, 0, null), nextIsOut(3, 3, null)], [true, false, true, false, true, false, true, false])
+    assert.deepEqual([nextIsOut(5, 6, 10), nextIsOut(6, 6, 10), nextIsOut(9, 10, 10), nextIsOut(10, 10, 10), nextIsOut(6, null, 10), nextIsOut(10, null, 10), nextIsOut(40, null, null), nextIsOut(3, 3, null)], [true, false, true, false, true, false, true, false])
+    // "None are out" is not "not known": an upcoming title has no next episode, a count nobody could make leaves the total.
+    const next = (a: any, ep: number, meta: number | null, schedule = Infinity) => nextIsOut(ep, airedKnown(a, meta, schedule), a.episodes_total)
+    for (const type of ['tv', 'anime']) {
+      const soon = { media_type: type, airing_status: 'NOT_YET_RELEASED', episodes_total: 10 }
+      assert.deepEqual([airedKnown(soon, null, 0), next(soon, 1, null, 0), next(soon, 1, 6, 10)], [0, false, false], type)
+      const running = { media_type: type, airing_status: 'RELEASING', episodes_total: 10 }
+      assert.deepEqual([next(running, 2, 3, 3), next(running, 3, 3, 3), next(running, 1, 0, 0)], [true, false, false], type) // 3 of 10 out; dated, none out
+      const done = { media_type: type, airing_status: 'FINISHED', episodes_total: 10 }
+      assert.deepEqual([next(done, 9, null), next(done, 10, null), next(done, 3, 3)], [true, false, true], type)
+    }
+    // Not known: a running TV show without dated episodes, a finished title without a total.
+    assert.deepEqual([airedKnown(tv, null, 0), next(tv, 4, null, 0), next(tv, 10, null, 0), airedKnown({ media_type: 'tv', airing_status: 'FINISHED', episodes_total: null }, null, Infinity), next({ media_type: 'anime', airing_status: 'FINISHED', episodes_total: null }, 40, null)], [null, true, false, null, true])
+    assert.deepEqual([airedKnown(anime, null, 0), next(anime, 1, null, 0)], [0, false]) // a running anime whose schedule says episode 1 is still to come
   })
 
   console.log('\n[Started]')
