@@ -115,6 +115,34 @@ async function main() {
     assert.equal(call('db:getAiringSchedule', '1900-01-01', '2200-01-01').some((r: any) => r.anime_id === 31337), false)
     call('db:deleteLibraryEntry', local)
   })
+  test('import: another title in the backup that has the id a kept local movie / TV row lives under gets a new id (either order in the file)', () => {
+    for (const [n, first] of [[5150, 'twin'], [5160, 'other']] as const) {
+      const local = call('db:upsertAnime', { media_type: 'movie', tmdb_id: n, title: 'Local movie' })
+      call('db:upsertLibraryEntry', { anime_id: local, my_status: 'completed', progress: 1, notes: 'mine' })
+      const twin = { id: 70000 + n, media_type: 'movie', tmdb_id: n, title: 'Movie from the backup' }
+      const other = { id: local, anilist_id: 880000 + n, title: 'A different anime with the same id' }
+      call('db:importData', JSON.stringify({
+        anime: first === 'twin' ? [twin, other] : [other, twin],
+        library_entry: [{ anime_id: twin.id, my_status: 'completed', progress: 1 }, { anime_id: local, my_status: 'watching', progress: 3 }],
+        watch_event: [{ anime_id: local, episode: 3, watched_at: '2026-12-01T00:00:00.000Z', source: 'manual' }],
+      }))
+      assert.deepEqual([anime(local).media_type, anime(local).tmdb_id, anime(local).title], ['movie', n, 'Movie from the backup'], first)
+      assert.deepEqual([entry(local).my_status, entry(local).progress], ['completed', 1], first)
+      const moved = call('db:getAnimeByAnilistId', 880000 + n)
+      assert.ok(moved && moved.id !== local && moved.id !== twin.id, first)
+      assert.deepEqual([entry(moved.id).my_status, entry(moved.id).progress], ['watching', 3], first) // its entry and events followed it
+      assert.deepEqual(call('db:getWatchEvents', moved.id).map((e: any) => e.episode), [3], first)
+      assert.deepEqual(call('db:getWatchEvents', local), [], first)
+      call('db:deleteLibraryEntry', local); call('db:deleteLibraryEntry', moved.id)
+    }
+  })
+  test('export leaves out this machine\'s sign-in tokens and TMDB key', () => {
+    call('db:setAppState', 'accounts', 'local-accounts'); call('db:setAppState', 'tmdb', 'local-key'); call('db:setAppState', 'profile_export', 'kept')
+    const keys = JSON.parse(call('db:exportData')).app_state.map((r: any) => r.key)
+    assert.ok(keys.includes('profile_export') && !keys.includes('accounts') && !keys.includes('tmdb'), keys.join())
+    assert.ok(!call('db:exportData').includes('local-key'))
+    call('db:setAppState', 'accounts', '{}'); call('db:setAppState', 'tmdb', '{}')
+  })
   test('import leaves this machine\'s sign-in tokens and TMDB key alone', () => {
     call('db:setAppState', 'accounts', 'local-accounts'); call('db:setAppState', 'tmdb', 'local-key')
     call('db:importData', JSON.stringify({ app_state: [{ key: 'accounts', value: 'theirs' }, { key: 'tmdb', value: 'theirs' }, { key: 'profile_test', value: 'kept' }, null, 'junk'] }))
@@ -436,10 +464,17 @@ function tmdbPure() {
     assert.equal(airedCount(flat, '2000-01-01'), 0)
     assert.equal(airedCount([], TODAY), 0)
   })
-  test('schedule rows: the latest episode that is out and each dated one to come, at noon local time on the day it counts as out', () => {
+  test('schedule rows: the latest episode that is out and each dated one to come, at the start of the day it counts as out', () => {
     const rows = scheduleRows(flat, TODAY)
     assert.deepEqual(rows.map(r => r.episode), [4, 5])
-    assert.equal(rows[1].airing_at, new Date(2026, 11, 15, 12).toISOString())
+    assert.equal(rows[1].airing_at, new Date(2026, 11, 15).toISOString())
+    // One "out" instant: at every moment the stored time (what Up Next and the title page compare with now) and the
+    // day comparison the main process makes (aired counts, notifications) give the same answer.
+    for (const now of [new Date(2026, 11, 14, 23, 59), new Date(2026, 11, 15, 0, 0), new Date(2026, 11, 15, 0, 1), new Date(2026, 11, 15, 11, 0), new Date(2026, 11, 15, 13, 0)]) {
+      const byDay = airedCount(flat, `${now.getFullYear()}-${now.getMonth() + 1}-${String(now.getDate()).padStart(2, '0')}`)
+      const byTime = latestAired({ id: 1, episodes_total: 6, airing_status: 'RELEASING', media_type: 'tv' } as any, scheduleRows(flat, '2026-12-01').map(r => ({ anime_id: 1, ...r })), now.getTime())
+      assert.equal(byTime, byDay, now.toString())
+    }
     assert.equal(new Date(airingAt('2026-12-14')).getDate(), 15)
     assert.deepEqual(scheduleRows(flat, '2026-12-14').map(r => r.episode), [4, 5]) // episode 5 is still "to come" on its listed date
     assert.deepEqual(scheduleRows(flat, '2026-12-15').map(r => r.episode), [5])
@@ -705,8 +740,13 @@ async function tmdbDatabase(call: (name: string, ...args: any[]) => any) {
     assert.equal(completionTotal({ media_type: 'movie', airing_status: 'FINISHED', episodes_total: 1 }), 1)
     assert.equal(completionTotal({ media_type: 'anime', airing_status: 'RELEASING', episodes_total: 12 }), 12) // anime keeps its own behaviour
     assert.equal(completionTotal({ airing_status: 'RELEASING', episodes_total: 12 }), 12)
+    // autoStatus (main process) keeps its own copy of the rule: the two agree on whether the last listed episode completes a title.
+    for (const a of [running, { ...running, airing_status: 'FINISHED' }, { media_type: 'movie', airing_status: 'FINISHED', episodes_total: 1 }, { media_type: 'anime', airing_status: 'FINISHED', episodes_total: 12 }]) {
+      const auto = autoStatus({ data: { progress: a.episodes_total }, current: { my_status: 'watching', progress: 0, started_at: '2026-01-01', finished_at: null }, episodesTotal: a.episodes_total, airingStatus: a.airing_status, today: TODAY })
+      assert.equal(auto.my_status === 'completed', completionTotal(a) != null && a.episodes_total >= completionTotal(a)!, JSON.stringify(a))
+    }
     const entry = { my_status: 'watching' as const, progress: 5, started_at: '2026-01-01', finished_at: null }
-    const mark = (a: any) => progressAfterWatching({ entry, episode: 6, episodesTotal: completionTotal(a) })!
+    const mark =(a: any) => progressAfterWatching({ entry, episode: 6, episodesTotal: completionTotal(a) })!
     assert.deepEqual([mark(running).progress, mark(running).my_status], [6, undefined])
     assert.equal(mark({ ...running, airing_status: 'FINISHED' }).my_status, 'completed')
   })

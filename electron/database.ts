@@ -146,6 +146,8 @@ export async function initDatabase(wasmPath: string, path: string): Promise<void
 }
 
 export const MEDIA_TYPES = ['anime', 'tv', 'movie'] as const
+/** app_state keys holding sign-in tokens / API keys, encrypted for this machine: never exported, never imported. */
+const SECRET_STATE = ['accounts', 'tmdb']
 
 /**
  * Additive changes for databases made before a column existed (CREATE TABLE IF NOT EXISTS leaves an old table as it is).
@@ -583,6 +585,8 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
     for (const table of tables) {
       data[table] = query(`SELECT * FROM ${table}`)
     }
+    // Sign-in tokens and API keys stay on this machine (they are encrypted for it, and a backup file gets shared around).
+    data.app_state = data.app_state.filter(r => !SECRET_STATE.includes(r.key))
     return JSON.stringify(data, null, 2)
   })
 
@@ -600,10 +604,17 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
       tableColumns[table] = new Set(info.map((r: any) => r.name))
     }
 
-    const SECRET_STATE = ['accounts', 'tmdb']
     const ANIME_REFS = ['anime_id', 'root_anime_id', 'related_anime_id']
-    /** Imported anime id → the local id that title already has ('anime' is imported first). */
+    /** Imported anime id → the local id that title gets ('anime' is imported first). */
     const idMap = new Map<number, number>()
+    /** The local movie / TV row an imported row is the same title as (it then keeps the local id), if any. */
+    const localTwin = (row: any) => (row?.media_type === 'tv' || row?.media_type === 'movie') && Number.isInteger(row.tmdb_id) ? findTmdbRow(row.media_type, row.tmdb_id) : null
+    // Local ids that such rows keep. A different imported title with one of those ids would overwrite the kept row
+    // (INSERT OR REPLACE), leaving its library entry pointing at the wrong title: that one gets a new id instead.
+    const animeRows: any[] = Array.isArray(data.anime) ? data.anime.filter((r: any) => r && typeof r === 'object') : []
+    const kept = new Set<number>()
+    for (const r of animeRows) { const have = localTwin(r); if (have && have.id !== r.id) kept.add(have.id) }
+    let freshId = Math.max(query('SELECT COALESCE(MAX(id), 0) AS m FROM anime')[0].m, ...animeRows.map(r => Number.isInteger(r.id) ? r.id : 0))
 
     db.run('BEGIN TRANSACTION')
     try {
@@ -619,8 +630,9 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
           if (table === 'anime') {
             // A movie / TV title that is already here under another id keeps its local id: replacing it by the unique
             // (media_type, tmdb_id) index would delete the local row and orphan its entry, events and schedule.
-            const have = (row.media_type === 'tv' || row.media_type === 'movie') && Number.isInteger(row.tmdb_id) ? findTmdbRow(row.media_type, row.tmdb_id) : null
+            const have = localTwin(row)
             if (have && have.id !== row.id) { if (row.id != null) idMap.set(row.id, have.id); row = { ...row, id: have.id } }
+            else if (!have && kept.has(row.id)) { idMap.set(row.id, ++freshId); row = { ...row, id: freshId } }
           }
           const cols = Object.keys(row).filter(c => validCols.has(c))
           if (!cols.length) continue

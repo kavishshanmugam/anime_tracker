@@ -21,28 +21,27 @@ export function useSearch() {
     const id = ++reqRef.current // an older query's answer never replaces a newer one's
     try {
       // Local DB, AniList and TMDB side by side; a source that fails just contributes nothing.
-      const [local, remote, tmdb] = await Promise.all([
+      // Movies and TV shows: not asked at all without a key. Started now, added when it answers (it can take up to its 10 s time limit).
+      const tmdbLater: Promise<Anime[]> = tmdbHasKey().then(has => has ? window.api.tmdb.search(q).then(r => r.ok ? r.items.slice(0, 8) : []) : []).catch((): Anime[] => [])
+      const [local, remote] = await Promise.all([
         window.api ? window.api.db.search(q) as Promise<Anime[]> : [],
         searchAnime(q).then(list => list.map((m): Anime => ({
           id: 0, // ponytail: id=0 signals unsaved; consumer should upsert before using
           ...mapAniListToAnime(m),
           updated_at: new Date().toISOString(),
         })), (): Anime[] => []),
-        // Movies and TV shows: not asked at all without a key.
-        tmdbHasKey().then(has => has ? window.api.tmdb.search(q).then(r => r.ok ? r.items.slice(0, 8) : []) : []).catch((): Anime[] => []),
       ])
       if (id !== reqRef.current) return
 
       // Deduplicate: prefer local entries (they have real IDs)
       const seen = new Set(local.map(a => a.anilist_id).filter(Boolean))
       const seenTmdb = new Set(local.filter(a => a.tmdb_id).map(a => `${a.media_type}-${a.tmdb_id}`))
-      const deduped = [
-        ...local,
-        ...remote.filter(a => a.anilist_id && !seen.has(a.anilist_id)),
-        ...tmdb.filter(a => !seenTmdb.has(`${a.media_type}-${a.tmdb_id}`)),
-      ]
-
+      const deduped = [...local, ...remote.filter(a => a.anilist_id && !seen.has(a.anilist_id))]
       setResults(deduped)
+      setLoading(false) // local + AniList are shown without waiting for TMDB
+
+      const tmdb = (await tmdbLater).filter(a => !seenTmdb.has(`${a.media_type}-${a.tmdb_id}`))
+      if (id === reqRef.current && tmdb.length) setResults([...deduped, ...tmdb])
     } catch {
       if (id === reqRef.current) setResults([])
     } finally {

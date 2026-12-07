@@ -220,7 +220,10 @@ export default function AnimeDetail() {
       const updates: any = { progress: next, last_watched_at: new Date().toISOString() }
       if (!entry?.my_status || entry.my_status === 'plan_to_watch') updates.my_status = 'watching'
       if (!entry?.started_at) updates.started_at = dayKey(new Date())
-      if (anime.episodes_total && next >= anime.episodes_total && anime.airing_status !== 'RELEASING') {
+      // The shared last-episode rule (completionTotal); +1 on an anime that is still airing does not complete it either, as before.
+      const doneAt = completionTotal(anime)
+      const finished = !!doneAt && next >= doneAt && anime.airing_status !== 'RELEASING'
+      if (finished) {
         updates.my_status = 'completed'
         updates.finished_at = dayKey(new Date())
       }
@@ -234,7 +237,7 @@ export default function AnimeDetail() {
         })
       }
       refresh()
-      toast(anime.episodes_total && next >= anime.episodes_total && anime.airing_status !== 'RELEASING' ? 'Completed!' : tmdb ? `${epLabel(next)} watched` : `Episode ${next}`)
+      toast(finished ? 'Completed!' : tmdb ? `${epLabel(next)} watched` : `Episode ${next}`)
     } catch { toast('Failed to update') }
   }
 

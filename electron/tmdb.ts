@@ -71,8 +71,12 @@ export const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMo
 export const OUT_AFTER_DAYS = 1
 /** The local day from which a title with this listed date counts as out. */
 export const outDay = (d: string): string => { const [y, m, dd] = d.split('-').map(Number); return localDay(new Date(y, m - 1, dd + OUT_AFTER_DAYS)) }
-/** Schedule time for a listed date: noon local time on its outDay (TMDB gives no time). */
-export const airingAt = (d: string): string => { const [y, m, dd] = outDay(d).split('-').map(Number); return new Date(y, m - 1, dd, 12).toISOString() }
+/**
+ * Schedule time for a listed date: the start (00:00 local) of its outDay, as TMDB gives no time. This is the one "out"
+ * instant: the main process compares days (outDay <= today), the renderer compares this stored time with now, and the
+ * two agree at every moment (Up Next, the title page and the "is out" notification switch together).
+ */
+export const airingAt = (d: string): string => { const [y, m, dd] = outDay(d).split('-').map(Number); return new Date(y, m - 1, dd).toISOString() }
 
 // ---------------------------------------------------------------- mapping
 
@@ -98,6 +102,7 @@ export function mapMovie(raw: any, today = localDay()): { row: TmdbRow; release:
     row: {
       ...b, media_type: 'movie', episodes_total: 1, format: 'MOVIE',
       // Statuses seen: Rumored, Planned, In Production, Post Production, Released, Canceled.
+      // TMDB's own "Released" is authoritative (finished on the listed date, no extra day); outDay is only the fallback without a status.
       airing_status: status === 'Released' || (!status && !!release && outDay(release) <= today) ? 'FINISHED' : status === 'Canceled' ? 'CANCELLED' : 'NOT_YET_RELEASED',
       season_year: year(release), studio: names(raw.production_companies)[0] ?? null,
       genres: g.length ? JSON.stringify(g) : null, duration: int(raw.runtime, 1, 1000),

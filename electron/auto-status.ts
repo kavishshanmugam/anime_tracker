@@ -18,6 +18,8 @@ export function autoStatus({ data, current, episodesTotal, airingStatus, today }
   const status = current?.my_status ?? 'plan_to_watch'
   const out: Record<string, string> = {}
   // Watched every episode of a show that has finished airing → Completed.
+  // Must match completionTotal() in src/lib/media.ts (main cannot import from src): a running movie / TV row is never
+  // completed by its last listed episode. This copy is stricter for anime (a RELEASING anime is not auto-completed either).
   if (episodesTotal && data.progress >= episodesTotal && airingStatus !== 'RELEASING' && airingStatus !== 'NOT_YET_RELEASED') {
     if (status !== 'completed') out.my_status = 'completed'
     if (!current?.finished_at && data.finished_at === undefined) out.finished_at = today
