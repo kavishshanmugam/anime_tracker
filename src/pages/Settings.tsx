@@ -385,7 +385,8 @@ export default function Settings() {
       <section className="space-y-1">
         <h2 className="font-display text-base font-semibold text-text-1">About</h2>
         <p className="text-sm text-text-2">Senpai - Anime Tracker</p>
-        <p className="text-xs text-text-3">A desktop app for tracking your anime watching habits.</p>
+        <p className="text-xs text-text-3">A desktop app for tracking the anime, movies and TV shows you watch.</p>
+        <p className="text-xs text-text-3">Anime data from AniList. Movie and TV data from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
       </section>
       <UpdatesSettings />
       </>)}

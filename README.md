@@ -1,11 +1,12 @@
 # Senpai — Anime Tracker
 
-A local-first desktop app that tracks your anime watching, syncs airing schedules from AniList, and never loses track of sequels.
+A local-first desktop app that tracks your anime watching (and, optionally, movies and TV shows), syncs airing schedules from AniList, and never loses track of sequels.
 
 ## Features
 
 - **Automatic status** — start playing a show and it moves to Watching; watch (or tick off) the last episode and it becomes Completed with the dates filled in. Choosing a status yourself always wins
 - **My List** — a MyAnimeList-style table of everything you've watched, are watching or plan to watch (tabs per status with counts; score, +1 episode and Watch/Rewatch on every row; poster grid view optional), with notes and progress tracking
+- **Movies and TV shows (tracking only)** — with your own free [TMDB](https://www.themoviedb.org) API key (**Settings → Accounts → TMDB**), My List, Browse and search (Ctrl K) also cover movies and TV shows, each with an All / Anime / Movies / TV switch. A movie is one "Mark watched"; a TV show is one entry whose episodes are listed per season (S02E05). Status, score, dates, notes, tags, stats, the calendar (next episodes, movie release dates) and Up Next work as for anime. Not included yet: playback, and AniList / MyAnimeList sync for these titles (they stay local). An anime that TMDB also lists is not matched with its AniList entry automatically — add it from one side only. Without a key nothing changes: the app is anime-only as before. *This product uses the TMDB API but is not endorsed or certified by TMDB.*
 - **MAL / AniList import** — One-time migration from MyAnimeList XML export or AniList username
 - **Airing calendar** — Week and month views showing upcoming episodes for your shows (highlighted), plus the 20 most popular shows airing right now (can be switched off)
 - **Season watchdog** — Automatically detects sequels and spin-offs for shows you've watched
