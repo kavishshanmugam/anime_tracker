@@ -170,6 +170,8 @@ export interface Anime {
   tmdb_id?: number | null
   /** TheTVDB series id of a TV / anime row (what Sonarr knows it by), once looked up. Several anime rows can share one. */
   tvdb_id?: number | null
+  /** An anime row: the TheTVDB season this entry is (-1 = not one single season). */
+  tvdb_season?: number | null
 }
 
 export interface LibraryEntry {
@@ -212,12 +214,14 @@ export interface ServerStatus {
   season?: number
   /** Percent done of what is downloading for it; null = nothing is. */
   downloading?: number | null
+  /** A download of it is stuck (failed, could not be imported, or marked with a warning). */
+  attention?: boolean
   /** Episode numbers whose file is on the server (title page only). */
   episodes?: number[]
 }
 export interface ServerQueueItem {
   service: 'sonarr' | 'radarr'; id: number; refId: number | null; season: number | null; title: string; detail: string | null
-  percent: number; timeleft: string | null; status: string; warning: boolean; message: string | null
+  percent: number; size: number; sizeleft: number; timeleft: string | null; status: string; warning: boolean; message: string | null
 }
 
 export interface AnimeWithEntry extends Anime {

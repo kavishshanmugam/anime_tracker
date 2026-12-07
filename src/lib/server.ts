@@ -27,24 +27,28 @@ export const onServerChanged = (cb: () => void): (() => void) => window.api?.ser
 export function serverLabel(s: ServerStatus | null | undefined): string {
   if (!s || s.state !== 'present') return ''
   if (s.downloading != null) return `Downloading ${s.downloading}%`
-  if (!s.have) return 'Requested' // on the server's list, no file yet
-  return s.scope === 'movie' || s.have === s.total ? 'On server' : `On server ${s.have}/${s.total}`
+  // Nothing on its way: what is there. A download that is stuck (failed, not imported) is said, not shown as progress.
+  const label = !s.have ? 'Requested' /* on the server's list, no file yet */ : s.scope === 'movie' || s.have === s.total ? 'On server' : `On server ${s.have}/${s.total}`
+  return s.attention ? `${label} · needs attention` : label
 }
 
 /** What the numbers in the badge count. */
 export function serverScope(s: ServerStatus): string {
-  return s.scope === 'movie' ? 'Movie file on your home server'
+  const what = s.scope === 'movie' ? 'Movie file on your home server'
     : s.scope === 'season' ? `Episodes on your home server — season ${s.season} of the series`
     : s.scope === 'entry' ? "Episodes on your home server — this entry's episodes"
     : 'Episodes on your home server — the whole series, every season'
+  return s.attention ? `${what}. A download of it is stuck — see Downloads` : what
 }
 
 /** "00:12:34" / "1.02:03:04" (days.hours:minutes:seconds, as Sonarr / Radarr send it) → "13 min" / "1 d 2 h". */
 export function timeLeft(t: string | null): string {
   const m = t ? /^(?:(\d+)\.)?(\d+):(\d\d):(\d\d)$/.exec(t) : null
   if (!m) return ''
-  const d = Number(m[1] ?? 0), h = Number(m[2]), min = Number(m[3]) + (Number(m[4]) >= 30 ? 1 : 0)
-  return d ? `${d} d ${h} h` : h ? `${h} h ${min} min` : `${Math.max(1, min)} min`
+  // Rounded once, as whole minutes, then split: 00:59:45 is "1 h 0 min", never "60 min".
+  const total = Math.max(1, Math.round((Number(m[1] ?? 0) * 86400 + Number(m[2]) * 3600 + Number(m[3]) * 60 + Number(m[4])) / 60))
+  const d = Math.floor(total / 1440), h = Math.floor(total % 1440 / 60), min = total % 60
+  return d ? `${d} d ${h} h` : h ? `${h} h ${min} min` : `${min} min`
 }
 
 const QUEUE_LABEL: Record<string, string> = {

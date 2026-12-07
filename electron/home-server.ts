@@ -11,7 +11,7 @@
 // it) · matching a library row to a server title (TVDB / TMDB ids) · the IPC handlers.
 import { ipcMain, net } from 'electron'
 import { dec, enc } from './accounts'
-import { SERVER_STATE, getAnimeRow, getAppState, setAppState, setTvdbId } from './database'
+import { SERVER_STATE, getAnimeRow, getAppState, getServerRows, setAppState, setTvdbId } from './database'
 import { absoluteOf, flattenSeasons, loadSeasons, type Tmdb } from './tmdb'
 
 export type Service = 'sonarr' | 'radarr' | 'jellyfin'
@@ -60,7 +60,11 @@ export function checkAddress(input: unknown, outside = false): AddressCheck {
   if (u.search || u.hash) return bad('Leave out everything from ? or # on')
   const host = u.hostname.toLowerCase().replace(/\.$/, '')
   if (!host) return bad('That is not a valid address')
-  if (!outside && !isHomeHost(host)) return bad('That address is not on your home network. If the server really is somewhere else, switch on "This server is outside my home network".')
+  if (!isHomeHost(host)) {
+    if (!outside) return bad('That address is not on your home network. If the server really is somewhere else, switch on "This server is outside my home network".')
+    // Over the internet the key would travel readable by anyone on the way.
+    if (u.protocol !== 'https:') return bad('A server outside your home network must be reached over https:// — the API key would otherwise travel unprotected')
+  }
   const base = u.pathname.replace(/\/+$/, '')
   if (!/^[/A-Za-z0-9._~-]*$/.test(base)) return bad('That is not a valid address')
   return { ok: true, url: `${u.protocol}//${u.host}${base}` }
@@ -83,6 +87,9 @@ export interface QueueItem {
   detail: string | null
   /** 0–100. */
   percent: number
+  /** Bytes in all / still to come (0 when the server does not say). */
+  size: number
+  sizeleft: number
   /** "00:12:34" or "1.02:03:04" as the server gives it. */
   timeleft: string | null
   status: string
@@ -143,6 +150,7 @@ export function mapQueue(raw: any, service: 'sonarr' | 'radarr'): QueueItem[] {
       title: text(service === 'sonarr' ? r.series?.title : r.movie?.title, 300) ?? text(r.title, 300) ?? 'Unknown title',
       detail: service === 'sonarr' && season !== null && ep !== null ? [sxe(season, ep), text(r.episode?.title, 200)].filter(Boolean).join(' · ') : null,
       percent: size > 0 ? Math.max(0, Math.min(100, Math.round((size - left) / size * 100))) : 0,
+      size, sizeleft: Math.min(left, size),
       timeleft: typeof r.timeleft === 'string' && /^(\d{1,4}\.)?\d{1,2}:\d\d:\d\d$/.test(r.timeleft) ? r.timeleft : null,
       status: state && state !== 'downloading' ? state : status ?? state ?? 'unknown',
       warning: r.trackedDownloadStatus === 'warning' || r.trackedDownloadStatus === 'error',
@@ -165,15 +173,24 @@ export interface TitleStatus {
   /** What have / total count: the whole series, one TVDB season, exactly this entry's episodes, or a movie. */
   scope?: 'series' | 'season' | 'entry' | 'movie'
   season?: number
-  /** Percent done of what is in the download queue for it; null = nothing is downloading. */
+  /** Percent done (by size) of what is being downloaded for it, waiting or paused included; null = nothing is. */
   downloading?: number | null
+  /** A download of it is stuck: failed, could not be imported, or marked with a warning by the server. */
+  attention?: boolean
   /** Senpai episode numbers whose file is on the server (title page only). */
   episodes?: number[]
 }
 
-const queued = (queue: QueueItem[], refId: number, season: number | null): number | null => {
+const ACTIVE = ['downloading', 'queued', 'paused', 'delay']
+const STUCK = ['importBlocked', 'failed', 'failedPending', 'warning', 'downloadClientUnavailable']
+/** The title's part of the queue: downloads still on their way (finished, failed and ignored ones are not "downloading"), and whether one is stuck. */
+const queued = (queue: QueueItem[], refId: number, season: number | null): Pick<TitleStatus, 'downloading' | 'attention'> => {
   const mine = queue.filter(q => q.refId === refId && (season === null || q.season === null || q.season === season))
-  return mine.length ? Math.round(mine.reduce((n, q) => n + q.percent, 0) / mine.length) : null
+  const active = mine.filter(q => ACTIVE.includes(q.status)), size = active.reduce((n, q) => n + q.size, 0)
+  return {
+    downloading: active.length ? size > 0 ? Math.round((size - active.reduce((n, q) => n + q.sizeleft, 0)) / size * 100) : 0 : null,
+    ...(mine.some(q => q.warning || STUCK.includes(q.status)) ? { attention: true } : {}),
+  }
 }
 
 /** A series' status; with `season` (an anime entry that is one TVDB season) the counts are that season's. Specials are not counted in a whole-series count. */
@@ -185,13 +202,13 @@ export function seriesStatus(series: SeriesInfo | undefined, queue: QueueItem[],
     service: 'sonarr', state: 'present', monitored: one ? series.monitored && one.monitored : series.monitored,
     have: counted.reduce((n, s) => n + s.have, 0), total: counted.reduce((n, s) => n + s.total, 0),
     scope: one ? 'season' : 'series', ...(one ? { season: one.season } : {}),
-    downloading: queued(queue, series.id, one ? one.season : null),
+    ...queued(queue, series.id, one ? one.season : null),
   }
 }
 
 export function movieStatus(movie: MovieInfo | undefined, queue: QueueItem[]): TitleStatus {
   if (!movie) return { service: 'radarr', state: 'absent' }
-  return { service: 'radarr', state: 'present', monitored: movie.monitored, have: movie.hasFile ? 1 : 0, total: 1, scope: 'movie', downloading: queued(queue, movie.id, null) }
+  return { service: 'radarr', state: 'present', monitored: movie.monitored, have: movie.hasFile ? 1 : 0, total: 1, scope: 'movie', ...queued(queue, movie.id, null) }
 }
 
 /** Sonarr's episodes with a file → Senpai's episode numbers, through `numberOf` (null = Senpai has no such episode). */
@@ -239,7 +256,7 @@ export interface ServiceConfig {
 export type ServerConfig = Partial<Record<Service, ServiceConfig>>
 
 type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal; redirect: 'error' }) =>
-  Promise<{ status: number; headers: { get(name: string): string | null }; body: { getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<void> } } | null }>
+  Promise<{ status: number; headers: { get(name: string): string | null }; body: { cancel?(): Promise<void>; getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<void> } } | null }>
 
 /** No answer is read past this (a big Sonarr library's series list is a few megabytes). */
 export const MAX_BYTES = 32 * 1024 * 1024
@@ -286,7 +303,6 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
     const address = checkAddress(c.url, c.outside === true)
     if (!address.ok || !KEY_OK.test(c.key)) throw new ServerError('not-set', `${name}: the saved address or key is not valid — enter it again in Settings`)
     const key = c.key
-    const clean = (s: string) => s.split(key).join('***').slice(0, 400) // a server could echo the key back in an error text
     const url = new URL(address.url + path)
     for (const [k, v] of Object.entries(opts.query ?? {})) url.searchParams.set(k, String(v))
     const headers: Record<string, string> = { Accept: 'application/json', ...(svc === 'jellyfin' ? { Authorization: `MediaBrowser Token="${key}"` } : { 'X-Api-Key': key }) }
@@ -295,17 +311,21 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
     let res: Awaited<ReturnType<FetchLike>>
     try {
       // redirect 'error': a redirect is never followed, so the key cannot be carried to another address.
-      res = await deps.fetch(url.toString(), { method: opts.body === undefined ? 'GET' : 'POST', headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body), signal: AbortSignal.timeout(deps.timeoutMs ?? 10_000), redirect: 'error' })
+      res = await deps.fetch(url.toString(), { method: opts.body === undefined ? 'GET' : 'POST', headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body), signal: AbortSignal.timeout((deps.timeoutMs ?? 10_000) * (opts.body === undefined ? 1 : 3)), redirect: 'error' }) // adding a title makes the server ask TheTVDB / TMDB itself: three times the limit
     } catch { throw unreachable() } // the original error is not passed on (it can quote the request)
-    if (res.status >= 300 && res.status < 400) throw new ServerError('not-app', `${name} answered with a redirect — check the address (http or https, port, URL base)`)
-    if (res.status === 401 || res.status === 403) throw new ServerError('bad-key', `${name} did not accept the API key`)
+    const drop = () => { res.body?.cancel?.().catch(() => {}) } // an answer that will not be read is not left downloading
+    if (res.status >= 300 && res.status < 400) { drop(); throw new ServerError('not-app', `${name} answered with a redirect — check the address (http or https, port, URL base)`) }
+    if (res.status === 401 || res.status === 403) { drop(); throw new ServerError('bad-key', `${name} did not accept the API key`) }
     let body = ''
     try { body = await readCapped(res) } catch (e) { throw e === TOO_LARGE ? new ServerError('bad-response', `${name} sent an answer that is too large`) : unreachable() }
+    // A server could echo the key back (an error text, a title, a path): it is masked here, in the one place every
+    // answer passes, so nothing built from an answer can carry it to the renderer. A key is letters, digits, _ and -, so the JSON stays valid.
+    body = body.split(key).join('***')
     let data: any = null
     try { data = JSON.parse(body) } catch { /* judged below */ }
     if (res.status === 400 || res.status === 409 || res.status === 422) {
       const v = validationMessage(data)
-      throw new ServerError(v.exists ? 'exists' : 'rejected', clean(v.message ?? `${name} refused the request (HTTP ${res.status})`))
+      throw new ServerError(v.exists ? 'exists' : 'rejected', (v.message ?? `${name} refused the request (HTTP ${res.status})`).slice(0, 400))
     }
     if (res.status === 404) throw new ServerError('not-found', `${name} has nothing at that address`)
     if (res.status < 200 || res.status >= 300) throw new ServerError('unreachable', `${name} answered with an error (HTTP ${res.status})`)
@@ -322,11 +342,14 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
       throw e instanceof ServerError && e.reason === 'not-found' ? new ServerError('not-app', `That address did not answer like ${NAME[svc]}`) : e
     }
     const app = text(svc === 'jellyfin' ? info.ProductName : info.appName, 60), version = text(svc === 'jellyfin' ? info.Version : info.version, 40)
-    if (!app || !version || !app.toLowerCase().includes(svc)) throw new ServerError('not-app', `That address answered, but not as ${NAME[svc]}${app ? ` (it says it is ${app})` : ''}`)
-    return { name: app, version }
+    // A name that is given must be the right one. Sonarr / Radarr without `appName` (assumed possible on an old v3
+    // build) is accepted when the rest looks like their status answer; which of the two it is cannot be told then.
+    const unnamed = svc !== 'jellyfin' && !app && typeof info.branch === 'string' && typeof info.startupPath === 'string'
+    if (!version || !(unnamed || app?.toLowerCase().includes(svc))) throw new ServerError('not-app', `That address answered, but not as ${NAME[svc]}${app ? ` (it says it is ${app})` : ''}`)
+    return { name: app ?? NAME[svc], version }
   }
 
-  const fresh = (svc: Service) => { for (const k of [...cache.keys()]) if (k.startsWith(svc)) cache.delete(k) }
+  const fresh = (svc: Service, only = '') => { for (const k of [...cache.keys()]) if (k.startsWith(`${svc}:${only}`)) cache.delete(k) }
 
   return {
     test,
@@ -356,12 +379,12 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
       const found = rows(await call('sonarr', '/api/v3/series/lookup', { query: { term: `tvdb:${tvdbId}` } }), 'Sonarr').find(s => s?.tvdbId === tvdbId)
       if (!found || !text(found.title, 300)) throw new ServerError('not-found', 'Sonarr could not find that series on TheTVDB')
       if (int(found.id, 1, MAX_ID)) throw new ServerError('exists', 'That series is already in Sonarr')
+      // Whatever the answer (a slow add can run out of time and still have gone through), the remembered lists are dropped.
       const added = await call('sonarr', '/api/v3/series', { body: {
         ...found, qualityProfileId: o.profile, rootFolderPath: o.root, seriesType: o.anime ? 'anime' : 'standard', monitored: true, seasonFolder: true,
         languageProfileId: int(found.languageProfileId, 1, MAX_ID) ?? 1, // Sonarr v3 needs one; v4 ignores the field
         addOptions: { monitor: 'all', searchForMissingEpisodes: true },
-      } })
-      fresh('sonarr')
+      } }).finally(() => fresh('sonarr'))
       return { title: text(added.title, 300) ?? text(found.title, 300)! }
     },
     /** Add a movie to Radarr and start a search for it. */
@@ -369,8 +392,7 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
       const found = await call('radarr', '/api/v3/movie/lookup/tmdb', { query: { tmdbId } })
       if (found?.tmdbId !== tmdbId || !text(found.title, 300)) throw new ServerError('not-found', 'Radarr could not find that movie on TMDB')
       if (int(found.id, 1, MAX_ID)) throw new ServerError('exists', 'That movie is already in Radarr')
-      const added = await call('radarr', '/api/v3/movie', { body: { ...found, qualityProfileId: o.profile, rootFolderPath: o.root, monitored: true, addOptions: { searchForMovie: true } } })
-      fresh('radarr')
+      const added = await call('radarr', '/api/v3/movie', { body: { ...found, qualityProfileId: o.profile, rootFolderPath: o.root, monitored: true, addOptions: { searchForMovie: true } } }).finally(() => fresh('radarr'))
       return { title: text(added.title, 300) ?? text(found.title, 300)! }
     },
     /** Jellyfin's libraries and how much is in them (all this phase does with Jellyfin). */
@@ -381,8 +403,8 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
         counts: { movies: int(counts.MovieCount, 0, 1e9) ?? 0, series: int(counts.SeriesCount, 0, 1e9) ?? 0, episodes: int(counts.EpisodeCount, 0, 1e9) ?? 0 },
       }
     },
-    /** Forget remembered answers (all, or one service's). */
-    clear: (svc?: Service) => svc ? fresh(svc) : cache.clear(),
+    /** Forget remembered answers: all, one service's, or one kind of one service ('queue'). */
+    clear: (svc?: Service, only?: string) => svc ? fresh(svc, only) : cache.clear(),
   }
 }
 export type Servers = ReturnType<typeof createServers>
@@ -412,9 +434,14 @@ export async function tvdbFor(row: any, src: TvdbSources): Promise<{ tvdb: numbe
     return { tvdb, map: null, failed }
   }
   const map = row?.anilist_id ? await src.aniZip(row.anilist_id).catch(miss) : null
-  if (map?.tvdb && map.tvdb !== known) setTvdbId(row.id, map.tvdb)
+  // The season is saved with the id (`tvdb_season`; -1 = the entry is not one whole-numbered season), so My List counts
+  // the same episodes as the title page without asking ani.zip again.
+  const season = map?.season ?? -1
+  if (map?.tvdb && (map.tvdb !== known || season !== row.tvdb_season)) setTvdbId(row.id, map.tvdb, season)
   return { tvdb: map?.tvdb ?? known, map, failed }
 }
+/** The TVDB season saved for an anime row (null = none known, or the entry is not one season). */
+const savedSeason = (row: any): number | null => row?.media_type === 'tv' ? null : int(row?.tvdb_season, 0, 10_000)
 
 // ---------------------------------------------------------------- config (database)
 
@@ -423,15 +450,17 @@ export function loadConfig(): ServerConfig {
   try {
     const saved = JSON.parse(getAppState(SERVER_STATE) ?? '{}')
     for (const svc of SERVICES) {
-      const c = saved?.[svc], url = text(c?.url, 300), key = text(dec(typeof c?.key === 'string' ? c.key : undefined), 200)
-      if (!url || !key) continue
+      // The encrypted value is "address\nkey": a key is only ever used with the address it was saved for, so a row
+      // rewritten with another address (and the old ciphertext) gives no key at all.
+      const c = saved?.[svc], url = text(c?.url, 300), [bound, key] = (dec(typeof c?.key === 'string' ? c.key : undefined) ?? '').split('\n')
+      if (!url || !key || bound !== url) continue
       out[svc] = { url, key, outside: c.outside === true, root: text(c.root, 500) ?? undefined, rootAnime: text(c.rootAnime, 500) ?? undefined, profile: int(c.profile, 1, MAX_ID) ?? undefined, profileName: text(c.profileName, 100) ?? undefined }
     }
   } catch { /* nothing saved */ }
   return out
 }
 function saveConfig(cfg: ServerConfig) {
-  setAppState(SERVER_STATE, JSON.stringify(Object.fromEntries(Object.entries(cfg).map(([svc, c]) => [svc, { ...c, key: enc(c!.key) }]))))
+  setAppState(SERVER_STATE, JSON.stringify(Object.fromEntries(Object.entries(cfg).map(([svc, c]) => [svc, { ...c, key: enc(`${c!.url}\n${c!.key}`) }]))))
 }
 /** What the renderer gets: everything but the key. */
 export function publicConfig(cfg: ServerConfig) {
@@ -501,10 +530,11 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
     if (!ready('sonarr')) return { service: 'sonarr', state: 'off' }
     const anime = row.media_type !== 'tv'
     if (anime && row.format === 'MOVIE') return { service: 'sonarr', state: 'unmatched', note: ANIME_MOVIE }
-    const { tvdb, map } = await tvdbFor(row, src)
-    if (!tvdb) return unmatched(row)
+    const { tvdb, map, failed } = await tvdbFor(row, src)
+    // Could not ask is not the same as "there is no match": said so, and asked again next time.
+    if (!tvdb) return failed ? { service: 'sonarr', state: 'error', note: anime ? 'Could not look this anime up just now (ani.zip is not answering) — try again in a moment' : 'Could not ask TMDB which TheTVDB series this is (no TMDB key, or TMDB is not answering)' } : unmatched(row)
     const [all, queue] = await Promise.all([api.series(), api.queue('sonarr').catch(() => [])])
-    const series = all.get(tvdb), status = seriesStatus(series, queue, anime ? map?.season ?? null : null)
+    const series = all.get(tvdb), status = seriesStatus(series, queue, map ? map.season : savedSeason(row))
     if (!series) return status
     const eps = await api.episodes(series.id)
     if (anime && map?.eps.size) {
@@ -535,7 +565,7 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
       for (const row of rows.filter(r => !tried.has(r.id)).slice(0, 40)) {
         const r = await tvdbFor(row, src)
         if (!r.failed) tried.add(row.id)
-        if (r.tvdb) found = true
+        if (r.tvdb && !r.failed) found = true
         await new Promise(r => setTimeout(r, 300))
       }
     } finally { filling = false }
@@ -592,14 +622,14 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
       sonarr ? api.queue('sonarr').catch((): QueueItem[] => []) : [], radarr ? api.queue('radarr').catch((): QueueItem[] => []) : [],
     ])
     const unknown: any[] = []
-    for (const id of ids.slice(0, 20_000)) {
-      const row = rowOf(id)
-      if (!row) continue
+    for (const row of getServerRows(ids.slice(0, 20_000).filter(id => int(id, 1, Number.MAX_SAFE_INTEGER)))) {
       let st: TitleStatus | null = null
       if (row.media_type === 'movie') st = movies ? movieStatus(movies.get(row.tmdb_id), rq) : null
       else if (series && !(row.media_type !== 'tv' && row.format === 'MOVIE')) {
-        if (!row.tvdb_id) { if (row.media_type === 'tv' ? row.tmdb_id : row.anilist_id) unknown.push(row); continue }
-        st = seriesStatus(series.get(row.tvdb_id), sq, row.media_type === 'tv' ? null : maps.get(row.anilist_id)?.season ?? null)
+        // To look up: no TVDB id yet, or an anime whose season was never saved (matched before the season was kept).
+        if (!row.tvdb_id || (row.media_type !== 'tv' && row.tvdb_season == null)) { if (row.media_type === 'tv' ? row.tmdb_id : row.anilist_id) unknown.push(row) }
+        if (!row.tvdb_id) continue
+        st = seriesStatus(series.get(row.tvdb_id), sq, savedSeason(row))
       }
       if (st?.state === 'present') out[row.id] = st
     }
@@ -635,7 +665,7 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
   // What is downloading, from both services. `fresh` = asked for by hand: skip the short memory.
   deps.handle('server:queue', async (_e, fresh: unknown) => {
     const svcs = (['sonarr', 'radarr'] as const).filter(ready)
-    if (fresh === true) for (const s of svcs) api.clear(s)
+    if (fresh === true) for (const s of svcs) api.clear(s, 'queue') // the series / movie lists stay remembered
     const items: QueueItem[] = [], errors: { service: string; message: string }[] = []
     await Promise.all(svcs.map(async s => { try { items.push(...await api.queue(s)) } catch (e) { errors.push({ service: NAME[s], message: fail(e).message }) } }))
     return { configured: svcs.length > 0, items: items.sort((a, b) => b.percent - a.percent), errors }

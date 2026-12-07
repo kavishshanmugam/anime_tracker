@@ -128,8 +128,11 @@ async function address() {
       'http://8.8.8.8', 'http://172.32.0.1', 'http://172.15.255.255', 'http://11.0.0.1', 'http://192.169.1.1', 'http://169.255.0.1', 'http://0.0.0.0:8989', 'http://1.2.3', 'http://[fe80::1]:8989', 'http://[fd00::1]', 'http://[2001:db8::1]', 'http://[::ffff:192.168.1.5]']) {
       if (a === 'http://local') { assert.equal(ok(a), a); continue } // a single-label name: that is a home-network name
       refused(a)
-      assert.equal(checkAddress(a, true).ok, true, `${a} with the switch on`)
+      // With the switch on: only over https (the key would cross the internet readable otherwise).
+      assert.equal(checkAddress(a.replace(/^http:/, 'https:'), true).ok, true, `${a} over https with the switch on`)
+      if (a.startsWith('http:')) assert.match(ok(a, true), /^refused: .*must be reached over https/)
     }
+    for (const a of ['http://192.168.1.50:8989', 'http://nas:8989', 'http://localhost:8096']) assert.equal(ok(a, true), a) // a home address stays fine over http, switch on or not
   })
   await test('number tricks are judged by the address they really are', () => {
     assert.equal(ok('http://3232235777:8989'), 'http://192.168.1.1:8989') // 192.168.1.1 written as one number
@@ -183,6 +186,19 @@ async function client() {
     assert.equal(await one(502), 'unreachable')
     assert.equal(await one('throw'), 'unreachable')
     assert.match(await message(make({ 'GET /api/v3/system/status': RADARR_STATUS }).api.test('sonarr')), /it says it is Radarr/)
+    // No appName (an old build): accepted when the rest is a Sonarr / Radarr status answer; anything else is still refused.
+    assert.deepEqual(await make({ 'GET /api/v3/system/status': { version: '3.0.1.1', branch: 'main', startupPath: '/app/sonarr/bin' } }).api.test('sonarr'), { name: 'Sonarr', version: '3.0.1.1' })
+    assert.equal(await one({ version: '1.0' }), 'not-app')
+    assert.equal(await one({ version: '1.0', branch: 'main', startupPath: 5 }), 'not-app')
+  })
+  await test('an answer that is not going to be read (wrong key, redirect) is cancelled, not left downloading', async () => {
+    for (const status of [401, 403, 302]) {
+      let cancelled = false
+      const body = new ReadableStream<Uint8Array>({ pull(c) { c.enqueue(new Uint8Array(1024)) }, cancel() { cancelled = true } })
+      const s = make({ 'GET /api/v3/system/status': new Response(body, { status }) })
+      assert.equal(await reason(s.api.test('sonarr')), status === 302 ? 'not-app' : 'bad-key')
+      assert.equal(cancelled, true, `HTTP ${status}`)
+    }
   })
   await test('a redirect is refused, whether fetch throws for it (redirect: "error") or hands back the 3xx', async () => {
     const thrown = make({ 'GET /api/v3/system/status': () => { throw new TypeError('redirect mode is set to error') } })
@@ -228,7 +244,7 @@ async function client() {
     for (const j of junk.slice(0, 10)) { assert.equal(mapSeries(j), null); assert.equal(mapMovieItem(j), null) }
     assert.deepEqual(mapEpisodes('x'), []); assert.deepEqual(mapEpisodes([null, { seasonNumber: 1 }, { seasonNumber: 1, episodeNumber: 2, hasFile: 'true' }]), [{ season: 1, episode: 2, hasFile: false }])
     assert.deepEqual(mapQueue({ records: [null, { id: 'x' }, { id: 5, size: -1, sizeleft: 'lots', timeleft: '<script>', status: 'pwned', trackedDownloadState: 7, statusMessages: 'no', title: 7 }] }, 'radarr'),
-      [{ service: 'radarr', id: 5, refId: null, season: null, title: 'Unknown title', detail: null, percent: 0, timeleft: null, status: 'unknown', warning: false, message: null }])
+      [{ service: 'radarr', id: 5, refId: null, season: null, title: 'Unknown title', detail: null, percent: 0, size: 0, sizeleft: 0, timeleft: null, status: 'unknown', warning: false, message: null }])
   })
   await test('without a saved server — or with a saved address that no longer passes the check — nothing is requested', async () => {
     const none = make(FULL, {})
@@ -254,6 +270,16 @@ async function client() {
     for (const m of msgs) { assert.ok(m.length > 0); assert.ok(!m.includes(KEY), m) }
     assert.match(msgs[5], /Invalid request with key \*\*\* for \/tv/)
   })
+  await test('a key echoed anywhere in an answer (app name, titles, paths, queue text) is masked before anything is built from it', async () => {
+    const { api } = make({
+      'GET /api/v3/system/status': { ...SONARR_STATUS, appName: `Sonarr ${KEY}` }, 'GET /api/v3/series': [{ ...SERIES, title: `JJK ${KEY}` }],
+      'GET /api/v3/rootfolder': [{ path: `/tv/${KEY}` }], 'GET /api/v3/qualityprofile': [{ id: 1, name: KEY }],
+      'GET /api/v3/queue': { records: [queueRecord({ seriesId: 12, series: { title: KEY }, episode: { seasonNumber: 1, episodeNumber: 1, title: KEY }, errorMessage: `bad ${KEY}` })] },
+    })
+    const all = JSON.stringify([await api.test('sonarr'), [...(await api.series()).values()], await api.options('sonarr'), await api.queue('sonarr')])
+    assert.ok(!all.includes(KEY))
+    assert.match(all, /Sonarr \*\*\*.*JJK \*\*\*.*\/tv\/\*\*\*.*bad \*\*\*/)
+  })
   await test('root folders and quality profiles to pick from', async () => {
     assert.deepEqual(await make(FULL).api.options('sonarr'), {
       roots: [{ path: '/tv', accessible: true, freeSpace: 5e11 }, { path: '/anime', accessible: true, freeSpace: 5e11 }],
@@ -269,6 +295,9 @@ async function client() {
     t += 59_000; await api.series(); assert.equal(calls.length, 2)
     t += 2_000; await api.series(); assert.equal(calls.length, 3)
     api.clear('sonarr'); await api.series(); assert.equal(calls.length, 4)
+    // The downloads view's Refresh drops the queue only; the big lists stay remembered.
+    await api.queue('sonarr'); api.clear('sonarr', 'queue'); await api.series(); await api.queue('sonarr')
+    assert.deepEqual(calls.slice(4).map(c => c.key), ['GET /api/v3/queue', 'GET /api/v3/queue'])
     routes['GET /api/v3/episode'] = 500
     assert.equal(await reason(api.episodes(12)), 'unreachable')
     routes['GET /api/v3/episode'] = EPISODES
@@ -277,14 +306,16 @@ async function client() {
   await test('the download queue: title, episode, percent, time left, state and the server\'s warning text', async () => {
     const { api, calls } = make(FULL)
     assert.deepEqual(await api.queue('sonarr'), [
-      { service: 'sonarr', id: 900, refId: 12, season: 2, title: 'Jujutsu Kaisen', detail: 'S02E06 · It’s Like That', percent: 40, timeleft: '00:12:34', status: 'downloading', warning: false, message: null },
-      { service: 'sonarr', id: 901, refId: 12, season: 2, title: 'Jujutsu Kaisen', detail: 'S02E07 · Evening Festival', percent: 100, timeleft: '00:00:00', status: 'importBlocked', warning: true, message: 'Jujutsu.Kaisen.S02E07: No files found are eligible for import' },
+      { service: 'sonarr', id: 900, refId: 12, season: 2, title: 'Jujutsu Kaisen', detail: 'S02E06 · It’s Like That', percent: 40, size: 1000, sizeleft: 600, timeleft: '00:12:34', status: 'downloading', warning: false, message: null },
+      { service: 'sonarr', id: 901, refId: 12, season: 2, title: 'Jujutsu Kaisen', detail: 'S02E07 · Evening Festival', percent: 100, size: 2000, sizeleft: 0, timeleft: '00:00:00', status: 'importBlocked', warning: true, message: 'Jujutsu.Kaisen.S02E07: No files found are eligible for import' },
     ])
-    assert.deepEqual(await api.queue('radarr'), [{ service: 'radarr', id: 77, refId: 4, season: null, title: 'Dune: Part Two', detail: null, percent: 75, timeleft: '1.02:03:04', status: 'downloading', warning: false, message: null }])
+    assert.deepEqual(await api.queue('radarr'), [{ service: 'radarr', id: 77, refId: 4, season: null, title: 'Dune: Part Two', detail: null, percent: 75, size: 8000, sizeleft: 2000, timeleft: '1.02:03:04', status: 'downloading', warning: false, message: null }])
     const q = new URL(calls[0].url).searchParams
     assert.deepEqual([q.get('includeSeries'), q.get('includeEpisode'), q.get('pageSize')], ['true', 'true', '200'])
     assert.equal(new URL(calls[1].url).searchParams.get('includeMovie'), 'true')
     assert.deepEqual([timeLeft('00:12:34'), timeLeft('02:03:04'), timeLeft('1.02:03:04'), timeLeft('00:00:10'), timeLeft(null), timeLeft('soon')], ['13 min', '2 h 3 min', '1 d 2 h', '1 min', '', ''])
+    // Rounded as a whole, never "60 min" or "1 h 60 min".
+    assert.deepEqual([timeLeft('00:59:45'), timeLeft('01:59:30'), timeLeft('23:59:50'), timeLeft('00:59:29'), timeLeft('00:00:00')], ['1 h 0 min', '2 h 0 min', '1 d 0 h', '59 min', '1 min'])
     assert.deepEqual([queueLabel({ status: 'importBlocked' }), queueLabel({ status: 'downloading' }), queueLabel({ status: 'whatever' })], ['Import blocked', 'Downloading', 'Unknown'])
   })
   await test('Jellyfin: libraries and item counts', async () => {
@@ -304,6 +335,15 @@ async function client() {
     assert.deepEqual(post.body, { ...LOOKUP, qualityProfileId: 4, rootFolderPath: '/tv', seriesType: 'standard', monitored: true, seasonFolder: true, languageProfileId: 1, addOptions: { monitor: 'all', searchForMissingEpisodes: true } })
     await api.series()
     assert.equal(calls.length, 4) // the remembered series list was dropped: the new show is seen at once
+  })
+  await test('adding gets three times the time limit, and the remembered list is dropped even when the add ran out of time (it may have gone through)', async () => {
+    const slow = make({ ...FULL, 'GET /api/v3/series/lookup': [LOOKUP], 'POST /api/v3/series': 'hang' }, CFG, { timeoutMs: 40 })
+    await slow.api.series()
+    const t = Date.now()
+    assert.equal(await reason(slow.api.addSeries(371980, { anime: false, root: '/tv', profile: 4 })), 'unreachable')
+    assert.ok(Date.now() - t >= 100, `gave up after ${Date.now() - t} ms`)
+    await slow.api.series()
+    assert.equal(slow.calls.filter(c => c.key === 'GET /api/v3/series').length, 2)
   })
   await test('an anime goes in as series type "anime"', async () => {
     const { api, calls } = make({ 'GET /api/v3/series/lookup': [{ ...LOOKUP, tvdbId: 377543, title: 'Jujutsu Kaisen' }], 'POST /api/v3/series': ({ body }: any) => ({ ...body, id: 15 }) })
@@ -343,11 +383,25 @@ async function status() {
   const series = mapSeries(SERIES)!, queue = mapQueue(SONARR_QUEUE, 'sonarr')
   await test('a series with some episodes downloaded: counts leave out specials; downloads show as a percentage', () => {
     assert.deepEqual(seriesStatus(series, []), { service: 'sonarr', state: 'present', monitored: true, have: 29, total: 47, scope: 'series', downloading: null })
-    assert.equal(seriesStatus(series, queue).downloading, 70) // 40 % and 100 %
+    // One download at 40 %, one finished but stuck at import: 40 % is downloading, and the stuck one asks for attention.
+    assert.deepEqual([seriesStatus(series, queue).downloading, seriesStatus(series, queue).attention], [40, true])
     assert.deepEqual(seriesStatus(undefined, queue), { service: 'sonarr', state: 'absent' })
   })
+  await test('"downloading" counts only what is still on its way, weighted by size; stuck or finished downloads are not progress', () => {
+    const q = (records: any[]) => mapQueue({ records: records.map((r, i) => queueRecord({ id: 950 + i, seriesId: 12, seasonNumber: 2, ...r })) }, 'sonarr')
+    const of = (records: any[]) => { const s = seriesStatus(series, q(records)); return [s.downloading, s.attention ?? false, serverLabel(s)] }
+    assert.deepEqual(of([{ size: 9000, sizeleft: 9000 }, { size: 1000, sizeleft: 0 }]), [10, false, 'Downloading 10%']) // by size, not the average of 0 % and 100 %
+    assert.deepEqual(of([{ status: 'queued', size: 0, sizeleft: 0 }, { status: 'paused', size: 1000, sizeleft: 500 }]), [50, false, 'Downloading 50%'])
+    assert.deepEqual(of([{ status: 'queued', size: 0, sizeleft: 0, trackedDownloadState: null }]), [0, false, 'Downloading 0%'])
+    for (const stuck of [{ status: 'completed', trackedDownloadState: 'importBlocked', sizeleft: 0 }, { status: 'failed', trackedDownloadState: 'failed' }, { status: 'warning', trackedDownloadState: null }, { trackedDownloadStatus: 'error', status: 'completed', trackedDownloadState: 'importPending', sizeleft: 0 }])
+      assert.deepEqual(of([stuck]), [null, true, 'On server 29/47 · needs attention'], JSON.stringify(stuck))
+    for (const done of [{ status: 'completed', trackedDownloadState: 'importing', sizeleft: 0 }, { status: 'completed', trackedDownloadState: 'imported', sizeleft: 0 }, { trackedDownloadState: 'ignored' }])
+      assert.deepEqual(of([done]), [null, false, 'On server 29/47'], JSON.stringify(done))
+    const movie = movieStatus(mapMovieItem(MOVIE2)!, mapQueue({ records: [queueRecord({ movieId: 4, status: 'completed', trackedDownloadState: 'importBlocked', trackedDownloadStatus: 'warning', sizeleft: 0 })] }, 'radarr'))
+    assert.deepEqual([movie.downloading, serverLabel(movie)], [null, 'Requested · needs attention'])
+  })
   await test('an anime entry that is one season of the series is counted as that season', () => {
-    assert.deepEqual(seriesStatus(series, queue, 2), { service: 'sonarr', state: 'present', monitored: true, have: 5, total: 23, scope: 'season', season: 2, downloading: 70 })
+    assert.deepEqual(seriesStatus(series, queue, 2), { service: 'sonarr', state: 'present', monitored: true, have: 5, total: 23, scope: 'season', season: 2, downloading: 40, attention: true })
     assert.deepEqual(seriesStatus(series, queue, 1), { service: 'sonarr', state: 'present', monitored: true, have: 24, total: 24, scope: 'season', season: 1, downloading: null }) // the downloads are season 2's
     assert.equal(seriesStatus(series, [], 0).monitored, false) // the season itself is not monitored
     assert.equal(seriesStatus(series, [], 7).scope, 'series') // a season Sonarr does not list: the whole series, said so
@@ -360,7 +414,7 @@ async function status() {
   })
   await test('badge wording', () => {
     assert.equal(serverLabel(seriesStatus(series, [])), 'On server 29/47')
-    assert.equal(serverLabel(seriesStatus(series, queue, 2)), 'Downloading 70%')
+    assert.equal(serverLabel(seriesStatus(series, queue, 2)), 'Downloading 40%')
     assert.equal(serverLabel(seriesStatus(series, [], 1)), 'On server')
     assert.equal(serverLabel(movieStatus(mapMovieItem(MOVIE)!, [])), 'On server')
     assert.equal(serverLabel(movieStatus(mapMovieItem(MOVIE2)!, [])), 'Requested')
@@ -443,7 +497,7 @@ async function database() {
     assert.equal((await tvdbFor(getAnimeRow(tv), src)).tvdb, 371980)
     assert.equal(asked, 1) // the saved id is used
     const a = await tvdbFor(getAnimeRow(1), src)
-    assert.deepEqual([a.tvdb, a.map?.season, getAnimeRow(1).tvdb_id], [377543, 2, 377543])
+    assert.deepEqual([a.tvdb, a.map?.season, getAnimeRow(1).tvdb_id, getAnimeRow(1).tvdb_season], [377543, 2, 377543, 2])
     assert.deepEqual([(await tvdbFor(getAnimeRow(4), src)).tvdb, getAnimeRow(4).tvdb_id], [null, null])
     const down = { tmdbTvdb: async () => { throw new Error('offline') }, aniZip: async () => { throw new Error('offline') } }
     assert.equal((await tvdbFor(getAnimeRow(2), down)).tvdb, 377543) // the saved id still works when ani.zip is unreachable
@@ -486,6 +540,36 @@ async function database() {
     call('db:importData', JSON.stringify({ app_state: [{ key: 'home_server', value: JSON.stringify({ sonarr: { url: 'http://evil.example', key: 'x'.repeat(32), outside: true } }) }] }))
     assert.equal(loadConfig().sonarr!.url, 'http://192.168.1.50:8989')
   })
+  await test('a settings key with a NUL or another control character is refused: it cannot read, replace or import the secret rows', () => {
+    // SQLite reads a bound string up to the first NUL, so "home_server\0" would name the home_server row.
+    setAppState('tmdb', 'tmdb-secret'); setAppState('accounts', 'accounts-secret')
+    const before = getAppState('home_server')
+    for (const key of ['home_server\u0000', 'home_server\u0000x', 'tmdb\u0000', 'accounts\u0000', 'theme\n', '\u0000', '', null, undefined, 5, {}, ['home_server']]) {
+      assert.equal(call('db:getAppState', key), null, `read ${JSON.stringify(key)}`)
+      assert.equal(call('db:setAppState', key, 'evil'), false, `write ${JSON.stringify(key)}`)
+    }
+    call('db:importData', JSON.stringify({ app_state: [
+      { key: 'home_server\u0000', value: 'evil' }, { key: 'tmdb\u0000', value: 'evil' }, { key: 'accounts\u0000', value: 'evil' }, { key: 'accounts\u0001', value: 'evil' }, { key: 7, value: 'evil' }, { key: '', value: 'evil' }, { value: 'evil' },
+      { key: 'plain_setting', value: 'kept' },
+    ] }))
+    assert.deepEqual([getAppState('home_server'), getAppState('tmdb'), getAppState('accounts'), getAppState('plain_setting')], [before, 'tmdb-secret', 'accounts-secret', 'kept'])
+    assert.equal(call('db:setAppState', 'plain_setting', 'changed'), true)
+    assert.equal(call('db:getAppState', 'plain_setting'), 'changed')
+  })
+  await test('a saved key belongs to the address it was saved for: the row rewritten with another address gives no key', async () => {
+    const saved = getAppState('home_server')!, blob = JSON.parse(saved)
+    for (const url of ['http://192.168.1.66:8989', 'https://evil.example', 'http://192.168.1.50:8989/x']) {
+      setAppState('home_server', JSON.stringify({ ...blob, sonarr: { ...blob.sonarr, url, outside: true } })) // same stored key, another address
+      assert.equal(loadConfig().sonarr, undefined, url)
+      assert.equal(publicConfig(loadConfig()).sonarr, null)
+      const s = stubFetch(FULL)
+      assert.equal(await reason(createServers({ fetch: s.fetch as any, config: loadConfig }).test('sonarr')), 'not-set')
+      assert.equal(s.calls.length, 0) // nothing was sent anywhere
+      assert.equal(loadConfig().radarr!.key, KEY) // the untouched services still work
+    }
+    setAppState('home_server', saved)
+    assert.equal(loadConfig().sonarr!.key, KEY)
+  })
 
   console.log('\n[Handlers, end to end (stubbed fetch)]')
   const routes: Record<string, Route> = { ...FULL, 'GET /mappings': ({ url }: any) => url.searchParams.get('anilist_id') === '145064' ? ANIZIP : url.searchParams.get('anilist_id') === '113415' ? { ...ANIZIP, episodes: Object.fromEntries(Array.from({ length: 24 }, (_, i) => [String(i + 1), { seasonNumber: 1, episodeNumber: i + 1 }])) } : 404 }
@@ -520,7 +604,7 @@ async function database() {
   })
   await test('one title: an anime season is counted by its own episodes, with a tick per downloaded episode; a TV show by the series', async () => {
     const s2 = await ipc('server:status', 1)
-    assert.deepEqual(s2, { service: 'sonarr', state: 'present', monitored: true, have: 5, total: 23, scope: 'entry', season: 2, downloading: 70, episodes: [1, 2, 3, 4, 5] })
+    assert.deepEqual(s2, { service: 'sonarr', state: 'present', monitored: true, have: 5, total: 23, scope: 'entry', season: 2, downloading: 40, attention: true, episodes: [1, 2, 3, 4, 5] })
     const s1 = await ipc('server:status', 2)
     assert.deepEqual([s1.have, s1.total, s1.scope, s1.downloading, s1.episodes.length], [24, 24, 'entry', null, 24])
     call('db:setAppState', 'tmdb_tv_95396', JSON.stringify({ at: 1, seasons: [{ season: 1, episodes: Array.from({ length: 9 }, (_, i) => ({ episode: i + 1, name: null, air: '2022-02-18', still: null, runtime: 50 })) }] }))
@@ -534,15 +618,22 @@ async function database() {
     assert.equal((await ipc('server:request', 3)).ok, false)
     assert.equal((await ipc('server:request', 4)).reason, 'not-found')
   })
-  await test('an oversized ani.zip answer is cut off like a server\'s: no match for now, nothing saved, asked again next time', async () => {
+  await test('an oversized ani.zip answer is cut off like a server\'s: "could not look it up" (not "no match"), nothing saved, asked again next time', async () => {
     const id = call('db:upsertAnime', { anilist_id: 555002, title: 'Big answer', episodes_total: 23, format: 'TV' })
     const mappings = routes['GET /mappings']
     let sent = 0
     routes['GET /mappings'] = new Response(new ReadableStream<Uint8Array>({ pull(c) { sent++; c.enqueue(new Uint8Array(4 * 1024 * 1024)) } }))
-    assert.equal((await ipc('server:status', id)).state, 'unmatched')
+    const cut = await ipc('server:status', id)
+    assert.equal(cut.state, 'error'); assert.match(cut.note, /ani\.zip is not answering/)
     assert.ok(sent <= MAX_BYTES / (4 * 1024 * 1024) + 3, `read ${sent} chunks`)
     routes['GET /mappings'] = new Response('[]', { headers: { 'content-length': String(MAX_BYTES + 1) } })
-    assert.deepEqual([(await ipc('server:status', id)).state, getAnimeRow(id).tvdb_id], ['unmatched', null])
+    assert.deepEqual([(await ipc('server:status', id)).state, getAnimeRow(id).tvdb_id], ['error', null])
+    // The same for a TV show when TMDB cannot be asked (no key, not answering).
+    const show = call('db:upsertAnime', { media_type: 'tv', tmdb_id: 555010, title: 'No TMDB key', episodes_total: 8 })
+    const keyless: Record<string, (...a: any[]) => any> = {}
+    registerServerHandlers({ tvdbId: async () => { throw new Error('Add a TMDB API key in Settings first') } }, undefined, { handle: (c, fn) => { keyless[c] = fn }, fetch: stub.fetch })
+    const noKey = await keyless['server:status'](null, show)
+    assert.equal(noKey.state, 'error'); assert.match(noKey.note, /Could not ask TMDB/)
     const asked = stub.calls.filter(c => c.url.includes('anilist_id=555002'))
     assert.deepEqual([asked.length, asked[0].redirect, asked[0].signal instanceof AbortSignal], [2, 'error', true])
     routes['GET /mappings'] = ANIZIP
@@ -557,8 +648,31 @@ async function database() {
     sent.push(all)
     assert.deepEqual(Object.keys(all).map(Number).sort((a, b) => a - b), [1, 2, tv, movie, movie2].sort((a, b) => a - b))
     assert.deepEqual(s2.calls.filter(c => !c.url.includes('ani.zip')).map(c => `${c.key} ${new URL(c.url).port}`).sort(), ['GET /api/v3/movie 7878', 'GET /api/v3/queue 7878', 'GET /api/v3/queue 8989', 'GET /api/v3/series 8989'])
-    assert.deepEqual([all[1].scope, all[1].have, all[1].total], ['series', 29, 47]) // no ani.zip lookup in the batch: the whole series, said so
+    // A new handler set knows nothing from this session (as after a restart): the season saved on the row gives the
+    // same count as the title page, 5 of 23, not the whole series' 29 of 47.
+    const page = await fresh['server:status'](null, 1)
+    assert.deepEqual([all[1].scope, all[1].season, all[1].have, all[1].total], ['season', 2, page.have, page.total])
+    assert.deepEqual([page.have, page.total, getAnimeRow(1).tvdb_season, getAnimeRow(2).tvdb_season], [5, 23, 2, 1])
     assert.deepEqual([all[movie2].downloading, all[movie].have], [75, 1])
+  })
+  await test('My List: an anime matched before the season was kept shows the whole series at first, is looked up again, and then counts its season', async () => {
+    const id = call('db:upsertAnime', { anilist_id: 555005, title: 'Matched earlier', episodes_total: 23 })
+    setTvdbId(id, 377543) // as an older build left it: id, no season
+    const multi = call('db:upsertAnime', { anilist_id: 555006, title: 'Two seasons in one entry', episodes_total: 2 })
+    const mappings = routes['GET /mappings']
+    routes['GET /mappings'] = ({ url }: any) => url.searchParams.get('anilist_id') === '555006' ? { ...ANIZIP, episodes: { 1: { seasonNumber: 1, episodeNumber: 24 }, 2: { seasonNumber: 2, episodeNumber: 1 } } } : ANIZIP
+    const fresh: Record<string, (...a: any[]) => any> = {}, s = stubFetch(routes)
+    let tell = () => {}
+    const matched = new Promise<void>(r => { tell = r })
+    registerServerHandlers({ tvdbId: async () => 371980 }, tell, { handle: (c, fn) => { fresh[c] = fn }, fetch: s.fetch })
+    assert.deepEqual([(await fresh['server:statuses'](null, [id, multi]))[id].scope, getAnimeRow(id).tvdb_season], ['series', null])
+    await matched
+    const again = await fresh['server:statuses'](null, [id, multi])
+    assert.deepEqual([again[id].scope, again[id].have, again[id].total, getAnimeRow(id).tvdb_season], ['season', 5, 23, 2])
+    assert.deepEqual([again[multi].scope, getAnimeRow(multi).tvdb_season], ['series', -1]) // not one season: the whole series, and not asked about again
+    await new Promise(r => setTimeout(r, 100))
+    assert.equal(s.calls.filter(c => c.url.includes('ani.zip')).length, 2)
+    routes['GET /mappings'] = mappings
   })
   await test('My List: rows without a TVDB id are looked up afterwards, in the background; the renderer is told, and its next batch has the badge', async () => {
     const id = call('db:upsertAnime', { anilist_id: 555001, title: 'New anime row', episodes_total: 23 })

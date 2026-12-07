@@ -80,7 +80,7 @@ export default function Library() {
   }, [entryIds]) // eslint-disable-line react-hooks/exhaustive-deps
   const serverBadge = (id: number) => {
     const s = onServer[id], label = serverLabel(s)
-    return label ? <span title={serverScope(s)} className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${s.downloading != null ? 'bg-accent/15 text-accent' : s.have ? 'bg-status-completed/15 text-status-completed' : 'bg-bg-2 text-text-2'}`}>{label}</span> : null
+    return label ? <span title={serverScope(s)} className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${s.downloading != null ? 'bg-accent/15 text-accent' : s.attention ? 'bg-status-onhold/15 text-status-onhold' : s.have ? 'bg-status-completed/15 text-status-completed' : 'bg-bg-2 text-text-2'}`}>{label}</span> : null
   }
   const { name } = useProfile()
 

@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS anime (
   updated_at TEXT DEFAULT (datetime('now')),
   media_type TEXT NOT NULL DEFAULT 'anime',
   tmdb_id INTEGER,
-  tvdb_id INTEGER
+  tvdb_id INTEGER,
+  tvdb_season INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS library_entry (
@@ -150,6 +151,12 @@ export const MEDIA_TYPES = ['anime', 'tv', 'movie'] as const
 /** app_state keys holding sign-in tokens / API keys, encrypted for this machine: never exported, never imported. */
 export const SERVER_STATE = 'home_server'
 const SECRET_STATE = ['accounts', 'tmdb', SERVER_STATE]
+/**
+ * A settings key that may come from outside the main process (the renderer, a backup file): a plain, non-empty string
+ * without control characters. SQLite gets a bound string as a C string, so "home_server\0" would pass a === check
+ * here and still read or replace the home_server row.
+ */
+export const stateKeyOk = (key: unknown): key is string => typeof key === 'string' && key.length > 0 && key.length <= 200 && !/[\u0000-\u001f\u007f]/.test(key)
 
 /**
  * Additive changes for databases made before a column existed (CREATE TABLE IF NOT EXISTS leaves an old table as it is).
@@ -163,6 +170,7 @@ function migrate(): void {
   // TheTVDB series id (what Sonarr knows a show by): filled in for TV and anime rows once a home server is set up. Not unique:
   // AniList lists each season of an anime as its own entry, TVDB has one series for all of them.
   if (!cols.has('tvdb_id')) db.run('ALTER TABLE anime ADD COLUMN tvdb_id INTEGER')
+  if (!cols.has('tvdb_season')) db.run('ALTER TABLE anime ADD COLUMN tvdb_season INTEGER')
   // A TMDB movie and a TMDB show can share a number, so the id is unique per type.
   db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_anime_tmdb ON anime(media_type, tmdb_id) WHERE tmdb_id IS NOT NULL')
 }
@@ -281,7 +289,17 @@ export function getAllEntryAnimeIds(): number[] { return query("SELECT le.anime_
 /** Library rows that came from TMDB (movies and TV shows), with their entry status. */
 export function getTmdbLibrary(): any[] { return query("SELECT a.*, le.my_status, le.progress FROM library_entry le JOIN anime a ON a.id = le.anime_id WHERE a.media_type != 'anime' AND a.tmdb_id IS NOT NULL") }
 /** Record a row's TheTVDB id. `updated_at` is left alone (it says when the title's details were last fetched). */
-export function setTvdbId(id: number, tvdbId: number): void { run('UPDATE anime SET tvdb_id = ? WHERE id = ?', [tvdbId, id]) }
+/** `season`: the TVDB season an anime entry is (-1 = not one single season); null for a TV show. */
+export function setTvdbId(id: number, tvdbId: number, season: number | null = null): void { run('UPDATE anime SET tvdb_id = ?, tvdb_season = ? WHERE id = ?', [tvdbId, season, id]) }
+/** What the home server batch needs of many rows, in a few queries instead of one per row. */
+export function getServerRows(ids: number[]): any[] {
+  const out: any[] = []
+  for (let i = 0; i < ids.length; i += 500) {
+    const part = ids.slice(i, i + 500)
+    out.push(...query(`SELECT id, media_type, format, tmdb_id, anilist_id, tvdb_id, tvdb_season FROM anime WHERE id IN (${part.map(() => '?').join()})`, part))
+  }
+  return out
+}
 export function findTmdbRow(type: string, tmdbId: number): any | null { return query('SELECT * FROM anime WHERE media_type = ? AND tmdb_id = ?', [type, tmdbId])[0] ?? null }
 
 /** Default minutes per episode when a row has no runtime: a movie, a TV episode, an anime episode. */
@@ -633,7 +651,7 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
         for (let row of rows) {
           if (!row || typeof row !== 'object') continue
           // Sign-in tokens and the TMDB key are encrypted for the machine that wrote them: importing them would silently break both.
-          if (table === 'app_state' && SECRET_STATE.includes(row.key)) continue
+          if (table === 'app_state' && (!stateKeyOk(row.key) || SECRET_STATE.includes(row.key))) continue
           if (table === 'anime') {
             // A movie / TV title that is already here under another id keeps its local id: replacing it by the unique
             // (media_type, tmdb_id) index would delete the local row and orphan its entry, events and schedule.
@@ -764,13 +782,13 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
   // write it could point a saved key at another address.
   // ponytail: 'accounts' and 'tmdb' stay readable here as before (ciphertext); move them behind the same guard if that matters.
   ipcMain.handle('db:getAppState', (_e, key: string) => {
-    if (key === SERVER_STATE) return null
+    if (!stateKeyOk(key) || key === SERVER_STATE) return null
     const rows = query('SELECT value FROM app_state WHERE key = ?', [key])
     return rows[0]?.value ?? null
   })
 
   ipcMain.handle('db:setAppState', (_e, key: string, value: string) => {
-    if (key === SERVER_STATE) return false
+    if (!stateKeyOk(key) || key === SERVER_STATE) return false
     run('INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)', [key, value])
     return true
   })
