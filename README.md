@@ -383,6 +383,44 @@ Export anytime from **Settings → Library & Data** as JSON (or MAL XML).
    rewatch count are imported; re-importing later keeps the covers/details already fetched
 5. Home Media then fetches cover art and metadata from AniList in the background
 
+## TV mode and watching on your TV
+
+### TV mode (a PC connected to the TV)
+
+For a PC on the TV, used from the sofa with a wireless keyboard or a remote that sends arrow keys, Enter, Back and
+media keys. Switch it on in **Settings → Playback → TV**, or press **F9** anywhere (F9 again switches it off).
+
+- Bigger text and cards (everything grows by a quarter), and a thick accent ring around whatever has the focus.
+- **Arrow keys** move to the nearest item in that direction (left / right stay in the row), **Enter** opens it,
+  **Back / Backspace / Escape** goes back (Backspace still deletes text in a text box). A new page puts the focus
+  on its first item, not on the top bar.
+- Home-server player: **← →** 10 s back / forward, **↑ ↓** volume, **Enter / Space** pause, Back closes it, media
+  keys (play / pause, next / previous track = next / previous episode) work too. Arrow keys move between the
+  player's buttons once one of them has the focus; past the last one they belong to the video again.
+- **Start in TV mode** (same place) opens the app full screen in TV mode every time. For one start only, run it
+  with `--tv` (e.g. a shortcut to `"Home Media.exe" --tv`); that does not change the saved setting.
+
+Not covered: game controllers, and coming back to the exact card you came from after Back (the page's first item
+gets the focus).
+
+### Jellyfin's own TV apps
+
+With the home server set up, the TV can also play straight from Jellyfin, no PC needed: install the free
+**Jellyfin** app on the TV or stick.
+
+| TV / box | App |
+|---|---|
+| Android TV / Google TV (Sony, TCL, Philips, Chromecast with Google TV, Nvidia Shield) | **Jellyfin** from Google Play |
+| Samsung (Tizen) | **Jellyfin** from the Samsung app store (recent models) |
+| LG (webOS) | **Jellyfin** from the LG Content Store |
+| Amazon Fire TV | **Jellyfin** from the Amazon Appstore |
+| Apple TV | **Swiftfin** (free) or **Infuse** (free tier) from the App Store |
+
+Server address: `http://home-server.local:8096`, or the laptop's number address (e.g. `http://192.168.1.50:8096`)
+when the TV does not find `.local` names (many don't). Sign in with your Jellyfin user. Movies, TV, Anime and —
+once added on the server — **Tamil** show up as their own libraries; titles requested from Home Media appear
+there as soon as they are downloaded.
+
 ## Keyboard Shortcuts
 
 | Key | Action |
@@ -390,7 +428,8 @@ Export anytime from **Settings → Library & Data** as JSON (or MAL XML).
 | Ctrl+K | Command palette / search |
 | Alt+1-7 | Jump to a tab in the top bar (left to right) |
 | Escape | Go back |
-| Space, ← →, ↑ ↓, F, M | Home-server player: play / pause, 10 s back / forward, volume, full screen, mute |
+| F9 | TV mode on / off (see TV mode) |
+| Space (Enter), ← →, ↑ ↓, F, M | Home-server player: play / pause, 10 s back / forward, volume, full screen, mute |
 | S | Skip intro/outro (player) |
 | N / P | Next / previous episode (player) |
 | [ / ] | Slower / faster playback (player) |

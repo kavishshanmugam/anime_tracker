@@ -106,8 +106,8 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
       >
         {/* Logo */}
         <button onClick={() => navigate('/')} className="mr-4 flex items-center gap-2">
-          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-sm font-black text-white">先</span>
-          <span className="font-display text-lg font-bold tracking-wide text-text-1 hidden sm:block">HOME MEDIA</span>
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-sm font-black text-white" aria-hidden="true">▶</span>
+          <span className="font-display text-lg font-bold tracking-wide text-text-1 hidden whitespace-nowrap sm:block [.tv_&]:hidden">HOME MEDIA</span>
         </button>
 
         <nav className="flex min-w-0 items-stretch overflow-x-auto [scrollbar-width:none]">

@@ -31,7 +31,10 @@ export default function PosterCard({
   title, cover, subtitle, synopsis, meta, badge, accent, progress, onClick, onPlay, onBookmark, bookmarked, width, dub, original,
 }: PosterCardProps) {
   return (
-    <div className={`group/card relative shrink-0 cursor-pointer ${width ?? 'w-full'}`} onClick={onClick}>
+    // Focusable (Tab, or TV mode's arrows) and opened with Enter like a link; focus shows the same details as hover.
+    <div className={`group/card relative shrink-0 cursor-pointer focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${width ?? 'w-full'}`}
+      onClick={onClick} tabIndex={onClick ? 0 : undefined} role={onClick ? 'link' : undefined} aria-label={onClick ? title : undefined}
+      onKeyDown={onClick ? e => { if (e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); onClick() } } : undefined}>
       <div data-theme="dark" className="relative aspect-[2/3] overflow-hidden rounded-[6px] bg-bg-2">
         {cover ? (
           <img src={cover} alt={title} loading="lazy" className="h-full w-full object-cover transition-transform duration-300 group-hover/card:scale-105" />
@@ -52,7 +55,7 @@ export default function PosterCard({
         )}
 
         {/* Hover details */}
-        <div className="absolute inset-0 flex flex-col bg-bg-0/95 p-3 opacity-0 transition-opacity duration-200 group-hover/card:opacity-100">
+        <div className="absolute inset-0 flex flex-col bg-bg-0/95 p-3 opacity-0 transition-opacity duration-200 group-hover/card:opacity-100 group-focus-within/card:opacity-100">
           <p className="font-display text-sm font-bold leading-tight text-text-1 line-clamp-3">{title}</p>
           {meta && meta.length > 0 && <p className="mt-1 text-[11px] text-text-3">{meta.filter(Boolean).join(' · ')}</p>}
           {synopsis && <p className="mt-2 flex-1 overflow-hidden text-xs leading-relaxed text-text-2 line-clamp-[8]">{strip(synopsis)}</p>}
@@ -72,7 +75,7 @@ export default function PosterCard({
           </div>
         </div>
       </div>
-      <p className="mt-2 text-sm font-semibold leading-snug text-text-1 line-clamp-2 group-hover/card:text-accent">{title}</p>
+      <p className="mt-2 text-sm font-semibold leading-snug text-text-1 line-clamp-2 group-hover/card:text-accent group-focus-within/card:text-accent">{title}</p>
       {original && <p lang={original.lang} className="text-xs leading-snug text-text-3 line-clamp-1">{original.text}</p>}
       {subtitle && <div className="mt-0.5 text-xs text-text-3">{subtitle}</div>}
     </div>

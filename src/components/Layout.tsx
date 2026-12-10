@@ -65,7 +65,7 @@ export default function Layout() {
       >
         <TopNav overlay={hero && !scrolled} />
         {/* Hero pages pull up under the transparent nav; others get the standard page frame. */}
-        <div className={hero ? '-mt-[60px]' : 'mx-auto max-w-[1600px] px-4 py-8 lg:px-10'}>
+        <div data-tv-content className={hero ? '-mt-[60px]' : 'mx-auto max-w-[1600px] px-4 py-8 lg:px-10'}>
           <Outlet />
         </div>
       </main>

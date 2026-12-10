@@ -3,6 +3,10 @@ import FinishedModal from '@/components/FinishedModal'
 import { useState } from 'react'
 import { ToastProvider } from '@/hooks/useToast'
 import { LibraryProvider, useLibrary } from '@/hooks/useLibrary'
+import { useTvNav } from '@/hooks/useTvNav'
+
+/** TV mode's keys (F9, arrows, Enter, Back): needs the router and the toasts. */
+function TvKeys() { useTvNav(); return null }
 
 // ponytail: lazy-load page components, add eager imports if startup matters
 import { lazy, Suspense } from 'react'
@@ -88,6 +92,7 @@ export default function App() {
       <ToastProvider>
         <LibraryProvider>
           <AppRoutes />
+          <TvKeys />
           <FinishedModal />
         </LibraryProvider>
       </ToastProvider>

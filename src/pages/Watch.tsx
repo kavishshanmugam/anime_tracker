@@ -14,6 +14,7 @@ import { getShowPrefs, loadShowPrefs, setShowPrefs, withShowPrefs } from '@/lib/
 import { SLEEP_CHOICES, STARTED_AFTER, STILL_WATCHING_AFTER, bingeStep, isWatched, resumeDone, episodeTag, shouldAskStillWatching, sleepChoiceLabel, sleepDue, sleepRemaining, startSleep, type SleepChoice, type SleepTimer } from '@/lib/player'
 import { announceCompleted } from '@/components/FinishedModal'
 import { PLAYBACK_LATER, completionTotal, isAnime } from '@/lib/media'
+import { tvMode } from '@/lib/tv'
 
 const MAX_AUTO_SWITCHES = 3
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
@@ -534,7 +535,7 @@ function WatchPlayer() {
     if (videoFsRef.current) { // leave: exit from the page's top document (works whichever frame went fullscreen)
       try { await webviewRef.current?.executeJavaScript('document.exitFullscreen()', true) } catch { /* already out */ }
       setVideoFs(false)
-      window.api.app.setFullscreen(false).catch(() => {})
+      window.api.app.setFullscreen(tvMode()).catch(() => {}) /* TV mode stays full screen */
       return
     }
     const wid = wcId()
@@ -546,7 +547,7 @@ function WatchPlayer() {
     else containerRef.current.requestFullscreen()
   }, [])
   toggleFullscreenRef.current = toggleFullscreen
-  useEffect(() => () => { window.api?.app.setFullscreen(false).catch(() => {}) }, [])
+  useEffect(() => () => { window.api?.app.setFullscreen(tvMode()).catch(() => {}) /* TV mode stays full screen */ }, [])
 
   useEffect(() => {
     const onChange = () => setIsFullscreen(!!document.fullscreenElement)
@@ -641,7 +642,7 @@ function WatchPlayer() {
     })
 
     wv.addEventListener('enter-html-full-screen', () => { setVideoFs(true); window.api.app.setFullscreen(true).catch(() => {}) })
-    wv.addEventListener('leave-html-full-screen', () => { setVideoFs(false); window.api.app.setFullscreen(false).catch(() => {}) })
+    wv.addEventListener('leave-html-full-screen', () => { setVideoFs(false); window.api.app.setFullscreen(tvMode()).catch(() => {}) /* TV mode stays full screen */ })
     wv.addEventListener('did-stop-loading', () => { setTimeout(() => applyPageAudio(false), 800) })
 
     wv.addEventListener('did-fail-load', (e: any) => {

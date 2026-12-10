@@ -1,6 +1,7 @@
 // Tests for the theme: stored-value parsing, 'system' resolution, and palette contrast. Run: npm run test:theme
 import assert from 'node:assert/strict'
 import { ACCENTS, PALETTES, channels, contrast, parseAccent, parseTheme, resolveTheme, type Theme } from '../src/lib/theme'
+import { dirOf, isBackKey, nextFocus } from '../src/lib/tv'
 
 let passed = 0, failed = 0
 function test(name: string, fn: () => void) {
@@ -64,6 +65,41 @@ for (const [name, a] of Object.entries(ACCENTS)) {
       ok('#FFFFFF', accent, t === 'light' ? 4.5 : 3, 'white on accent')
       if (t === 'light') ok('#FFFFFF', hover, 4.5, 'white on hover')
     }
+  })
+}
+
+console.log('\n[TV mode: arrow-key navigation]')
+{
+  const box = (left: number, top: number, w = 100, h = 150) => ({ left, top, right: left + w, bottom: top + h })
+  // A shelf of posters (row 1), a second, offset row below it, and a nav bar above.
+  const nav = [box(0, 0, 80, 30), box(100, 0, 80, 30), box(600, 0, 80, 30)]
+  const row1 = [box(0, 100), box(120, 100), box(240, 100), box(360, 100)]
+  const row2 = [box(60, 300), box(180, 300), box(300, 300)]
+  const all = [...nav, ...row1, ...row2]
+  const at = (b: { left: number; top: number }) => all.findIndex(x => x.left === b.left && x.top === b.top)
+  test('left / right stay in the row, nearest first; nothing beyond the end', () => {
+    assert.equal(nextFocus(all, row1[1], 'right'), at(row1[2]))
+    assert.equal(nextFocus(all, row1[1], 'left'), at(row1[0]))
+    assert.equal(nextFocus(all, row1[3], 'right'), -1)
+    assert.equal(nextFocus(all, row1[0], 'left'), -1)
+  })
+  test('up / down go to the row above / below, the most overlapping item first', () => {
+    assert.equal(nextFocus(all, row1[1], 'down'), at(row2[0])) // 60–160 overlaps 120–220 by 40, 180–280 by 40: the nearer centre wins
+    assert.equal(nextFocus(all, row1[2], 'down'), at(row2[1]))
+    assert.equal(nextFocus(all, row2[2], 'up'), at(row1[2])) // two items overlap it equally: the first one wins
+    assert.equal(nextFocus(all, row1[0], 'up'), at(nav[0]))
+    assert.equal(nextFocus(all, row1[3], 'up'), at(nav[2])) // no overlap: straight-ahead distance with the sideways cost
+    assert.equal(nextFocus(all, row2[1], 'down'), -1)
+  })
+  test('a box straight ahead beats a nearer one far to the side; the box itself and boxes behind never count', () => {
+    const from = box(0, 0), ahead = box(0, 400), side = box(500, 170)
+    assert.equal(nextFocus([from, side, ahead], from, 'down'), 2)
+    assert.equal(nextFocus([from], from, 'down'), -1)
+    assert.equal(nextFocus([box(0, 0), box(0, -200)], box(0, 0), 'down'), -1)
+  })
+  test('keys: arrows map to directions, Back / Escape / Backspace are "back"', () => {
+    assert.deepEqual(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'a'].map(dirOf), ['up', 'down', 'left', 'right', null, null])
+    assert.deepEqual(['Escape', 'Backspace', 'BrowserBack', 'GoBack', 'Enter', 'b'].map(isBackKey), [true, true, true, true, false, false])
   })
 }
 

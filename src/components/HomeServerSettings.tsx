@@ -330,8 +330,10 @@ function ServiceCard({ service, view, live, onChange, onTest }: {
             </label>
           </div>
           <p className="text-xs text-text-3">
-            Tamil {service === 'sonarr' ? 'shows' : 'movies'} (original language Tamil) go to the Tamil folder when one is picked. In {info.name}, set the
-            quality profile's language to <span className="text-text-2">Original</span> or <span className="text-text-2">Any</span>, or Tamil releases are turned down.
+            Tamil {service === 'sonarr' ? 'shows' : 'movies'} (original language Tamil) go to the Tamil folder when one is picked.{' '}
+            {service === 'radarr'
+              ? <>In Radarr, set the quality profile's language to <span className="text-text-2">Original</span> or <span className="text-text-2">Any</span>, or Tamil releases are turned down.</>
+              : <>Sonarr takes any language unless a custom format of yours scores other languages down.</>}
           </p>
           {/* The room left on each folder's disk: a request never waits for it, it only warns. */}
           {options && options.roots.length > 0 && (

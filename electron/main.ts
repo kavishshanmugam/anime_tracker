@@ -84,17 +84,22 @@ function createWindow(): void {
     },
   })
 
+  // `--tv` (a PC on a TV): full screen from the start, and the page is told with ?tv=1 (TV mode for this run, src/lib/tv.ts).
+  const tv = process.argv.includes('--tv')
+  if (tv) mainWindow.setFullScreen(true)
+  const withTv = (url: string) => tv ? `${url}${url.includes('?') ? '&' : '?'}tv=1` : url
+
   // ponytail: check if vite dev server is running, else load built files
   const distPath = path.join(__dirname, '..', 'dist', 'index.html')
   if (isDev && process.env.VITE_DEV_SERVER_URL) {
-    mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL)
+    mainWindow.loadURL(withTv(process.env.VITE_DEV_SERVER_URL))
   } else if (fs.existsSync(distPath)) {
-    mainWindow.loadFile(distPath)
+    mainWindow.loadFile(distPath, tv ? { query: { tv: '1' } } : undefined)
   } else if (isDev) {
-    mainWindow.loadURL('http://localhost:5173')
+    mainWindow.loadURL(withTv('http://localhost:5173'))
     mainWindow.webContents.openDevTools()
   } else {
-    mainWindow.loadFile(distPath)
+    mainWindow.loadFile(distPath, tv ? { query: { tv: '1' } } : undefined)
   }
 
   // Webviews: no preload/node, sandboxed, forced into the hardened streaming

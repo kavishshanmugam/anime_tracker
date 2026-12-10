@@ -13,6 +13,7 @@ import { exportBackup } from '@/lib/palette'
 import { useUpdate } from '@/hooks/useUpdate'
 import { isAnime } from '@/lib/media'
 import { DEFAULT_TRACK_PREFS, TRACK_PREFS_KEY, parseTrackPrefs, type TrackPrefs } from '@/lib/tracks'
+import { setTvMode, setTvStart, tvMode, tvStart } from '@/lib/tv'
 
 const STATUS_LABELS: Record<MyStatus, string> = {
   watching: 'Watching',
@@ -216,6 +217,7 @@ export default function Settings() {
       {tab === 'profile' && <ProfileSettings />}
 
       {tab === 'playback' && (<>
+      <TvSettings />
       <PlaybackDefaults />
       <HomePlayerPrefs />
       {/* Paid services */}
@@ -528,6 +530,39 @@ function PlaybackDefaults() {
         <div className="flex overflow-hidden rounded-[4px] border border-border">
           <button className={seg(autoSkip)} onClick={() => { setAutoSkip(true); saveFlag({ autoSkip: true }) }}>On</button>
           <button className={seg(!autoSkip)} onClick={() => { setAutoSkip(false); saveFlag({ autoSkip: false }) }}>Off</button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/** TV mode (src/lib/tv.ts): bigger text and remote-friendly navigation, for a PC on a TV. */
+function TvSettings() {
+  const [on, setOn] = useState(tvMode())
+  const [start, setStart] = useState(tvStart())
+  useEffect(() => { const f = () => setOn(tvMode()); window.addEventListener('tvmode', f); return () => window.removeEventListener('tvmode', f) }, [])
+  const seg = (active: boolean) => `px-4 py-1.5 text-sm font-semibold ${active ? 'bg-accent text-white' : 'bg-bg-0 text-text-3 hover:text-text-1'}`
+  return (
+    <section className="space-y-3">
+      <h2 className="font-display text-base font-semibold text-text-1">TV</h2>
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <p className="text-sm text-text-1">TV mode — bigger text and remote-friendly navigation</p>
+          <p className="text-xs text-text-3">Arrow keys move between items, Enter opens, Back / Backspace goes back. In the player: ← → seek, ↑ ↓ volume, Enter pauses. F9 switches it on or off anywhere.</p>
+        </div>
+        <div className="flex shrink-0 overflow-hidden rounded-[4px] border border-border">
+          <button className={seg(on)} aria-pressed={on} onClick={() => setTvMode(true)}>On</button>
+          <button className={seg(!on)} aria-pressed={!on} onClick={() => setTvMode(false)}>Off</button>
+        </div>
+      </div>
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <p className="text-sm text-text-1">Start in TV mode</p>
+          <p className="text-xs text-text-3">Opens full screen in TV mode every time. For one start only: run the app with <span className="font-mono">--tv</span>.</p>
+        </div>
+        <div className="flex shrink-0 overflow-hidden rounded-[4px] border border-border">
+          <button className={seg(start)} aria-pressed={start} onClick={() => { setTvStart(true); setStart(true) }}>On</button>
+          <button className={seg(!start)} aria-pressed={!start} onClick={() => { setTvStart(false); setStart(false) }}>Off</button>
         </div>
       </div>
     </section>

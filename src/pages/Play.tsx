@@ -212,7 +212,7 @@ export default function Play() {
       const tag = (e.target as HTMLElement | null)?.tagName
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'A') return
       const v = video.current
-      if (e.key === ' ') toggle()
+      if (e.key === ' ' || e.key === 'Enter') toggle() // Enter: a remote's OK button
       else if (e.key === 'ArrowLeft') seekTo(seekFrom() - 10)
       else if (e.key === 'ArrowRight') seekTo(seekFrom() + 10)
       else if (e.key === 'ArrowUp') setVol((v?.volume ?? 1) + 0.1)
@@ -271,6 +271,19 @@ export default function Play() {
     live.current = null
     setInfo({ ok: false, reason: 'unsupported', message: "This file needs a format this player can't handle", itemId: i.itemId })
   }
+
+  // A keyboard's / remote's media keys reach the page through the Media Session (play / pause act on the <video> by
+  // themselves): next / previous track go to the next / previous episode where there is one.
+  const canNext = !!anime && mediaTypeOf(anime) !== 'movie' && nextIsOut(epNum, aired, anime.episodes_total ?? null)
+  const canPrev = !!anime && mediaTypeOf(anime) !== 'movie' && epNum > 1
+  useEffect(() => {
+    const ms = navigator.mediaSession
+    if (!ms) return
+    const set = (action: MediaSessionAction, fn: (() => void) | null) => { try { ms.setActionHandler(action, fn) } catch { /* not supported */ } }
+    set('nexttrack', canNext ? () => navigate(`/play/${animeId}/${epNum + 1}`) : null)
+    set('previoustrack', canPrev ? () => navigate(`/play/${animeId}/${epNum - 1}`) : null)
+    return () => { set('nexttrack', null); set('previoustrack', null) }
+  }, [canNext, canPrev, animeId, epNum]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!window.api) return <div className="p-8 text-text-2">Playback needs the desktop app.</div>
 
