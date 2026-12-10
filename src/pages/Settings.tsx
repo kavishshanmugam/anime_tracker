@@ -284,7 +284,7 @@ export default function Settings() {
       {/* Import backup */}
       <section className="space-y-2">
         <h2 className="font-display text-base font-semibold text-text-1">Import Data</h2>
-        <p className="text-sm text-text-3">Import from a Senpai JSON backup. This will merge with your existing data.</p>
+        <p className="text-sm text-text-3">Import from a Home Media (or Senpai) JSON backup. This will merge with your existing data.</p>
         <button
           onClick={handleImportBackup}
           className="rounded-card border border-border px-4 py-2 text-sm text-text-2 hover:bg-bg-1"
@@ -388,7 +388,7 @@ export default function Settings() {
       {tab === 'about' && (<>
       <section className="space-y-1">
         <h2 className="font-display text-base font-semibold text-text-1">About</h2>
-        <p className="text-sm text-text-2">Senpai - Anime Tracker</p>
+        <p className="text-sm text-text-2">Home Media - movies, TV and anime</p>
         <p className="text-xs text-text-3">A desktop app for tracking the anime, movies and TV shows you watch.</p>
         <p className="text-xs text-text-3">Anime data from AniList. Movie and TV data from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
       </section>
@@ -409,8 +409,8 @@ function UpdatesSettings() {
     state.status === 'checking' ? 'Checking…'
     : state.status === 'downloading' ? 'Downloading…'
     : state.status === 'error' ? state.message ?? 'Could not check for updates'
-    : state.status === 'ready' ? `Senpai ${state.latest} is downloaded and ready to install`
-    : state.available ? `Senpai ${state.latest} is available`
+    : state.status === 'ready' ? `Home Media ${state.latest} is downloaded and ready to install`
+    : state.available ? `Home Media ${state.latest} is available`
     : state.latest ? 'You have the latest version'
     : 'Not checked yet'
   return (
@@ -442,7 +442,7 @@ function UpdatesSettings() {
         )}
       </div>
       {state.available && !state.canInstall && (
-        <p className="text-xs text-text-3">This release has no installer Senpai can download and verify; get it from the project's GitHub releases page.</p>
+        <p className="text-xs text-text-3">This release has no installer Home Media can download and verify; get it from the project's GitHub releases page.</p>
       )}
       {state.available && state.canInstall && (
         <p className="text-xs text-text-3">

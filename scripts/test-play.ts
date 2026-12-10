@@ -251,7 +251,7 @@ async function pure() {
   })
   await test('the header carries what Jellyfin\'s session calls need: Client, Device, DeviceId, Version, Token', () => {
     const fields = Object.fromEntries([...jellyfinAuth(KEY, DEVICE).replace(/^MediaBrowser /, '').matchAll(/(\w+)="([^"]*)"/g)].map(m => [m[1], m[2]]))
-    assert.deepEqual(fields, { Client: 'Senpai', Device: 'Senpai', DeviceId: DEVICE, Version: '1', Token: KEY })
+    assert.deepEqual(fields, { Client: 'Home Media', Device: 'Home Media', DeviceId: DEVICE, Version: '1', Token: KEY })
   })
 
   console.log('\n[Tracks, resume, reports]')
@@ -339,7 +339,7 @@ async function renderer() {
     }
     for (const reason of ['unsupported', 'not-set', 'no-user', 'error', '', 'x']) for (const type of ['anime', 'tv', 'movie']) assert.equal(missingFileRoute(row(type), 1, reason), null, `${type} ${reason}`)
     // Only "absent" says it is not on the server; "unmatched" shows what the answer said (what to do about it).
-    const said = "Senpai does not know which season this episode is in yet — open the show's page once, then try again"
+    const said = "Home Media does not know which season this episode is in yet — open the show's page once, then try again"
     assert.deepEqual([missingFileRoute(row('tv'), 3, 'absent', said)!.message, missingFileRoute(row('movie'), 1, 'absent', said)!.message, missingFileRoute(row('anime'), 3, 'absent', said)!.message],
       ['This episode is not on your home server', 'This movie is not on your home server', 'This episode is not on your home server — playing from the sites'])
     assert.deepEqual([missingFileRoute(row('tv'), 3, 'unmatched', said)!.message, missingFileRoute(row('anime'), 3, 'unmatched', 'No episode mapping')!.message], [said, 'No episode mapping — playing from the sites'])
@@ -523,7 +523,7 @@ async function handlers() {
     assert.equal(r.url, `${BASE}/Videos/${MOVIE}/stream.mkv?static=true&mediaSourceId=${MOVIE}&deviceId=${deviceId()}&Tag=abc123`)
     assert.deepEqual([r.subtitles.length, r.imageSubs, r.audio.length], [2, 2, 2])
     const asked = last(`POST /Items/${MOVIE}/PlaybackInfo`)
-    assert.deepEqual([asked.query.get('userId'), asked.body.UserId, asked.body.EnableDirectPlay, asked.body.StartTimeTicks, asked.body.DeviceProfile.Name], [USER, USER, true, 1200 * TICKS, 'Senpai'])
+    assert.deepEqual([asked.query.get('userId'), asked.body.UserId, asked.body.EnableDirectPlay, asked.body.StartTimeTicks, asked.body.DeviceProfile.Name], [USER, USER, true, 1200 * TICKS, 'Home Media'])
     assert.equal((await ipc('play:open', movie, 1, { resume: { t: 300, d: 8340 } })).start, 300) // Senpai's own position wins
     assert.equal((await ipc('play:open', movie, 1, { resume: { t: 300, d: 8340 }, seek: 4000 })).start, 4000)
   })

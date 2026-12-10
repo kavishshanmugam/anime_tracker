@@ -1,6 +1,15 @@
-# Senpai — Anime Tracker
+# Home Media — movies, TV shows and anime
 
-A local-first desktop app that tracks your anime watching (and, optionally, movies and TV shows), syncs airing schedules from AniList, and never loses track of sequels.
+A local-first desktop app for movies, TV shows and anime in one place: track what you watch, discover what is new (Tamil films included), and play from your own home server, on a PC or on a TV. It syncs airing schedules from AniList and never loses track of sequels.
+
+> **Renamed from Senpai.** Home Media is the same app with a new name. Install it over Senpai — just run
+> `Home Media Setup X.Y.Z.exe` with Senpai installed (do **not** uninstall Senpai first). The installer treats it as an
+> update: Senpai disappears from Start and from Windows *Apps*, Home Media takes its place (in the same program folder).
+> On its first start Home Media **copies** your data from `%APPDATA%\senpai` to `%APPDATA%\Home Media` — library,
+> settings, backups and your saved sign-ins / API keys all come along. The old `%APPDATA%\senpai` folder is left
+> untouched as a backup; delete it yourself once you are happy. If you already uninstalled Senpai, its uninstaller has
+> removed `%APPDATA%\senpai`: import a JSON backup instead. Should you ever see both **Senpai** and **Home Media** in
+> *Apps*, uninstalling Senpai is safe once Home Media has started once (your data is in `%APPDATA%\Home Media` by then).
 
 ## Features
 
@@ -14,7 +23,7 @@ A local-first desktop app that tracks your anime watching (and, optionally, movi
 - **Seasonal browser** — Browse what's airing each season
 - **Stats** — Episodes watched, hours, genre breakdown, score distribution, watch heatmap
 - **Up Next** — Home lists every show you're watching whose next episode is out; airing shows you've caught up on move to *Caught Up* (with a countdown) and pop back the moment the next episode airs (a movie / TV show on a long break may sit under *Caught Up* until its next episode has a date)
-- **Sub / Dub** — pick per show from the episode list (applies to every episode); works both for sites that list the dub as a separate show (found under English titles and AniList alternate names) and for sites with Sub/Dub server buttons on one episode page (Senpai clicks the right one); falls back to sub when an episode has no dub
+- **Sub / Dub** — pick per show from the episode list (applies to every episode); works both for sites that list the dub as a separate show (found under English titles and AniList alternate names) and for sites with Sub/Dub server buttons on one episode page (Home Media clicks the right one); falls back to sub when an episode has no dub
 - **English dub tracking** — dub status (complete / in progress / sub only) from the community MAL-Dubs list, DUB badges, Sub/Dub and airing filters, and a notification when a show's dub finishes
 - **Subtitles** — in the streaming player English subtitle tracks are switched on automatically; change or turn off from the player's ⚙ menu. The home-server player has its own subtitle list (text subtitles of the file)
 - **Profile** — Settings → Profile: your name and avatar (colour or picture, kept on this computer only), a quick stats summary, which page the app opens on, and which notifications you get (new episodes, sequels, dubs)
@@ -22,12 +31,12 @@ A local-first desktop app that tracks your anime watching (and, optionally, movi
 - **In-app streaming (anime, from the streaming sites)** — Locked-down player with skip intro/outro (AniSkip), true video fullscreen (⛶ on the video), an on-video ⚙ menu for 0.5–3x speed and "Best available" quality that steps down only when it buffers, auto progress tracking and next-episode prompt
 - **Self-healing sources** — Streaming sites are data-driven, health-checked, auto-failover between mirrors, and new domains are discovered automatically when one dies
 - **Security gate** — Every streaming domain is vetted (malware DNS filters, domain age, redirects, parked/fake-site detection) before the player will load it
-- **Player extras (streaming player only)** — "Video only" mode (V) that shows just the video, picture-in-picture (I), screenshots (C, saved to `Pictures\Senpai`), a sleep timer, a "still watching?" prompt after 3 autoplayed episodes, playback speed and source remembered per show, keyboard media keys (play/pause, next, previous) while Senpai is focused, and Filler / Recap markers on episodes of long shows (episode data from Jikan, the unofficial MyAnimeList API)
+- **Player extras (streaming player only)** — "Video only" mode (V) that shows just the video, picture-in-picture (I), screenshots (C, saved to `Pictures\Home Media`), a sleep timer, a "still watching?" prompt after 3 autoplayed episodes, playback speed and source remembered per show, keyboard media keys (play/pause, next, previous) while Home Media is focused, and Filler / Recap markers on episodes of long shows (episode data from Jikan, the unofficial MyAnimeList API)
 - **Tags, filters and bulk edit** — your own tags on any show (a custom list is a tag), My List filters for genre, format, year, score, studio, Sub/Dub, airing and tag, and select-many to set status, score or a tag or remove shows in one go
 - **Discovery** — "Because you watched …" rows and "Surprise me" (a random pick from your watchlist, optionally short shows only) on Home, trailers, a Characters & Staff tab with voice actors, studio and staff pages, a countdown to the next episode, and a Dub filter on the calendar
-- **Year in review and streaks** — Stats shows your current and longest watch streak and top studios; "Year in review" sums up a year (episodes, hours, top genres and studios, busiest day, most-binged show). Episode figures only count what you watched or marked in Senpai — imported lists have no per-episode history
+- **Year in review and streaks** — Stats shows your current and longest watch streak and top studios; "Year in review" sums up a year (episodes, hours, top genres and studios, busiest day, most-binged show). Episode figures only count what you watched or marked in Home Media — imported lists have no per-episode history
 - **Light theme** — Settings → Profile → Theme: Dark, Light or System, plus a choice of six accent colours. The player, banners and artwork stay dark
-- **Update check** — Senpai checks GitHub for a newer release shortly after start-up and from Settings → About; it downloads the installer only when you ask and always asks again before running it
+- **Update check** — Home Media checks GitHub for a newer release shortly after start-up and from Settings → About; it downloads the installer only when you ask and always asks again before running it
 - **Command palette** — Ctrl+K to search and jump to any show, or run an action: go to a page, continue watching, Surprise me, sync accounts, export a backup
 - **Data export/import** — Full JSON backup and restore
 
@@ -35,10 +44,10 @@ A local-first desktop app that tracks your anime watching (and, optionally, movi
 
 ### Option A: Use the pre-built installer (recommended)
 
-1. Copy **`Senpai Setup X.X.X.exe`** to the PC (from `release\` after a build, or wherever it was shared).
+1. Copy **`Home Media Setup X.X.X.exe`** to the PC (from `release\` after a build, or wherever it was shared).
 2. Double-click it.
 3. Windows shows **"Windows protected your PC"** because the installer isn't code-signed — click **More info → Run anyway**.
-4. Follow the prompts. Senpai appears in the **Start Menu**.
+4. Follow the prompts. Home Media appears in the **Start Menu**.
 
 No Node.js or anything else is needed on that PC.
 
@@ -47,18 +56,19 @@ No Node.js or anything else is needed on that PC.
 Requires **Node.js** v18+ ([nodejs.org](https://nodejs.org/), LTS recommended) and **Windows 10/11**.
 
 1. Get the latest code: `git pull` (or download the repo).
-2. Double-click **`INSTALL.bat`** — it installs dependencies, builds `release\Senpai Setup X.X.X.exe` (~3–5 min first time) and opens it.
+2. Double-click **`INSTALL.bat`** — it installs dependencies, builds `release\Home Media Setup X.X.X.exe` (~3–5 min first time) and opens it.
 3. Click through the installer.
 
 No Developer Mode or admin rights needed (see `build/fix-cache.js`). The built `.exe` can be copied to any other PC.
 
-Senpai installs to `%LOCALAPPDATA%\Programs\Senpai\` (per-user, no admin).
+Home Media installs to `%LOCALAPPDATA%\Programs\Home Media\` (per-user, no admin). Installed over Senpai, it keeps
+Senpai's folder, `%LOCALAPPDATA%\Programs\Senpai\`.
 
 ### Updating to a new version
 
 1. **Export a backup first** (Settings → Library & Data → Export JSON) — just in case.
-2. Close Senpai.
-3. Run the new `Senpai Setup X.X.X.exe`. It installs over the old version and **keeps your library, settings and sources**.
+2. Close Home Media.
+3. Run the new `Home Media Setup X.X.X.exe`. It installs over the old version and **keeps your library, settings and sources**.
 
 Going back to an older version is not supported once you have added movies or TV shows: older versions do not know
 about them and would treat those rows as anime. A JSON backup does not carry your AniList / MyAnimeList sign-in, your
@@ -66,16 +76,16 @@ TMDB key or your home-server addresses and keys (they are encrypted for the PC t
 Importing a backup is meant for an empty library or for the library the backup came from: a title in the backup replaces
 a local title that has the same internal number, even when it is a different title.
 
-Senpai can also fetch the new installer itself (Settings → About → Check now). For that to work, the GitHub repository
+Home Media can also fetch the new installer itself (Settings → About → Check now). For that to work, the GitHub repository
 must be public and each version published as a normal release (not a draft or pre-release) tagged with the version from
-`package.json` (e.g. `v0.2.0`), with exactly one installer `.exe` attached. The installer is not code-signed: Senpai only
+`package.json` (e.g. `v0.2.0`), with exactly one installer `.exe` attached. The installer is not code-signed: Home Media only
 accepts it over HTTPS from GitHub and checks its size and published checksum, which does not protect against a
 compromised GitHub account.
 
 ## First-time setup
 
 1. **Bring your list** — on first launch choose *Import from MyAnimeList* (XML export) or go to
-   **Settings → Library & Data** and import from MAL, AniList (username) or a Senpai JSON backup.
+   **Settings → Library & Data** and import from MAL, AniList (username) or a Home Media JSON backup.
    Or skip and add shows from Home / Browse as you go.
 2. **Streaming sources** — **Settings → Sources**. 9anime, AnimeSuge and 4anime are built in and are checked by the
    security gate automatically on startup. Domains marked *awaiting approval* need you to click **Approve**
@@ -85,38 +95,38 @@ compromised GitHub account.
    auto-skip intro, and any paid services you subscribe to (episodes then open there instead).
 4. **Sync with AniList / MyAnimeList (optional)** — **Settings → Accounts**. One-time, ~1 minute per service:
    - **AniList:** anilist.co → Settings → Developer → *Create New Client*. Redirect URL:
-     `https://anilist.co/api/v2/oauth/pin`. Copy the **Client ID** into Senpai and click **Connect**.
+     `https://anilist.co/api/v2/oauth/pin`. Copy the **Client ID** into Home Media and click **Connect**.
    - **MyAnimeList:** myanimelist.net → Account Settings → API → *Create ID*. App type **other**, Redirect URL:
-     `http://localhost:52713/senpai-mal-callback`. Copy the **Client ID** into Senpai and click **Connect**.
+     `http://localhost:52713/senpai-mal-callback`. Copy the **Client ID** into Home Media and click **Connect**.
    - Sign-in happens on the official site in a pop-up. After that every status/progress/score/date change syncs
      automatically; **Sync whole library now** pushes everything once.
-   - **Senpai → site is automatic.** Senpai's status, progress and dates replace what the site has (a show with no
-     score or rewatch count in Senpai keeps the site's). Import your list into Senpai first and check it looks right
+   - **Home Media → site is automatic.** Home Media's status, progress and dates replace what the site has (a show with no
+     score or rewatch count in Home Media keeps the site's). Import your list into Home Media first and check it looks right
      before connecting.
-   - **Site → Senpai happens only when you ask.** **Check for changes from AniList / MyAnimeList** reads your list on
+   - **Site → Home Media happens only when you ask.** **Check for changes from AniList / MyAnimeList** reads your list on
      the site and shows what would change — nothing is written yet. **Apply** reads the list again, backs up the
      database (`backups` folder in the app's data folder; the 5 newest are kept) and then makes the changes. The rules:
-     - Per show, the side that was changed most recently wins. Senpai's "last changed" time moves on *any* edit of
+     - Per show, the side that was changed most recently wins. Home Media's "last changed" time moves on *any* edit of
        the entry (notes and tags included), so an old show you re-tagged here counts as newer than the site.
      - An empty value never erases a filled one: a missing score, date or rewatch count is filled in from the other
        side, whichever is newer.
      - Progress only goes down when the site's change is clearly newer (more than 5 minutes); closer than that, the
        higher progress is kept and the preview says so.
-     - The site is never sent *lower* progress and is never moved away from Completed by a pull, even when Senpai's
+     - The site is never sent *lower* progress and is never moved away from Completed by a pull, even when Home Media's
        copy is newer (a freshly imported old list is "newer" than everything): the site's higher progress /
-       Completed is taken into Senpai instead, and the preview counts those shows separately. To roll progress back
+       Completed is taken into Home Media instead, and the preview counts those shows separately. To roll progress back
        or un-complete a show on purpose, change it on the site.
      - A value pulled from one site keeps that site's own "last changed" time, so a later edit made on the other
        site still wins when you check that one.
      - Nothing is ever removed from your list because it is missing on the site. Shows that are only on the site
-       are added (cover and details are fetched afterwards, as for an import); shows that are only in Senpai stay
+       are added (cover and details are fetched afterwards, as for an import); shows that are only in Home Media stay
        as they are.
-     - Shows where Senpai is newer are sent to the site after **Apply** has updated your list — in the background,
+     - Shows where Home Media is newer are sent to the site after **Apply** has updated your list — in the background,
        about a second per show; a message says how many were sent and how many failed (keep the Accounts tab open
        to see it). No other sync can start until that has finished.
-     - Scores are whole numbers 1–10 in Senpai. An AniList account on a 100-point or decimal scale has its scores
-       rounded on the way in, and gets the rounded value back when Senpai next sends that show.
-     - AniList entries tell Senpai the show's MyAnimeList id, so a pull also fills in a missing AniList / MAL id on
+     - Scores are whole numbers 1–10 in Home Media. An AniList account on a 100-point or decimal scale has its scores
+       rounded on the way in, and gets the rounded value back when Home Media next sends that show.
+     - AniList entries tell Home Media the show's MyAnimeList id, so a pull also fills in a missing AniList / MAL id on
        shows you already have (never replacing one that is set).
    - **Sync has not been tested against real AniList / MyAnimeList accounts yet** — neither sending nor checking for
      changes. Export a backup (**Settings → Library & Data**) before the first **Apply**, and read the preview.
@@ -124,8 +134,8 @@ compromised GitHub account.
    (bottom-right of the video, appears when you move the mouse) has speed, quality, subtitles, Sub/Dub, autoplay and
    auto-skip; the **⛶** button next to it fullscreens the video. **Open in browser** opens the page that's playing in
    your normal browser. If an episode can't be found automatically, use **Source → Paste a link** (an episode link,
-   or just the site's address — Senpai looks the episode up there) or pick the show on the
-   site's search page once — Senpai remembers it for later episodes.
+   or just the site's address — Home Media looks the episode up there) or pick the show on the
+   site's search page once — Home Media remembers it for later episodes.
 
 ### Troubleshooting
 
@@ -139,23 +149,23 @@ compromised GitHub account.
 
 ## Home server (optional)
 
-If you run a media server at home, Senpai can show what is on it, what is downloading, and ask it for new titles.
-Set it up in **Settings → Home server**. Nothing is contacted until you save an address there, and without it Senpai
+If you run a media server at home, Home Media can show what is on it, what is downloading, and ask it for new titles.
+Set it up in **Settings → Home server**. Nothing is contacted until you save an address there, and without it Home Media
 works exactly as before.
 
 | Piece | What it does | Usual address |
 |---|---|---|
 | **Sonarr** | Keeps the list of TV shows and anime you want and gets the episodes | `http://<server>:8989` |
 | **Radarr** | The same for movies | `http://<server>:7878` |
-| **Download app** (e.g. qBittorrent) and **Prowlarr** | Do the actual downloading and searching. Set up on the server, inside Sonarr / Radarr — Senpai never talks to them and has no say in where they search | — |
+| **Download app** (e.g. qBittorrent) and **Prowlarr** | Do the actual downloading and searching. Set up on the server, inside Sonarr / Radarr — Home Media never talks to them and has no say in where they search | — |
 | **Jellyfin** | Plays the files | `http://<server>:8096` |
 
 How the pieces connect:
 
 ```
-Senpai ──► AniList / TMDB                      information about titles
-Senpai ──► Sonarr / Radarr ──► download app ──► files ──► Jellyfin
-           requests, status                               playback, inside Senpai
+Home Media ──► AniList / TMDB                      information about titles
+Home Media ──► Sonarr / Radarr ──► download app ──► files ──► Jellyfin
+           requests, status                               playback, inside Home Media
 ```
 
 **Connecting** — for each of Sonarr, Radarr and Jellyfin enter the address and an API key, then **Save and test**:
@@ -169,7 +179,7 @@ Keys are stored encrypted on this PC, are sent only to the address you saved (as
 and are not part of a JSON backup. Only home-network addresses are accepted (`192.168.x.x`, `10.x.x.x`, `172.16–31.x.x`,
 `localhost`, a plain name such as `nas`, or a `.local` name) unless you tick *This server is outside my home network*,
 and an outside address must be `https://`. If you change the address, the key has to be pasted again.
-Senpai judges the address as written: a name is not looked up first (so `nas` is trusted to be on your network), and
+Home Media judges the address as written: a name is not looked up first (so `nas` is trusted to be on your network), and
 if Windows is set to use a proxy, requests go through it like any other app's.
 
 **What you get**
@@ -184,27 +194,27 @@ if Windows is set to use a proxy, requests go through it like any other app's.
   shows as *needs attention* (details on the Downloads page).
 - **Downloads** (link in Settings → Home server, or Ctrl+K → *Go to Downloads*): the current queue of both services,
   refreshed every 15 seconds while the window is visible.
-- Jellyfin: titles that are in its libraries play inside Senpai — see *Watching your own files* below.
+- Jellyfin: titles that are in its libraries play inside Home Media — see *Watching your own files* below.
 
 **How titles are matched** — nothing is matched by name. Movies are found by their TMDB id. TV shows by their TheTVDB
 id, which TMDB provides. Anime by the TheTVDB id from ani.zip (the service the episode lists already come from).
 AniList lists every season of an anime as its own entry while Sonarr has one series with seasons, so:
 
 - requesting an anime adds the series to Sonarr with **only that entry's season** ticked (you can tick more); when
-  Senpai cannot tell which season the entry is, nothing is ticked and you pick;
+  Home Media cannot tell which season the entry is, nothing is ticked and you pick;
 - a series of which only some seasons were asked for counts those seasons' episodes (the tooltip says which);
 - an anime's page counts that entry's own episodes. My List counts the entry's TheTVDB season, which is the same
   thing when the entry is one whole season; an entry that is part of a season or spans several shows the season's
   or the whole series' count there (the badge's tooltip says which);
 - My List's badges for titles not matched yet fill in a few at a time while My List is open, so a big list
   takes a while the first time;
-- an anime without a TheTVDB mapping, and anime **movies**, show *Not matched* and cannot be requested from Senpai yet;
+- an anime without a TheTVDB mapping, and anime **movies**, show *Not matched* and cannot be requested from Home Media yet;
   when ani.zip or TMDB cannot be asked, the line says so instead and it is tried again;
 - for TV shows, episode ticks rely on TMDB and TheTVDB numbering a show's seasons the same way, which is usual but not guaranteed.
 
 ### Disk space
 
-How big the files are — quality profile, size limits — is set in Sonarr / Radarr, not in Senpai. What Senpai does:
+How big the files are — quality profile, size limits — is set in Sonarr / Radarr, not in Home Media. What Home Media does:
 
 - **Free space.** Settings → Home server lists each folder with the room left on its disk, and *Get this* shows it
   for the folder the title would go to. Under 20 GB or under 10 % it is shown as a warning; when the server does
@@ -228,10 +238,10 @@ How big the files are — quality profile, size limits — is set in Sonarr / Ra
   progress and history are never touched.
 - **Remove watched titles automatically** — Settings → Home server → Disk space. **Off by default.** Switching it
   on shows what would be removed and asks you to confirm; the **first run is 24 hours later**. From then on, about
-  once a day while Senpai is open (never more often than every 24 hours), it deletes from the server:
+  once a day while Home Media is open (never more often than every 24 hours), it deletes from the server:
   - a **movie** whose entry is Completed, with its progress at watched, and whose last watch is at least N days old
     (default 14);
-  - a **season** your progress has passed (Watching or Completed) and of which every episode has a watch in Senpai,
+  - a **season** your progress has passed (Watching or Completed) and of which every episode has a watch in Home Media,
     the newest at least N days old.
 
   Your **progress** decides, not only the history: a title you are **rewatching**, or marked unwatched again, or
@@ -240,7 +250,7 @@ How big the files are — quality profile, size limits — is set in Sonarr / Ra
   anything at all while the queue cannot be read in full; the **latest season of a TV show** that is not finished
   or cancelled; an **anime entry that has not finished airing** or whose season is not known; a **season several
   entries of your list share**, unless every one of them qualifies (and none is scored 8 or higher) and together
-  they are exactly the season on the server; any season Senpai and the server count differently; a whole series at
+  they are exactly the season on the server; any season Home Media and the server count differently; a whole series at
   once; and never more than **5 things per run**. If a server does not answer, nothing is removed that time. Just
   before each delete the server is asked again, and if the title there is no longer the one that was judged,
   nothing is deleted.
@@ -261,12 +271,12 @@ Once Jellyfin is connected, pick **Watch as** under Settings → Home server →
 Jellyfin user, and Jellyfin keeps resume positions per user; with exactly one user it is picked for you). From then on:
 
 - A movie, TV show or anime that is in your Jellyfin library gets a **Watch** button — on its page, in My List, on
-  the Up Next cards and in Ctrl+K — and plays in Senpai's own player from your server.
+  the Up Next cards and in Ctrl+K — and plays in Home Media's own player from your server.
 - A movie or TV show that is **not** on your server has no Watch button, as before. They are never sent to the
   streaming sites.
 - An anime that is not on your server plays from the streaming sites as before. One that is on your server plays
   your file; its page has a small *Play from sites instead* link.
-- Senpai resumes where you stopped (its own saved position first, otherwise Jellyfin's), moves a title you had not
+- Home Media resumes where you stopped (its own saved position first, otherwise Jellyfin's), moves a title you had not
   started to Watching once it plays, marks the episode watched at 85 % like the other player (progress, status,
   the "finished" prompt), and tells Jellyfin too: the position is
   saved to the chosen Jellyfin user and the episode is marked as played there.
@@ -283,7 +293,7 @@ Jellyfin library needs its usual metadata (TMDB / TheTVDB ids on the items), whi
 - Directly (the file as it is, seeking is instant): MP4 / M4V / MOV / MKV with H.264 (8-bit), VP9 or AV1 video and
   AAC, MP3, Opus or FLAC audio; WebM with VP8, VP9 or AV1 video and Opus or Vorbis audio (a WebM with any other
   audio is converted).
-- **HEVC / H.265 (x265)** — also directly, in MP4 / MKV, **when this PC can play it**: Senpai asks the player once
+- **HEVC / H.265 (x265)** — also directly, in MP4 / MKV, **when this PC can play it**: Home Media asks the player once
   whether it decodes HEVC (Main profile), 10-bit HEVC (Main 10), and HEVC at 4K, and tells Jellyfin only that:
   an HEVC file of another profile, or larger than what was checked (1080p, or 2160p), is converted. That depends
   on this PC's graphics hardware (the player has no software HEVC decoder), not on the server. Settings → Home
@@ -297,7 +307,7 @@ Jellyfin library needs its usual metadata (TMDB / TheTVDB ids on the items), whi
   with the reason, and **Open in Jellyfin** is there as always. If your PC does not play HEVC, prefer H.264 (x264)
   releases: a quality profile / custom format in Sonarr / Radarr can require them.
 - Converting needs transcoding to be allowed for the user in Jellyfin. If a file that should play directly does
-  not, Senpai asks for a converted stream by itself — once; for an HEVC file that means a real conversion to H.264.
+  not, Home Media asks for a converted stream by itself — once; for an HEVC file that means a real conversion to H.264.
   The same happens when a stream with the picture passed through (only the sound converted) does not play.
 - If Jellyfin can offer neither, the player says *This file needs a format this player can't handle* and offers
   **Open in Jellyfin** (its web player in your browser).
@@ -328,24 +338,26 @@ against a real Jellyfin.
 
 ## Uninstall
 
-Uninstall from **Windows Settings > Apps > Senpai** like any other program.
-This removes the app **and all its data** (database, backups, settings) — export a backup first if you want to keep your list.
-Screenshots in `Pictures\Senpai` are not removed.
+Uninstall from **Windows Settings > Apps > Home Media** like any other program.
+This removes the app only: your data in `%APPDATA%\Home Media\` (and the old `%APPDATA%\senpai\` copy, if there is
+one) stays, so a reinstall picks your library up again. Delete those folders yourself to remove everything.
+Screenshots in `Pictures\Home Media` are not removed.
 
 ## Data
 
-Your database is stored at `%APPDATA%\senpai\` and is automatically backed up on every launch (keeps last 5).
+Your database is stored at `%APPDATA%\Home Media\` (file `senpai.db`, the name from before the rename) and is
+automatically backed up on every launch (keeps last 5).
 Export anytime from **Settings → Library & Data** as JSON (or MAL XML).
 
 ## Importing from MyAnimeList
 
 1. Go to [myanimelist.net](https://myanimelist.net) > Profile > Export (or [direct link](https://myanimelist.net/panel.php?go=export))
 2. Download the export — a file named like `animelist_1234567890_-_1234567.xml.gz`
-3. In Senpai, go to **Settings → Library & Data → MAL Import** and select that file. Both the `.xml.gz` as downloaded
+3. In Home Media, go to **Settings → Library & Data → MAL Import** and select that file. Both the `.xml.gz` as downloaded
    and an extracted `.xml` work (Windows may label the `.xml` as a "Microsoft Edge HTML Document" — that's the right file)
 4. Check the summary (entries per status) and click **Import**. Status, progress, score, dates, episode count and
    rewatch count are imported; re-importing later keeps the covers/details already fetched
-5. Senpai then fetches cover art and metadata from AniList in the background
+5. Home Media then fetches cover art and metadata from AniList in the background
 
 ## Keyboard Shortcuts
 
@@ -362,13 +374,13 @@ Export anytime from **Settings → Library & Data** as JSON (or MAL XML).
 | T | Theater mode — wide player, episodes underneath (player) |
 | V | Video only — hide everything but the video (player) |
 | I | Picture-in-picture (player) |
-| C | Save a screenshot to `Pictures\Senpai` (player) |
+| C | Save a screenshot to `Pictures\Home Media` (player) |
 
 "(player)" is the streaming player (anime from the sites). The home-server player has only the keys in its own row; skip intro / outro, the autoplay countdown, the sleep timer, theater / video-only mode, picture-in-picture, screenshots and per-show speed are not in it.
 
 ## Streaming Sources
 
-Third-party streaming sites change domains constantly. Senpai treats them as data, not code.
+Third-party streaming sites change domains constantly. Home Media treats them as data, not code.
 
 **Source list (`electron/sources/providers.json`)** — each source defines its known domains, brand names,
 search URL and scraping patterns. The app ships with this file built in and, every 6 hours, fetches the latest
@@ -407,10 +419,10 @@ Tick *Require my approval for every discovered domain* to approve every new doma
 popups, downloads and permission prompts (notifications, camera, location…) are blocked, known ad/malvertising
 hosts are filtered, and plain-HTTP pages are refused. Links outside the player open in your normal browser.
 
-**Built-in sources** — Gogoanime/Anitaku (currently all domains dead), 9anime (9anime.by), AnimeSuge (animesuge.ws, animesuge.lol) and 4anime (4anime.lol). These are unofficial mirrors of the original sites; untick any you don't want in Settings → Streaming Sources. Sites that put a bot check in front of everything are marked *browser-only*: Senpai never fetches them in the background — you pick the show once in the player and later episodes open directly.
+**Built-in sources** — Gogoanime/Anitaku (currently all domains dead), 9anime (9anime.by), AnimeSuge (animesuge.ws, animesuge.lol) and 4anime (4anime.lol). These are unofficial mirrors of the original sites; untick any you don't want in Settings → Streaming Sources. Sites that put a bot check in front of everything are marked *browser-only*: Home Media never fetches them in the background — you pick the show once in the player and later episodes open directly.
 
 **Adding a site you trust** — *Settings → Streaming Sources → Add a site you trust*: paste any link from the site.
-Senpai runs the security gate first, then reads the homepage's search form / tries common search URLs, test-searches
+Home Media runs the security gate first, then reads the homepage's search form / tries common search URLs, test-searches
 a known title, detects gogo-style clones, and saves it as a source. In the player, *Source → Paste a link* does the
 same for a specific episode page and plays it immediately.
 

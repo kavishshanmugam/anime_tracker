@@ -1,5 +1,5 @@
 // Home server: Sonarr (TV + anime), Radarr (movies) and Jellyfin running on the user's own network.
-// Senpai shows what the server has, what is downloading, and can ask Sonarr / Radarr to add a title. Playing files
+// Home Media shows what the server has, what is downloading, and can ask Sonarr / Radarr to add a title. Playing files
 // through Jellyfin is in electron/jellyfin-play.ts; this module checks the Jellyfin connection and lists its libraries.
 //
 // Everything runs in the main process. API keys are stored encrypted (safeStorage, like the TMDB key) and never go to
@@ -41,7 +41,7 @@ function isHomeHost(host: string): boolean {
 }
 
 /**
- * Is this an address Senpai may send an API key to? http / https only, no user name or password, no query; the host
+ * Is this an address Home Media may send an API key to? http / https only, no user name or password, no query; the host
  * must be on the home network unless `outside` is on. Returns the address in the form requests are built from
  * (scheme, host, port and an optional URL base such as /sonarr).
  * The host is judged as the URL parser reads it, so 192.168.1.5.evil.com, 192.168.1.5@evil.com and http://0x7f.1 are
@@ -204,7 +204,7 @@ export function mapQueue(raw: any, service: 'sonarr' | 'radarr'): QueueItem[] {
   })
 }
 
-/** What Senpai shows for one title. Mirrored in src/types (ServerStatus). */
+/** What Home Media shows for one title. Mirrored in src/types (ServerStatus). */
 export interface TitleStatus {
   service: 'sonarr' | 'radarr'
   /** off = that service is not set up · unmatched = no id to look the title up by · absent = not on the server. */
@@ -223,7 +223,7 @@ export interface TitleStatus {
   downloading?: number | null
   /** A download of it is stuck: failed, could not be imported, or marked with a warning by the server. */
   attention?: boolean
-  /** Senpai episode numbers whose file is on the server (title page only). */
+  /** Home Media episode numbers whose file is on the server (title page only). */
   episodes?: number[]
 }
 
@@ -264,7 +264,7 @@ export function movieStatus(movie: MovieInfo | undefined, queue: QueueItem[]): T
   return { service: 'radarr', state: 'present', monitored: movie.monitored, have: movie.hasFile ? 1 : 0, total: 1, scope: 'movie', ...queued(queue, movie.id, null) }
 }
 
-/** Sonarr's episodes with a file → Senpai's episode numbers, through `numberOf` (null = Senpai has no such episode). */
+/** Sonarr's episodes with a file → Home Media's episode numbers, through `numberOf` (null = Home Media has no such episode). */
 export function ownedEpisodes(eps: EpisodeInfo[], numberOf: (season: number, episode: number) => number | null): number[] {
   const out = new Set<number>()
   for (const e of eps) { const n = e.hasFile ? numberOf(e.season, e.episode) : null; if (n) out.add(n) }
@@ -320,7 +320,7 @@ export const KEY_OK = /^[A-Za-z0-9_-]{8,200}$/
  * Jellyfin's Authorization header. Client / Device / DeviceId / Version are needed by its session calls (playback
  * reports, mark as played): with an API key they would otherwise fail on an empty value.
  */
-export const jellyfinAuth = (key: string, device = deviceId()) => `MediaBrowser Client="Senpai", Device="Senpai", DeviceId="${device}", Version="1", Token="${key}"`
+export const jellyfinAuth = (key: string, device = deviceId()) => `MediaBrowser Client="Home Media", Device="Home Media", DeviceId="${device}", Version="1", Token="${key}"`
 /**
  * This install's device id towards Jellyfin: random, made once and kept (app_state, left out of backups and imports),
  * so two PCs on one server are two devices and do not touch each other's session or conversions. Read back through a
@@ -408,7 +408,7 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
     return data
   }
 
-  const rows = (data: any, name: string): any[] => { if (!Array.isArray(data)) throw new ServerError('bad-response', `${name} sent an answer Senpai does not understand`); return data }
+  const rows = (data: any, name: string): any[] => { if (!Array.isArray(data)) throw new ServerError('bad-response', `${name} sent an answer Home Media does not understand`); return data }
 
   /** Is it there, is the key right, is it that app? → the app's name and version. */
   async function test(svc: Service): Promise<{ name: string; version: string }> {
@@ -558,7 +558,7 @@ export async function tvdbFor(row: any, src: TvdbSources): Promise<{ tvdb: numbe
 }
 /** The TVDB season saved for an anime row (null = none known, or the entry is not one season). */
 export const savedSeason = (row: any): number | null => row?.media_type === 'tv' ? null : int(row?.tvdb_season, 0, 10_000)
-/** Still coming out: as Senpai's row says, else as the server's own series status does ('continuing' / 'upcoming'). */
+/** Still coming out: as Home Media's row says, else as the server's own series status does ('continuing' / 'upcoming'). */
 export const isReleasing = (row: any, series: any): boolean =>
   typeof row?.airing_status === 'string' && row.airing_status ? row.airing_status === 'RELEASING' || row.airing_status === 'NOT_YET_RELEASED' : series?.status === 'continuing' || series?.status === 'upcoming'
 
@@ -805,7 +805,7 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
       }
       return { ok: true as const, message: `${title} was added to ${NAME[svc]} — it is searching for ${what} now` }
     } catch (e) {
-      if (e instanceof ServerError && e.reason === 'exists') api.clear(svc) // Senpai's list was out of date
+      if (e instanceof ServerError && e.reason === 'exists') api.clear(svc) // Home Media's list was out of date
       return fail(e)
     }
   })

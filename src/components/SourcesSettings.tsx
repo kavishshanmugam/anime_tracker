@@ -207,7 +207,7 @@ export default function SourcesSettings() {
       <div className="rounded-card border border-accent/30 bg-accent/5 p-3 space-y-2">
         <p className="text-sm font-medium text-text-1">Add a site you trust</p>
         <p className="text-xs text-text-3">
-          Paste any link from an anime site (homepage, show or episode page). Senpai runs the safety checks first, then
+          Paste any link from an anime site (homepage, show or episode page). Home Media runs the safety checks first, then
           works out how to search it and adds it as a source.
         </p>
         <div className="flex gap-2">

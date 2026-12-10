@@ -51,7 +51,7 @@ export function isAllowedDownloadUrl(raw: unknown): boolean {
   return u.hostname === 'github.com' || u.hostname.endsWith('.githubusercontent.com')
 }
 
-/** A release asset's name as a safe local file name ('Senpai.Setup.1.2.0.exe'), or null if it is not a usable .exe name. */
+/** A release asset's name as a safe local file name ('Home Media.Setup.1.2.0.exe'), or null if it is not a usable .exe name. */
 export function safeAssetName(name: unknown): string | null {
   if (typeof name !== 'string' || name.length > 255) return null
   const base = name.split(/[\\/]/).pop()!.replace(/[^A-Za-z0-9._ -]/g, '_').slice(-120).replace(/^[. -]+/, '')
@@ -135,7 +135,7 @@ export async function download(
     for (let hop = 0; ; hop++) {
       if (hop > MAX_HOPS) throw new Error('Too many redirects')
       if (!isAllowedDownloadUrl(url)) throw new Error('The download was redirected somewhere that is not GitHub')
-      res = await fetch(url, { headers: { 'User-Agent': 'Senpai' }, redirect: 'manual', signal: ctl.signal })
+      res = await fetch(url, { headers: { 'User-Agent': 'Home Media' }, redirect: 'manual', signal: ctl.signal })
       alive()
       if (res.status < 300 || res.status >= 400) break
       const location = res.headers.get('location')
@@ -214,7 +214,7 @@ async function check(): Promise<UpdateState> {
   try {
     // redirect: 'error' — the API answers directly; a redirect (e.g. the repo was renamed) counts as "could not check".
     const res = await fetch(RELEASE_URL, {
-      headers: { 'User-Agent': 'Senpai', Accept: 'application/vnd.github+json' }, redirect: 'error', signal: AbortSignal.timeout(10_000),
+      headers: { 'User-Agent': 'Home Media', Accept: 'application/vnd.github+json' }, redirect: 'error', signal: AbortSignal.timeout(10_000),
     })
     if (res.status === 404) throw new Error('No release has been published yet')
     if (res.status === 403 || res.status === 429) throw new Error('GitHub is rate-limiting update checks; try again later')
@@ -250,9 +250,9 @@ async function install(): Promise<UpdateState> {
     }
     set({ status: 'ready', progress: undefined })
     const options = {
-      type: 'question' as const, buttons: ['Install and close Senpai', 'Not now'], defaultId: 1, cancelId: 1, noLink: true,
-      title: 'Senpai update', message: `Install Senpai ${version}?`,
-      detail: `The installer was downloaded from GitHub to:\n${downloaded.file}\n\nIt is not code-signed, so Windows may show a SmartScreen warning. Senpai will close and the installer will start.`,
+      type: 'question' as const, buttons: ['Install and close Home Media', 'Not now'], defaultId: 1, cancelId: 1, noLink: true,
+      title: 'Home Media update', message: `Install Home Media ${version}?`,
+      detail: `The installer was downloaded from GitHub to:\n${downloaded.file}\n\nIt is not code-signed, so Windows may show a SmartScreen warning. Home Media will close and the installer will start.`,
     }
     const win = getWindow()
     const { response } = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)

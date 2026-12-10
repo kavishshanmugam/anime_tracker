@@ -164,7 +164,7 @@ async function client() {
     assert.deepEqual(calls.map(c => c.url), ['http://192.168.1.50:8989/api/v3/system/status', 'http://192.168.1.50:7878/api/v3/system/status', 'http://192.168.1.50:8096/System/Info'])
     assert.equal(calls[0].headers['X-Api-Key'], KEY)
     assert.equal(calls[0].headers.Authorization, undefined)
-    assert.equal(calls[2].headers.Authorization, `MediaBrowser Client="Senpai", Device="Senpai", DeviceId="${DEVICE}", Version="1", Token="${KEY2}"`) // Jellyfin's session calls need all five
+    assert.equal(calls[2].headers.Authorization, `MediaBrowser Client="Home Media", Device="Home Media", DeviceId="${DEVICE}", Version="1", Token="${KEY2}"`) // Jellyfin's session calls need all five
     assert.equal(calls[2].headers['X-Api-Key'], undefined)
     for (const c of calls) { assert.equal(c.redirect, 'error'); assert.ok(c.signal instanceof AbortSignal); assert.ok(!c.url.includes(KEY) && !c.url.includes(KEY2)) }
   })

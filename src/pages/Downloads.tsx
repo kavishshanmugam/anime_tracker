@@ -15,7 +15,7 @@ export default function Downloads() {
   // `fresh` = the Refresh button: skips the main process's short memory and shows on the button. The timer's refreshes are silent.
   const load = useCallback(async (fresh = false) => {
     if (fresh) setBusy(true)
-    try { setQueue(await window.api.server.queue(fresh)); setAt(Date.now()) } catch { setQueue(q => q ?? { configured: true, items: [], errors: [{ service: 'Senpai', message: 'Could not read the downloads' }] }) } finally { setBusy(false) }
+    try { setQueue(await window.api.server.queue(fresh)); setAt(Date.now()) } catch { setQueue(q => q ?? { configured: true, items: [], errors: [{ service: 'Home Media', message: 'Could not read the downloads' }] }) } finally { setBusy(false) }
   }, [])
 
   useEffect(() => {

@@ -46,7 +46,7 @@ export interface WrappedRows { years: number[]; events: WrappedEvent[]; shows: W
 
 export interface Wrapped {
   year: number
-  /** Episodes logged in Senpai this year, and their running time. Imported lists have no per-episode log. */
+  /** Episodes logged in Home Media this year, and their running time. Imported lists have no per-episode log. */
   episodes: number
   hours: number
   /** Shows with a finish date in the year (includes imported entries). */

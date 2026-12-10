@@ -905,7 +905,7 @@ export class SourceEngine {
       ok: true, providerId: id, searchVerified: found.verified,
       message: found.verified
         ? `Added ${def.name}${warn}: search works (${def.searchPath})`
-        : `Added ${def.name}${warn}. Couldn't confirm its search automatically — the first time, pick the show yourself and Senpai will learn it`,
+        : `Added ${def.name}${warn}. Couldn't confirm its search automatically — the first time, pick the show yourself and Home Media will learn it`,
     }
   }
 
@@ -1004,7 +1004,7 @@ export class SourceEngine {
         message: r.isSearch ? `Couldn't match the show on ${u.hostname} automatically — pick it in the results`
           : `Found episode ${ep} on ${u.hostname}${r.audioFallback ? ' — no dub there, playing the sub' : ''}` }
     }
-    return { ok: true, message: `Opened ${u.hostname} — browse to the episode and Senpai will remember it`, url: u.href, providerId: d.providerId }
+    return { ok: true, message: `Opened ${u.hostname} — browse to the episode and Home Media will remember it`, url: u.href, providerId: d.providerId }
   }
 
   removeCustomProvider(id: string) {

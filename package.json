@@ -1,7 +1,7 @@
 {
-  "name": "senpai",
+  "name": "home-media",
   "version": "0.6.0",
-  "description": "Anime tracker desktop app",
+  "description": "Movies, TV shows and anime in one desktop app: track, discover and watch",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
@@ -47,7 +47,7 @@
   },
   "build": {
     "appId": "com.senpai.anime-tracker",
-    "productName": "Senpai",
+    "productName": "Home Media",
     "directories": {
       "output": "release"
     },
@@ -74,9 +74,9 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": false,
       "perMachine": false,
-      "deleteAppDataOnUninstall": true,
-      "shortcutName": "Senpai",
-      "uninstallDisplayName": "Senpai"
+      "deleteAppDataOnUninstall": false,
+      "shortcutName": "Home Media",
+      "uninstallDisplayName": "Home Media"
     }
   }
 }

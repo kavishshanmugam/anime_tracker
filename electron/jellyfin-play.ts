@@ -123,7 +123,7 @@ const hevcConditions = (caps: Caps) => [
 export function deviceProfile(caps: Caps) {
   const hevc = caps.hevc ? ',hevc' : ''
   return {
-    Name: 'Senpai', MaxStreamingBitrate: 120_000_000, MaxStaticBitrate: 120_000_000,
+    Name: 'Home Media', MaxStreamingBitrate: 120_000_000, MaxStaticBitrate: 120_000_000,
     DirectPlayProfiles: [
       { Type: 'Video', Container: 'mp4,m4v,mov,mkv', VideoCodec: `h264${hevc},vp9,av1`, AudioCodec: 'aac,mp3,opus,flac' },
       { Type: 'Video', Container: 'webm', VideoCodec: 'vp8,vp9,av1', AudioCodec: 'opus,vorbis' },
@@ -253,7 +253,7 @@ export function mapTracks(source: any): { subtitles: Track[]; imageSubs: number;
 }
 
 /**
- * Where playback starts, in seconds: Senpai's own saved position for the episode when it has one, else Jellyfin's.
+ * Where playback starts, in seconds: Home Media's own saved position for the episode when it has one, else Jellyfin's.
  * A position in the first 30 s or the last minute is not resumed (the rule of src/lib/resume.ts), and neither is a
  * Jellyfin position past the point where the episode counts as watched: starting there would mark it watched at once.
  */
@@ -312,7 +312,7 @@ export function registerPlayHandlers(ctx: ServerContext, deps: { handle: (channe
       if (!series && !row.tvdb_id) { const { tvdb } = await tvdbFor(row, src); series = tvdb ? lib.tvdb.get(tvdb) : undefined }
       // ponytail: by season / episode number, which TMDB and the library usually share; a show the two number differently plays the wrong file or none.
       at = seasonEpisodeOf(flattenSeasons(loadSeasons(row.tmdb_id)), episode)
-      if (series && !at) return no('unmatched', 'Senpai does not know which season this episode is in yet — open the show\'s page once, then try again')
+      if (series && !at) return no('unmatched', 'Home Media does not know which season this episode is in yet — open the show\'s page once, then try again')
     } else {
       if (row.format === 'MOVIE') return no('unmatched', 'Anime movies are not matched with the server yet')
       const { tvdb, map, failed } = await tvdbFor(row, src)

@@ -38,7 +38,9 @@ function hardenStreamingSession() {
   const anySes = ses as any
   if (typeof anySes.registerPreloadScript === 'function') anySes.registerPreloadScript({ type: 'frame', filePath: preload })
   else anySes.setPreloads([preload])
-  ses.setUserAgent(ses.getUserAgent().replace(/\s?(Electron|senpai)\/\S+/gi, ''))
+  // Electron adds "<app name>/<version>" (home-media, formerly senpai) and "Electron/<version>": both are taken out.
+  const appName = app.getName().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  ses.setUserAgent(ses.getUserAgent().replace(new RegExp(`\\s?(Electron|senpai|home-media|${appName})/\\S+`, 'gi'), ''))
 
   ses.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, cb) => {
     const host = hostOf(details.url)
@@ -351,7 +353,7 @@ export function registerStreamHandlers(getAppState: (key: string) => string | nu
   ipcMain.handle('stream:player', (_ev, wcId: number, cmd: PlayerCommand) => playerCommand(Number(wcId), cmd))
   // Only the show name, episode number and the webview's box in our window come from the renderer — never a path.
   ipcMain.handle('stream:screenshot', (_ev, wcId: number, meta: { show?: unknown; ep?: unknown; view?: Box }) =>
-    takeScreenshot(Number(wcId), meta ?? {}, path.join(app.getPath('pictures'), 'Senpai')))
+    takeScreenshot(Number(wcId), meta ?? {}, path.join(app.getPath('pictures'), 'Home Media')))
 
   // Settings
   ipcMain.handle('sources:snapshot', () => e.snapshot())

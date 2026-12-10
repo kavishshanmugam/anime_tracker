@@ -151,7 +151,7 @@ export default function Play() {
     }
     if (isWatched(t, d)) markWatched()
     if (resumeDone(t, d)) clearResume(animeId, epNum)
-    // Senpai's own position, every ~5 s of playback.
+    // Home Media's own position, every ~5 s of playback.
     else if (!v.paused && Math.abs(t - lastSave.current) >= 5) { lastSave.current = t; setResume(animeId, epNum, t, d) }
   }
 

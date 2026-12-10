@@ -9,8 +9,23 @@ import { registerTmdbHandlers } from './tmdb'
 import { loadConfig, registerServerHandlers } from './home-server'
 import { registerPlayHandlers, streamHeaders } from './jellyfin-play'
 import { registerSpaceHandlers } from './server-space'
+import { pickUserData, LEGACY_DIR_NAME, DIR_NAME } from './user-data'
 
 const isDev = !app.isPackaged
+
+// The old name of the test switch keeps working; HOME_MEDIA_NO_SOURCE_CHECKS=1 is the same thing.
+if (process.env.HOME_MEDIA_NO_SOURCE_CHECKS) process.env.SENPAI_NO_SOURCE_CHECKS = '1'
+
+// userData is pinned to %APPDATA%\Home Media (copied from the old %APPDATA%\senpai once; see user-data.ts) before
+// anything uses it — the single-instance lock below included. Only when started as this app (package name; Electron
+// prefers a productName when one is set) with Electron's default folder: a profile set by whoever started us (a
+// test launcher calling app.setPath first, or a script run as "Electron") is left alone.
+{
+  const appData = app.getPath('appData'), name = app.getName()
+  if ((name === 'home-media' || name === DIR_NAME) && path.resolve(app.getPath('userData')) === path.resolve(appData, name)) {
+    app.setPath('userData', pickUserData(path.join(appData, LEGACY_DIR_NAME), path.join(appData, DIR_NAME)))
+  }
+}
 
 // Single instance lock
 const gotLock = app.requestSingleInstanceLock()
@@ -177,7 +192,7 @@ app.whenReady().then(async () => {
   try {
     await initDatabase(getWasmPath(), getDbPath())
   } catch (e) {
-    dialog.showErrorBox('Senpai - Database Error', `Failed to initialize database:\n${e}`)
+    dialog.showErrorBox('Home Media - Database Error', `Failed to initialize database:\n${e}`)
     app.quit()
     return
   }
@@ -213,7 +228,7 @@ app.whenReady().then(async () => {
     mainWindow?.setBackgroundColor(theme === 'dark' ? '#0F1113' : '#F4F5F7')
   })
   // Keyboard media keys → the Watch page. They are global shortcuts, so they're held only while a Watch page
-  // is open AND the Senpai window has focus (in the background your music player keeps them), and released
+  // is open AND the Home Media window has focus (in the background your music player keeps them), and released
   // when the page closes, reloads or crashes, or the app quits.
   const mediaKeys = { MediaPlayPause: 'playpause', MediaNextTrack: 'next', MediaPreviousTrack: 'previous' }
   let mediaKeysWanted = false

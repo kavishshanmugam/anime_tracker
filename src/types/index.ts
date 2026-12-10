@@ -36,12 +36,12 @@ export interface ResolveResult {
 
 export interface AccountView { clientId: string; connected: boolean; user: string | null; lastSync: number | null; lastError: string | null; expiresAt: number | null }
 export interface AccountsStatus { anilist: AccountView | null; mal: AccountView | null; anilistRedirect: string; malRedirect: string }
-/** Mirrors PlanSummary in electron/sync-merge.ts. where: 'here' = written in Senpai, 'site' = sent to the site, 'new' = show added here. */
+/** Mirrors PlanSummary in electron/sync-merge.ts. where: 'here' = written in Home Media, 'site' = sent to the site, 'new' = show added here. */
 export interface PullPreview {
   ok: true; updates: number; additions: number; pushes: number; unchanged: number
   /** Shows that get a missing AniList / MyAnimeList id recorded. */
   links: number
-  /** Shows (counted in `updates`) where the site had more progress / Completed although Senpai's copy was changed later. */
+  /** Shows (counted in `updates`) where the site had more progress / Completed although Home Media's copy was changed later. */
   siteAhead: number
   changes: { title: string; where: 'here' | 'site' | 'new'; field: string; from: string; to: string }[]
   /** Changes beyond the listed ones. */
@@ -421,7 +421,7 @@ export interface ElectronAPI {
       /** 'on' | 'off' | 'error: …'; null = no video. */
       (webContentsId: number, cmd: { type: 'pip' }): Promise<string | null>
     }
-    /** Saves the current frame to Pictures\\Senpai. The video itself can be protected: then `via: 'capture'` = its on-screen box was captured, `'page'` = the whole player page. */
+    /** Saves the current frame to Pictures\\Home Media. The video itself can be protected: then `via: 'capture'` = its on-screen box was captured, `'page'` = the whole player page. */
     screenshot: (webContentsId: number, meta: { show: string; ep: number; view?: { x: number; y: number; w: number; h: number } }) => Promise<{ ok: boolean; path?: string; via?: 'frame' | 'capture' | 'page'; message?: string }>
     onBlocked: (callback: (info: { kind: string; detail: string }) => void) => () => void
   }
@@ -517,7 +517,7 @@ export interface ElectronAPI {
     setUser: (userId: string) => Promise<ServerConfigView>
     /** Which of these rows are in the Jellyfin library. {} when Jellyfin is not set up, has no user chosen or does not answer. */
     available: (animeIds: number[]) => Promise<Record<number, true>>
-    /** `resume`: Senpai's saved position · `seek`: start there instead · `itemId`: the copy that is playing (a stream being replaced stays with it) · `audio` + `sourceId`: switch the audio track · `convert`: never the file as it is. */
+    /** `resume`: Home Media's saved position · `seek`: start there instead · `itemId`: the copy that is playing (a stream being replaced stays with it) · `audio` + `sourceId`: switch the audio track · `convert`: never the file as it is. */
     open: (animeId: number, episode: number, options?: { resume?: { t: number; d: number } | null; seek?: number; itemId?: string; audio?: number; sourceId?: string; convert?: boolean; caps?: PlayCaps }) => Promise<PlayInfo | PlayFail>
     report: (kind: 'start' | 'progress' | 'stop', report: { itemId: string; sourceId: string; playSessionId: string | null; position: number; paused: boolean; mode: 'direct' | 'transcode'; watched?: boolean }) => Promise<boolean>
     played: (itemId: string) => Promise<boolean>

@@ -107,7 +107,7 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
         {/* Logo */}
         <button onClick={() => navigate('/')} className="mr-4 flex items-center gap-2">
           <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-sm font-black text-white">先</span>
-          <span className="font-display text-lg font-bold tracking-wide text-text-1 hidden sm:block">SENPAI</span>
+          <span className="font-display text-lg font-bold tracking-wide text-text-1 hidden sm:block">HOME MEDIA</span>
         </button>
 
         <nav className="flex min-w-0 items-stretch overflow-x-auto [scrollbar-width:none]">
@@ -120,7 +120,7 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
 
         <div className="flex shrink-0 items-center gap-1">
           {update.available && (
-            <button onClick={() => navigate('/settings?tab=about')} title={`Senpai ${update.latest} is available — open Settings to install it`}
+            <button onClick={() => navigate('/settings?tab=about')} title={`Home Media ${update.latest} is available — open Settings to install it`}
               className="mr-1 whitespace-nowrap rounded-full border border-accent/40 bg-accent/10 px-3 py-1 text-xs font-semibold text-accent transition-colors hover:bg-accent/20">
               Update available
             </button>

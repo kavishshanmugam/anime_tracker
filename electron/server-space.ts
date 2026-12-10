@@ -3,7 +3,7 @@
 // switched on in Settings).
 //
 // Deleting is the one thing here that cannot be undone, so:
-//  - a handler takes Senpai's own row id and a scope ('movie' / 'season' / 'series'), never a server id or a path;
+//  - a handler takes Home Media's own row id and a scope ('movie' / 'season' / 'series'), never a server id or a path;
 //  - the server ids are read from the server right before the delete (never from the short memory) and are whole
 //    numbers checked by mapSeries / mapMovieItem before they go into an address;
 //  - nothing here writes to the library: the entry, its progress and its history stay as they are;
@@ -73,7 +73,7 @@ export interface CleanInput {
   series: Map<number, SeriesInfo> | null
   /** What is downloading; null = could not be asked: nothing of that service is touched. */
   queue: { sonarr: QueueItem[] | null; radarr: QueueItem[] | null }
-  /** A TV show's regular seasons as Senpai counts them: the absolute episode numbers of each. */
+  /** A TV show's regular seasons as Home Media counts them: the absolute episode numbers of each. */
   seasonsOf: (tmdbId: number) => { season: number; episodes: number[] }[]
   settings: Pick<CleanSettings, 'days' | 'keepScored'>
   now: number
@@ -99,7 +99,7 @@ export interface CleanInput {
  *  - anything with a download of it in the queue (in any state), or whose queue could not be read;
  *  - the latest season of a TV show that has not ended; an anime entry that has not ended;
  *  - anything whose match is not certain: no TMDB / TheTVDB id, an anime without one known season (or specials, or
- *    an anime movie), a season that Senpai and the server count differently (for an anime: a server season that
+ *    an anime movie), a season that Home Media and the server count differently (for an anime: a server season that
  *    holds more than this entry's episodes — it is shared with another entry);
  *  - anything without a file on the server, and anything with a watch time that cannot be read or lies in the future.
  */
@@ -145,7 +145,7 @@ export function cleanPlan(i: CleanInput): CleanItem[] {
       for (const part of all) {
         if (!ended(row) && part.season === latest) continue
         const on = series.seasons.find(s => s.season === part.season)
-        // Counted differently by Senpai and the server: not certain which episodes the files are.
+        // Counted differently by Home Media and the server: not certain which episodes the files are.
         if (!on || on.have < 1 || !part.episodes.length || on.total !== part.episodes.length || !free(part.season)) continue
         if (progress(row) < Math.max(...part.episodes)) continue // not watched that far (any more)
         const at = newest(id, part.episodes)
@@ -205,7 +205,7 @@ export function registerSpaceHandlers(ctx: ServerContext, deps: { handle: (chann
   // would switch it on again, and Sonarr would download what was just deleted). Everything is read inside the lock.
   const chain: Record<'sonarr' | 'radarr', Promise<unknown>> = { sonarr: Promise.resolve(), radarr: Promise.resolve() }
   const locked = <T>(svc: 'sonarr' | 'radarr', fn: () => Promise<T>): Promise<T> => { const p = chain[svc].then(fn, fn); chain[svc] = p.catch(() => {}); return p }
-  const list = (v: unknown): any[] => { if (!Array.isArray(v)) throw new ServerError('bad-response', 'The server sent an answer Senpai does not understand'); return v }
+  const list = (v: unknown): any[] => { if (!Array.isArray(v)) throw new ServerError('bad-response', 'The server sent an answer Home Media does not understand'); return v }
 
   /** Read from the server right now (never the short memory): the raw resource, for sending back, and its checked form. */
   const freshMovie = async (tmdbId: unknown) => {

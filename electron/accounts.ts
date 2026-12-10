@@ -207,7 +207,7 @@ async function fetchRemote(service: Service): Promise<{ raws: unknown[]; notes: 
     const c = (await gqlAniList(a.token, `query ($id: Int) { MediaListCollection(userId: $id, type: ANIME) { hasNextChunk lists { entries {
       mediaId status progress score(format: POINT_10) repeat startedAt { year month day } completedAt { year month day } updatedAt
       media { idMal title { romaji english } } } } } }`, { id }))?.MediaListCollection
-    if (!Array.isArray(c?.lists)) throw new Error('AniList sent an answer Senpai does not understand')
+    if (!Array.isArray(c?.lists)) throw new Error('AniList sent an answer Home Media does not understand')
     // A show in a custom list is in its status list too; mergePlan() keeps one copy.
     return { raws: c.lists.flatMap((l: any) => Array.isArray(l?.entries) ? l.entries : []), notes: c.hasNextChunk ? ['AniList sent only part of the list — the rest was not compared'] : [] }
   }
@@ -225,7 +225,7 @@ async function fetchRemote(service: Service): Promise<{ raws: unknown[]; notes: 
     if (r.status === 401) throw new Error(signInAgain('MyAnimeList'))
     if (!r.ok) throw new Error(`MyAnimeList HTTP ${r.status}`)
     const j: any = await r.json().catch(() => null)
-    if (!Array.isArray(j?.data)) throw new Error('MyAnimeList sent an answer Senpai does not understand')
+    if (!Array.isArray(j?.data)) throw new Error('MyAnimeList sent an answer Home Media does not understand')
     raws.push(...j.data)
     const next: unknown = j.paging?.next
     if (next != null && (typeof next !== 'string' || !next.startsWith(API))) throw new Error('MyAnimeList sent an unexpected next-page link')
@@ -281,14 +281,14 @@ export function registerAccountHandlers(backupDb: () => void) {
       const { raws, notes } = await fetchRemote(service)
       const { entries, rejected } = normalise(service, raws)
       const plan = mergePlan(service, getSyncEntries(), entries)
-      if (rejected) plan.notes.unshift(`${rejected} ${rejected === 1 ? 'entry' : 'entries'} from ${site} had values Senpai does not understand and ${rejected === 1 ? 'was' : 'were'} ignored`)
+      if (rejected) plan.notes.unshift(`${rejected} ${rejected === 1 ? 'entry' : 'entries'} from ${site} had values Home Media does not understand and ${rejected === 1 ? 'was' : 'were'} ignored`)
       plan.notes.unshift(...notes)
       // A site-only show whose two ids belong to two different shows here cannot be placed safely: not added, and said so
       // (in the preview and after applying alike).
       plan.newLocal = plan.newLocal.filter(r => {
         const o = findAnimeIds(r.malId, r.anilistId)
         if (placeAddition(o.byMal, o.byAniList).action !== 'reject') return true
-        plan.notes.push(`${r.title}: its AniList and MyAnimeList ids point at two different shows in Senpai — not added`)
+        plan.notes.push(`${r.title}: its AniList and MyAnimeList ids point at two different shows in Home Media — not added`)
         return false
       })
       const summary = summarise(plan)

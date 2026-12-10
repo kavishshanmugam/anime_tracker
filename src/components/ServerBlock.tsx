@@ -171,7 +171,7 @@ export default function ServerBlock({ anime, onEpisodes }: { anime: Anime; onEpi
               {seasonList}
               {kind === 'anime' && (plan.entrySeason != null
                 ? <p className="text-xs text-text-3">This entry is {seasonName(plan.entrySeason).toLowerCase()} of the series on the server. The other seasons belong to other entries of your list — tick them only if you want them too.</p>
-                : <p className="text-xs text-status-onhold">Senpai could not tell which season of the series this entry is — pick the season(s) to get.</p>)}
+                : <p className="text-xs text-status-onhold">Home Media could not tell which season of the series this entry is — pick the season(s) to get.</p>)}
               {plan.releasing && (
                 <label className="flex items-center gap-1.5 text-xs text-text-1">
                   <input type="checkbox" className="h-3.5 w-3.5 accent-accent" checked={future} disabled={busy} onChange={e => setFuture(e.target.checked)} />
@@ -235,7 +235,7 @@ export default function ServerBlock({ anime, onEpisodes }: { anime: Anime; onEpi
               </p>
             )}
             {removal.downloading && <p className="text-xs font-semibold text-status-onhold">A download of this title is in progress — when it finishes it will be imported again. Remove it from the queue in {name} if you do not want that.</p>}
-            <p className="text-xs text-text-3">Your Senpai list, progress and history are not changed.</p>
+            <p className="text-xs text-text-3">Your Home Media list, progress and history are not changed.</p>
           </>)}
           <div className="flex gap-2">
             <button ref={cancel} onClick={() => setPanel(null)} disabled={busy} className={quiet}>Cancel</button>

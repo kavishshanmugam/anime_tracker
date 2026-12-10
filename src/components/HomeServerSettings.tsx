@@ -7,7 +7,7 @@ import type { ElectronAPI, PlayCaps,ServerCleanSettings, ServerCleanView, Server
 const INFO: Record<ServerName, { name: string; example: string; does: string; key: string }> = {
   sonarr: { name: 'Sonarr', example: 'http://192.168.1.50:8989', does: 'TV shows and anime: keeps a list of what you want and gets the episodes.', key: 'In Sonarr: Settings → General → API Key.' },
   radarr: { name: 'Radarr', example: 'http://192.168.1.50:7878', does: 'Movies: keeps a list of what you want and gets them.', key: 'In Radarr: Settings → General → API Key.' },
-  jellyfin: { name: 'Jellyfin', example: 'http://192.168.1.50:8096', does: 'Plays the files: titles that are in its libraries get a Watch button in Senpai and play here, from your own server.', key: 'In Jellyfin: Dashboard → API Keys → New API Key.' },
+  jellyfin: { name: 'Jellyfin', example: 'http://192.168.1.50:8096', does: 'Plays the files: titles that are in its libraries get a Watch button in Home Media and play here, from your own server.', key: 'In Jellyfin: Dashboard → API Keys → New API Key.' },
 }
 const SERVICES: ServerName[] = ['sonarr', 'radarr', 'jellyfin']
 
@@ -32,7 +32,7 @@ function Box({ name, note, dot }: { name: string; note: string; dot?: keyof type
 }
 const Arrow = ({ label }: { label?: string }) => <span className="flex shrink-0 flex-col items-center text-[10px] leading-tight text-text-3"><span>{label}</span><span aria-hidden className="text-base text-text-2">→</span></span>
 
-/** Settings → Home server: connect Senpai to Sonarr, Radarr and Jellyfin on your own network. */
+/** Settings → Home server: connect Home Media to Sonarr, Radarr and Jellyfin on your own network. */
 export default function HomeServerSettings() {
   const [config, setConfig] = useState<ServerConfigView | null>(null)
   const [live, setLive] = useState<Partial<Record<ServerName, Live>>>({})
@@ -64,19 +64,19 @@ export default function HomeServerSettings() {
       <section className="space-y-3">
         <h2 className="font-display text-base font-semibold text-text-1">Home server</h2>
         <p className="text-sm text-text-3">
-          If you run Sonarr, Radarr and Jellyfin on a computer at home, Senpai can show what is on it and ask it for new titles.
-          Nothing is contacted until you save an address here. Which download app is used and where it searches is set up on the server, not in Senpai.
+          If you run Sonarr, Radarr and Jellyfin on a computer at home, Home Media can show what is on it and ask it for new titles.
+          Nothing is contacted until you save an address here. Which download app is used and where it searches is set up on the server, not in Home Media.
         </p>
         {/* The boxes share the row's width (their notes wrap inside them) and the row wraps when it gets too narrow: no sideways scrolling. */}
         <div className="space-y-2 rounded-card border border-border bg-bg-0 p-3">
           <div className="flex flex-wrap items-center gap-2">
-            <Box name="Senpai" note="your lists" />
+            <Box name="Home Media" note="your lists" />
             <Arrow label="information" />
             <Box name="AniList" note="anime details" />
             <Box name="TMDB" note="movie and TV details" dot={tmdb ? 'ok' : 'unset'} />
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Box name="Senpai" note="your lists" />
+            <Box name="Home Media" note="your lists" />
             <Arrow label="requests" />
             <div className="flex min-w-[5.5rem] max-w-[11rem] flex-1 flex-col gap-2">
               <Box name="Sonarr" note="TV and anime" dot={dotOf(live.sonarr)} />
@@ -90,7 +90,7 @@ export default function HomeServerSettings() {
             <Box name="Jellyfin" note="playback" dot={dotOf(live.jellyfin)} />
           </div>
           <p className="text-xs text-text-3">
-            Titles that are in Jellyfin play inside Senpai, with your progress kept in both.
+            Titles that are in Jellyfin play inside Home Media, with your progress kept in both.
             {jf && <> Jellyfin has {jf.counts.movies} movies and {jf.counts.series} shows ({jf.counts.episodes} episodes) in {jf.libraries.length} {jf.libraries.length === 1 ? 'library' : 'libraries'}{jf.libraries.length ? `: ${jf.libraries.map(l => l.name).join(', ')}` : ''}.</>}
           </p>
         </div>
@@ -123,7 +123,7 @@ function AutoClean() {
       <div>
         <h2 className="font-display text-base font-semibold text-text-1">Disk space</h2>
         <p className="text-xs text-text-3">
-          How big the files are (quality, size limits) is set in Sonarr / Radarr. Senpai can make room by deleting what you have finished watching — from the server only, never from your list.
+          How big the files are (quality, size limits) is set in Sonarr / Radarr. Home Media can make room by deleting what you have finished watching — from the server only, never from your list.
         </p>
       </div>
       <label className="flex items-center gap-2 text-sm text-text-1">
@@ -135,7 +135,7 @@ function AutoClean() {
       {s.on && view.nextRun && <p className="text-xs text-text-3">Nothing is removed before {new Date(view.nextRun).toLocaleString()}.</p>}
       {confirming && (
         <div role="alertdialog" aria-label="Turn on automatic removal?" className="space-y-2 rounded-card border border-status-dropped p-3 text-xs">
-          <p className="font-semibold text-text-1">Turn on automatic removal? Senpai will delete files from your server for good, without asking each time.</p>
+          <p className="font-semibold text-text-1">Turn on automatic removal? Home Media will delete files from your server for good, without asking each time.</p>
           <p className="text-text-2">The first removal is at least 24 hours from now. As things are, it would then remove:</p>
           {view.preview.length
             ? <ul className="space-y-0.5 text-text-1">{view.preview.map((p, i) => <li key={i}>{p.title} — {p.what}{p.size ? `, ${fmtBytes(p.size)}` : ''}</li>)}</ul>
@@ -160,7 +160,7 @@ function AutoClean() {
       </div>
       <p className="text-xs text-text-3">
         Removed: a movie you completed, and a season your progress is past and of which you watched every episode, once the last watch is that many days old. Never: a title you are watching again,
-        the latest season of a show that has not ended, anything still downloading, anything Senpai is not sure it matched, and never more than {view.batch} per day. The files are deleted for good;
+        the latest season of a show that has not ended, anything still downloading, anything Home Media is not sure it matched, and never more than {view.batch} per day. The files are deleted for good;
         you are told what was removed. It pauses when a server address changes, and waits a day after a backup is restored.
       </p>
       <div className="space-y-1 border-t border-border pt-3 text-xs">
@@ -316,7 +316,7 @@ function ServiceCard({ service, view, live, onChange, onTest }: {
 
       {service !== 'jellyfin' && connected && view && (
         <div className="space-y-2 border-t border-border pt-3">
-          <p className="text-xs text-text-3">Where titles you request from Senpai go:</p>
+          <p className="text-xs text-text-3">Where titles you request from Home Media go:</p>
           <div className="grid gap-3 sm:grid-cols-3">
             {folder(service === 'sonarr' ? 'Folder for TV shows' : 'Folder for movies', 'root')}
             {service === 'sonarr' && folder('Folder for anime', 'rootAnime')}

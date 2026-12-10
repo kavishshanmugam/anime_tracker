@@ -93,13 +93,13 @@ export default function Wrapped() {
       {header}
 
       <p className="text-xs text-text-3">
-        Episodes, hours, busiest month and day, streak and binge only count episodes you watched or marked in Senpai.
+        Episodes, hours, busiest month and day, streak and binge only count episodes you watched or marked in Home Media.
         Lists imported from MyAnimeList or AniList have no per-episode history, so they only add start and finish dates
         {w.completedWithoutLog > 0 && <> — {w.completedWithoutLog} of the {w.completed.length} shows completed in {year} have no episode log</>}.
       </p>
 
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-        <Card label="Episodes logged in Senpai" value={w.episodes.toLocaleString()} />
+        <Card label="Episodes logged in Home Media" value={w.episodes.toLocaleString()} />
         <Card label="Hours (logged episodes)" value={w.hours.toLocaleString()} />
         <Card label="Shows completed" value={w.completed.length} />
         <Card label="Longest streak" value={`${w.longestStreak} day${w.longestStreak !== 1 ? 's' : ''}`} />

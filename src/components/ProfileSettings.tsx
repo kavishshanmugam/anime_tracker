@@ -115,7 +115,7 @@ export default function ProfileSettings() {
 
     <section className="space-y-3">
       <h2 className="font-display text-base font-semibold text-text-1">App</h2>
-      <Row title="Open on" hint="The page you see when Senpai starts.">
+      <Row title="Open on" hint="The page you see when Home Media starts.">
         <button className={seg(profile.startPage === 'home')} onClick={() => saveProfile({ startPage: 'home' })}>Home</button>
         <button className={seg(profile.startPage === 'library')} onClick={() => saveProfile({ startPage: 'library' })}>My List</button>
       </Row>

@@ -11,7 +11,7 @@ const INFO = {
     devUrl: 'https://anilist.co/settings/developer',
     steps: (redirect: string) => [
       'Open AniList → Settings → Developer, and click "Create New Client".',
-      'Name it "Senpai" and set the Redirect URL to exactly:',
+      'Name it "Home Media" and set the Redirect URL to exactly:',
       redirect,
       'Save, then copy the Client ID (a number) and paste it below.',
     ],
@@ -101,7 +101,7 @@ function AccountCard({ service, view, redirect, onChange }: {
       {view?.connected ? (
         <>
           <p className="text-xs text-text-3">
-            Changes you make in Senpai (status, progress, score, dates) are sent to {info.name} automatically. Changes you make
+            Changes you make in Home Media (status, progress, score, dates) are sent to {info.name} automatically. Changes you make
             on {info.name} come in only when you check for them below. Last sync: {ago(view.lastSync)}
             {view.lastError && <span className="text-status-dropped"> · last error: {view.lastError}</span>}
           </p>
@@ -116,7 +116,7 @@ function AccountCard({ service, view, redirect, onChange }: {
                 <b>{preview.updates}</b> would update here · <b>{preview.additions}</b> new {preview.additions === 1 ? 'show' : 'shows'} ·{' '}
                 <b>{preview.pushes}</b> would be sent to {info.name}
                 <span className="text-text-3"> · {preview.unchanged} already match{preview.links ? ` · ${preview.links} get a missing AniList / MyAnimeList id saved` : ''}</span>
-                {preview.siteAhead > 0 && <span className="text-status-onhold"> · {preview.siteAhead} of the updates: {info.name} was ahead although Senpai's copy is newer</span>}
+                {preview.siteAhead > 0 && <span className="text-status-onhold"> · {preview.siteAhead} of the updates: {info.name} was ahead although Home Media's copy is newer</span>}
               </p>
               {preview.notes.length > 0 && (
                 <ul className="list-disc space-y-0.5 pl-5 text-xs text-status-onhold">{preview.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
@@ -134,7 +134,7 @@ function AccountCard({ service, view, redirect, onChange }: {
                 </ul>
               )}
               <p className="text-xs text-text-3">
-                Applying reads your {info.name} list again, backs up Senpai's database, then makes these changes
+                Applying reads your {info.name} list again, backs up Home Media's database, then makes these changes
                 {preview.pushes > 0 && ` (sending continues in the background, about a second per show)`}. Nothing is ever removed from your list.
               </p>
               <div className="flex gap-2">
@@ -247,7 +247,7 @@ export default function AccountsSettings() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-text-3">
-        Connect your accounts and Senpai keeps them up to date: every episode you watch, status change, rating and finish date is
+        Connect your accounts and Home Media keeps them up to date: every episode you watch, status change, rating and finish date is
         sent as you go. Changes made on the sites are brought in when you ask, after showing you what would change. Sign-in happens on the official AniList / MyAnimeList page; your login token is stored encrypted on this PC.
       </p>
       <AccountCard service="anilist" view={st.anilist} redirect={st.anilistRedirect} onChange={setSt} />

@@ -4,7 +4,7 @@
 export type Service = 'anilist' | 'mal'
 export type MyStatus = 'watching' | 'completed' | 'plan_to_watch' | 'on_hold' | 'dropped'
 
-/** The fields both sides share, in Senpai's terms. score 0 = not scored, rewatch 0 = never rewatched, null date = not set. */
+/** The fields both sides share, in Home Media's terms. score 0 = not scored, rewatch 0 = never rewatched, null date = not set. */
 export interface SyncFields {
   status: MyStatus
   progress: number
@@ -45,7 +45,7 @@ export interface MergePlan {
   /** On the site, not in the library. */
   newLocal: RemoteEntry[]
   /**
-   * Matched shows whose other-service id the site knows and Senpai does not yet (AniList entries carry the MAL id):
+   * Matched shows whose other-service id the site knows and Home Media does not yet (AniList entries carry the MAL id):
    * record it, so pushes reach that service and its own pull matches the show instead of offering a duplicate.
    */
   toLink: ({ anime_id: number; title: string } & IdFill)[]
@@ -60,7 +60,7 @@ const STATUSES: MyStatus[] = ['watching', 'completed', 'plan_to_watch', 'on_hold
 export const AL_STATUS: Record<string, string> = { watching: 'CURRENT', completed: 'COMPLETED', plan_to_watch: 'PLANNING', on_hold: 'PAUSED', dropped: 'DROPPED' }
 export const MAL_STATUS: Record<string, string> = { watching: 'watching', completed: 'completed', plan_to_watch: 'plan_to_watch', on_hold: 'on_hold', dropped: 'dropped' }
 const FROM_AL: Record<string, MyStatus> = { CURRENT: 'watching', REPEATING: 'watching', COMPLETED: 'completed', PLANNING: 'plan_to_watch', PAUSED: 'on_hold', DROPPED: 'dropped' }
-/** Senpai has no "rewatching" status: it is Watching with a rewatch count. */
+/** Home Media has no "rewatching" status: it is Watching with a rewatch count. */
 export const isRewatching = (e: { my_status: string; rewatch_count?: number | null }) => (e.rewatch_count ?? 0) > 0 && e.my_status === 'watching'
 export const toAniListStatus = (e: { my_status: string; rewatch_count?: number | null }) => isRewatching(e) ? 'REPEATING' : AL_STATUS[e.my_status] ?? 'PLANNING'
 /** 'YYYY-MM-DD' → AniList FuzzyDateInput. */
@@ -110,7 +110,7 @@ export function fromAniList(raw: any): RemoteEntry | null {
   if (!status || !int(raw.mediaId, 1, MAX_ID) || !int(progress, 0, MAX_EP) || !int(repeat, 0, MAX_REWATCH)) return null
   if (typeof score !== 'number' || !(score >= 0 && score <= 10)) return null
   if (malId !== null && !int(malId, 1, MAX_ID)) return null
-  // ponytail: a partial date (year only, year + month) counts as "not set"; Senpai stores whole days.
+  // ponytail: a partial date (year only, year + month) counts as "not set"; Home Media stores whole days.
   const date = (f: any) => f == null ? null : typeof f !== 'object' ? undefined
     : f.year == null || f.month == null || f.day == null ? null : day(f.year, f.month, f.day) ?? undefined
   const started_at = date(raw.startedAt), finished_at = date(raw.completedAt)
@@ -118,7 +118,7 @@ export function fromAniList(raw: any): RemoteEntry | null {
   if (raw.updatedAt != null && !int(raw.updatedAt, 0, 4_102_444_800)) return null // seconds, before 2100
   return {
     anilistId: raw.mediaId, malId, title: title(raw.media?.title?.english, raw.media?.title?.romaji) || `AniList #${raw.mediaId}`,
-    // Score is asked for as POINT_10; an account on another scale gets it converted by AniList, rounded here to Senpai's whole 1-10.
+    // Score is asked for as POINT_10; an account on another scale gets it converted by AniList, rounded here to Home Media's whole 1-10.
     status, progress, score: Math.round(score), started_at, finished_at,
     rewatch: raw.status === 'REPEATING' ? Math.max(repeat, 1) : repeat,
     updatedAt: raw.updatedAt ? raw.updatedAt * 1000 : null,
@@ -139,7 +139,7 @@ export function fromMal(raw: any): RemoteEntry | null {
   const updatedAt = ls.updated_at == null ? null : parseIsoTime(ls.updated_at)
   if (ls.updated_at != null && updatedAt === null) return null
   // Rewatching: the reference says MAL "treats the anime as 'watching'" then, but not which status the API returns (its
-  // website keeps such entries under Completed). Either shape is read as Senpai's rewatching: Watching + a rewatch count.
+  // website keeps such entries under Completed). Either shape is read as Home Media's rewatching: Watching + a rewatch count.
   return {
     anilistId: null, malId: raw.node.id, title: title(raw.node.title) || `MAL #${raw.node.id}`,
     status: rewatching ? 'watching' : status, progress, score, started_at, finished_at,
@@ -280,7 +280,7 @@ export function mergePlan(service: Service, locals: LocalEntry[], remotes: Remot
     }
     // The site is never sent lower progress, and never moved away from Completed, just because the copy here was touched
     // later (a freshly imported old list is "newer" than everything): the site's higher progress / Completed is taken here.
-    // ponytail: no exceptions — rolling progress back (or un-completing) on purpose in Senpai will not reach the site through
+    // ponytail: no exceptions — rolling progress back (or un-completing) on purpose in Home Media will not reach the site through
     // a pull; change it on the site. Upgrade path: a per-field "changed by the user at" time instead of one row timestamp.
     if (!remoteWins && (R.progress > L.progress || (R.status === 'completed' && L.status !== 'completed'))) {
       M.progress = Math.max(L.progress, R.progress)
@@ -297,11 +297,11 @@ export function mergePlan(service: Service, locals: LocalEntry[], remotes: Remot
     if (there.length) plan.toPush.push({ anime_id: l.anime_id, title: l.title, changes: there })
   }
 
-  if (plan.siteAhead) plan.notes.push(`${plan.siteAhead} show${plan.siteAhead === 1 ? '' : 's'}: ${site} was ahead (more episodes, or Completed) although the copy in Senpai was changed later — ${site}'s progress / Completed is kept. To go back on purpose, change it on ${site}.`)
+  if (plan.siteAhead) plan.notes.push(`${plan.siteAhead} show${plan.siteAhead === 1 ? '' : 's'}: ${site} was ahead (more episodes, or Completed) although the copy in Home Media was changed later — ${site}'s progress / Completed is kept. To go back on purpose, change it on ${site}.`)
 
   if (undecided) plan.notes.push(`${undecided} show${undecided === 1 ? ' differs' : 's differ'} but ${undecided === 1 ? 'has' : 'have'} no usable "last changed" time — left alone on both sides`)
   const onlyHere = locals.length - matched.size
-  if (onlyHere > 0) plan.notes.push(`${onlyHere} show${onlyHere === 1 ? ' is' : 's are'} in Senpai but not on ${site} — left as ${onlyHere === 1 ? 'it is' : 'they are'} ("Sync whole library now" sends them)`)
+  if (onlyHere > 0) plan.notes.push(`${onlyHere} show${onlyHere === 1 ? ' is' : 's are'} in Home Media but not on ${site} — left as ${onlyHere === 1 ? 'it is' : 'they are'} ("Sync whole library now" sends them)`)
   return plan
 }
 

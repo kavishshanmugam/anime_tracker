@@ -901,7 +901,7 @@ function WatchPlayer() {
               <div className="space-y-2 rounded-card border border-accent/30 bg-accent/5 p-3">
                 <p className="text-sm text-text-2">
                   Found this episode (or show) on another site? Paste the link. It's safety-checked first, then played here,
-                  and Senpai learns the site so future episodes load automatically.
+                  and Home Media learns the site so future episodes load automatically.
                 </p>
                 <div className="flex gap-2">
                   <input autoFocus value={linkValue} onChange={e => setLinkValue(e.target.value)}

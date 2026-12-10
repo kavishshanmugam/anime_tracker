@@ -229,14 +229,14 @@ export function createTmdb(deps: { fetch: FetchLike; key: () => string | null; n
     if (res.status === 429) throw new TmdbError('rate-limit', 'TMDB is rate-limiting requests — try again in a moment')
     if (!res.ok) throw new TmdbError('network', `TMDB HTTP ${res.status}`)
     const data = await res.json().catch(() => null)
-    if (!data || typeof data !== 'object') throw new TmdbError('bad-response', 'TMDB sent an answer Senpai does not understand')
+    if (!data || typeof data !== 'object') throw new TmdbError('bad-response', 'TMDB sent an answer Home Media does not understand')
     if (cache.size >= 300) cache.delete(cache.keys().next().value!)
     cache.set(id, { at: now(), data })
     return data
   }
 
   const list = (data: any, type?: TmdbType) => {
-    if (!Array.isArray(data.results)) throw new TmdbError('bad-response', 'TMDB sent an answer Senpai does not understand')
+    if (!Array.isArray(data.results)) throw new TmdbError('bad-response', 'TMDB sent an answer Home Media does not understand')
     const items = (data.results as unknown[]).slice(0, 40).map(r => mapListItem(r, type)).filter((r): r is TmdbRow => !!r)
     return { items, hasNext: (int(data.page, 1, 500) ?? 1) < Math.min(int(data.total_pages, 0, 1_000_000) ?? 0, 500) }
   }
@@ -254,12 +254,12 @@ export function createTmdb(deps: { fetch: FetchLike; key: () => string | null; n
     },
     movie: async (id: number) => {
       const m = mapMovie(await get(`/movie/${id}`))
-      if (!m) throw new TmdbError('bad-response', 'TMDB sent a movie Senpai cannot use')
+      if (!m) throw new TmdbError('bad-response', 'TMDB sent a movie Home Media cannot use')
       return m
     },
     tv: async (id: number) => {
       const t = mapTv(await get(`/tv/${id}`))
-      if (!t) throw new TmdbError('bad-response', 'TMDB sent a show Senpai cannot use')
+      if (!t) throw new TmdbError('bad-response', 'TMDB sent a show Home Media cannot use')
       return t
     },
     season: async (id: number, season: number) => mapSeason(await get(`/tv/${id}/season/${season}`), season),

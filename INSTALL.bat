@@ -1,8 +1,8 @@
 @echo off
-title Senpai - Installer Builder
+title Home Media - Installer Builder
 echo.
 echo ========================================
-echo   Senpai - Anime Tracker Installer
+echo   Home Media - Installer (movies, TV and anime)
 echo ========================================
 echo.
 
@@ -60,7 +60,7 @@ for %%f in (release\*.exe) do (
     echo   Copy %%f to that PC and double-click it.
     echo   No Node.js or anything else needed on that PC.
     echo.
-    echo After installing, Senpai appears in the Start Menu.
+    echo After installing, Home Media appears in the Start Menu.
     echo Uninstall from Windows Settings ^> Apps like normal.
     echo.
     start "" "%%f"

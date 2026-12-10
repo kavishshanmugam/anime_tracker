@@ -13,7 +13,7 @@ export function screenshotFileName(show: unknown, ep: unknown, seconds: unknown)
   const clean = strip(strip(String(show ?? '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ')).slice(0, 80))
   const e = Math.max(0, Math.floor(Number(ep) || 0))
   const s = Math.max(0, Math.floor(Number(seconds) || 0))
-  return `${clean || 'Senpai'} - E${e} - ${String(Math.floor(s / 60)).padStart(2, '0')}.${String(s % 60).padStart(2, '0')}.png`
+  return `${clean || 'Home Media'} - E${e} - ${String(Math.floor(s / 60)).padStart(2, '0')}.${String(s % 60).padStart(2, '0')}.png`
 }
 
 /** Decode a `data:image/png;base64,…` URL. Null unless it really is a PNG within the size cap. */

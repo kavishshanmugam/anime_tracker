@@ -107,7 +107,7 @@ export default function Onboarding({ onSkip }: { onSkip?: () => void }) {
 
         {step === 0 && (
           <div className="text-center space-y-6">
-            <h1 className="font-display text-3xl font-bold text-text-1">Welcome to Senpai</h1>
+            <h1 className="font-display text-3xl font-bold text-text-1">Welcome to Home Media</h1>
             <p className="text-text-2">Let's set up your anime library.</p>
             <div className="space-y-1.5 text-left">
               <label htmlFor="onboarding-name" className="text-xs font-semibold uppercase tracking-wide text-text-3">What should we call you? <span className="font-normal normal-case">(optional)</span></label>

@@ -9,6 +9,7 @@ import { progressAfterWatching } from '../src/lib/progress'
 import { dayKey, parseDay, streaks, wrapped, parseGenres, type WrappedShow, type WrappedRows } from '../src/lib/stats'
 import { ACTIONS, continueActions, filterActions, moveIndex } from '../src/lib/palette'
 import { NAV } from '../src/lib/nav'
+import { pickUserData } from '../electron/user-data'
 import type { AnimeWithEntry } from '../src/types'
 
 let passed = 0, failed = 0
@@ -304,6 +305,61 @@ test('moveIndex: clamps to the list, and stays 0 when the list is empty', () => 
   assert.equal(moveIndex(0, 1, 0), 0); assert.equal(moveIndex(0, -1, 0), 0) // was -1 → Enter ran "undefined"
   assert.equal(moveIndex(5, 1, 2), 1) // list shrank under the selection
 })
+
+console.log('\n[Renamed to Home Media: user data copied once]')
+{
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'home-media-userdata-test-'))
+  const oldDir = path.join(root, 'senpai'), newDir = path.join(root, 'Home Media'), quiet = () => {}
+  const seedOld = () => {
+    fs.rmSync(oldDir, { recursive: true, force: true }); fs.rmSync(newDir, { recursive: true, force: true })
+    fs.mkdirSync(path.join(oldDir, 'backups'), { recursive: true })
+    fs.writeFileSync(path.join(oldDir, 'senpai.db'), 'DB'); fs.writeFileSync(path.join(oldDir, 'Local State'), '{"os_crypt":{}}')
+    fs.writeFileSync(path.join(oldDir, 'backups', 'senpai-1.db'), 'B1'); fs.writeFileSync(path.join(oldDir, 'lockfile'), '')
+  }
+  test('old folder, no new one: everything is copied (not the lock file), the old folder stays as it was', () => {
+    seedOld()
+    assert.equal(pickUserData(oldDir, newDir, fs, quiet), newDir)
+    assert.equal(fs.readFileSync(path.join(newDir, 'senpai.db'), 'utf8'), 'DB')
+    assert.equal(fs.readFileSync(path.join(newDir, 'Local State'), 'utf8'), '{"os_crypt":{}}') // the key to the saved API keys
+    assert.equal(fs.readFileSync(path.join(newDir, 'backups', 'senpai-1.db'), 'utf8'), 'B1')
+    assert.equal(fs.existsSync(path.join(newDir, 'lockfile')), false)
+    assert.deepEqual(fs.readdirSync(oldDir).sort(), ['Local State', 'backups', 'lockfile', 'senpai.db'])
+    assert.equal(fs.existsSync(`${newDir}.copying`), false)
+  })
+  test('the new folder exists: never copied over (later changes in Senpai do not overwrite it)', () => {
+    fs.writeFileSync(path.join(newDir, 'senpai.db'), 'NEWER'); fs.writeFileSync(path.join(oldDir, 'senpai.db'), 'OLD')
+    let copies = 0
+    assert.equal(pickUserData(oldDir, newDir, { ...fs, cpSync: () => { copies++ } } as any, quiet), newDir)
+    assert.equal(copies, 0)
+    assert.equal(fs.readFileSync(path.join(newDir, 'senpai.db'), 'utf8'), 'NEWER')
+  })
+  test('no old folder (a new user): the new folder, nothing copied', () => {
+    fs.rmSync(root, { recursive: true, force: true }); fs.mkdirSync(root)
+    assert.equal(pickUserData(oldDir, newDir, fs, quiet), newDir)
+    assert.equal(fs.existsSync(newDir), false) // Electron creates it on first use
+  })
+  test('a copy cut short: no new folder, the old one is used in place this time, the next start copies again', () => {
+    seedOld()
+    const failing = { ...fs, cpSync: (from: string, to: string) => { fs.mkdirSync(to); fs.writeFileSync(path.join(to, 'half'), ''); throw new Error('EBUSY: file in use') } }
+    const said: string[] = []
+    assert.equal(pickUserData(oldDir, newDir, failing as any, m => said.push(m)), oldDir)
+    assert.equal(fs.existsSync(newDir), false)
+    assert.equal(fs.existsSync(`${newDir}.copying`), false)
+    assert.match(said[0], /could not copy.*EBUSY/)
+    // A leftover from a crash during the copy is replaced, not merged into.
+    fs.mkdirSync(`${newDir}.copying`); fs.writeFileSync(path.join(`${newDir}.copying`, 'stale'), '')
+    assert.equal(pickUserData(oldDir, newDir, fs, quiet), newDir)
+    assert.equal(fs.existsSync(path.join(newDir, 'stale')), false)
+    assert.equal(fs.readFileSync(path.join(newDir, 'senpai.db'), 'utf8'), 'DB')
+  })
+  test('the rename into place fails: the old folder is used, nothing half-made is left', () => {
+    seedOld()
+    assert.equal(pickUserData(oldDir, newDir, { ...fs, renameSync: () => { throw new Error('EPERM') } } as any, quiet), oldDir)
+    assert.equal(fs.existsSync(newDir), false)
+    assert.equal(fs.existsSync(`${newDir}.copying`), false)
+  })
+  fs.rmSync(root, { recursive: true, force: true })
+}
 
 async function downloadTests() {
   const atest = async (name: string, fn: () => Promise<void>) => {

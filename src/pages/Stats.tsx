@@ -189,7 +189,7 @@ export default function Stats() {
         <section>
           <div className="mb-3 flex flex-wrap items-baseline gap-x-6 gap-y-1">
             <h2 className="font-display text-base font-semibold text-text-1">Watch Activity</h2>
-            <p className="text-xs text-text-3" title="Days in a row with at least one episode watched or marked in Senpai. Today still counts as part of the streak until the day ends.">
+            <p className="text-xs text-text-3" title="Days in a row with at least one episode watched or marked in Home Media. Today still counts as part of the streak until the day ends.">
               Current streak <span className="font-mono text-sm font-bold text-text-1">{days(streak.current)}</span>
               <span className="mx-2">·</span>
               Longest <span className="font-mono text-sm font-bold text-text-1">{days(streak.longest)}</span>

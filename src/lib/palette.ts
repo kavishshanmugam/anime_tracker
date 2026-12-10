@@ -23,7 +23,7 @@ export async function exportBackup(toast: (message: string) => void): Promise<vo
   if (!window.api) return
   try {
     const data = await window.api.db.exportData()
-    const path = await window.api.fs.selectSavePath('senpai-backup.json')
+    const path = await window.api.fs.selectSavePath('home-media-backup.json')
     if (!path) return
     await window.api.fs.writeFile(path, data)
     await window.api.db.setAppState('last_export', new Date().toISOString())

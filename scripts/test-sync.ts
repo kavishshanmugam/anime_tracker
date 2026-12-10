@@ -237,7 +237,7 @@ test('remote-only entry is proposed as an addition', () => {
 test('missing remotely never deletes or changes anything here', () => {
   const p = mergePlan('anilist', [local(), local({ anime_id: 2, anilist_id: 101, mal_id: 201, title: 'Only here' })], [remote()])
   assert.deepEqual([p.toApplyLocally.length, p.toPush.length, p.newLocal.length, p.unchanged], [0, 0, 0, 1])
-  assert.match(p.notes[0], /1 show is in Senpai but not on AniList/)
+  assert.match(p.notes[0], /1 show is in Home Media but not on AniList/)
   assert.equal(mergePlan('mal', [local()], []).toApplyLocally.length, 0)
 })
 test('matching uses the service\'s own id: AniList id for AniList, MAL id for MAL', () => {
