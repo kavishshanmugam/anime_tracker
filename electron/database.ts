@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS anime (
   media_type TEXT NOT NULL DEFAULT 'anime',
   tmdb_id INTEGER,
   tvdb_id INTEGER,
-  tvdb_season INTEGER
+  tvdb_season INTEGER,
+  original_language TEXT
 );
 
 CREATE TABLE IF NOT EXISTS library_entry (
@@ -184,6 +185,8 @@ function migrate(): void {
   // AniList lists each season of an anime as its own entry, TVDB has one series for all of them.
   if (!cols.has('tvdb_id')) db.run('ALTER TABLE anime ADD COLUMN tvdb_id INTEGER')
   if (!cols.has('tvdb_season')) db.run('ALTER TABLE anime ADD COLUMN tvdb_season INTEGER')
+  // TMDB's original language of a movie / TV show ('ta' = Tamil): which root folder a request goes to, which audio plays first.
+  if (!cols.has('original_language')) db.run('ALTER TABLE anime ADD COLUMN original_language TEXT')
   // A TMDB movie and a TMDB show can share a number, so the id is unique per type.
   db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_anime_tmdb ON anime(media_type, tmdb_id) WHERE tmdb_id IS NOT NULL')
 }
@@ -216,7 +219,7 @@ const ANIME_COLS = [
   'cover_url', 'banner_url', 'cover_accent', 'episodes_total',
   'airing_status', 'season', 'season_year', 'studio', 'genres',
   'tags', 'synopsis', 'mean_score', 'format', 'source', 'duration',
-  'relations', 'external_links', 'media_type', 'tmdb_id',
+  'relations', 'external_links', 'media_type', 'tmdb_id', 'original_language',
 ] as const
 
 /**

@@ -11,7 +11,7 @@ import initSqlJs from 'sql.js'
 import { getAnimeRow, getAppState, initDatabase, registerAllHandlers, setAppState, setTvdbId } from '../electron/database'
 import {
   MAX_BYTES, ServerError, checkAddress, createServers, loadConfig, mapAniZip, mapEpisodes, mapMovieItem, mapQueue, mapSeries, movieStatus, ownedEpisodes,
-  publicConfig, registerServerHandlers, saveService, seriesStatus, tvdbFor, validationMessage, type ServerConfig,
+  publicConfig, registerServerHandlers, rootFor, saveService, seriesStatus, tvdbFor, validationMessage, type ServerConfig,
 } from '../electron/home-server'
 import { createTmdb } from '../electron/tmdb'
 import { queueLabel, serverLabel, timeLeft } from '../src/lib/server'
@@ -518,7 +518,7 @@ async function database() {
     assert.equal(saveService(cfg, 'sonarr', { url: 'http://192.168.1.50:8989', key: 'with "quotes" and\nnewline 0123456789' }).ok, false)
     assert.deepEqual(loadConfig(), {})
     assert.equal(saveService(cfg, 'sonarr', { url: 'http://192.168.1.50:8989/', key: ` ${KEY} ` }).ok, true)
-    assert.deepEqual(loadConfig().sonarr, { url: 'http://192.168.1.50:8989', key: KEY, outside: false, root: undefined, rootAnime: undefined, profile: undefined, profileName: undefined })
+    assert.deepEqual(loadConfig().sonarr, { url: 'http://192.168.1.50:8989', key: KEY, outside: false, root: undefined, rootAnime: undefined, rootTamil: undefined, profile: undefined, profileName: undefined })
     assert.equal(saveService(cfg, 'sonarr', { url: 'http://192.168.1.50:8989', key: '' }).ok, true) // same address: the saved key stays
     assert.equal(loadConfig().sonarr!.key, KEY)
     const moved = saveService(cfg, 'sonarr', { url: 'http://192.168.1.99:8989', key: '' })
@@ -532,7 +532,7 @@ async function database() {
   })
   await test('the renderer\'s view of the settings has no key in it; the saved blob cannot be read or written through the general settings channel', () => {
     const view = publicConfig(loadConfig())
-    assert.deepEqual(view.sonarr, { url: 'http://192.168.1.50:8989', outside: false, root: undefined, rootAnime: undefined, profile: undefined, profileName: undefined, hasKey: true })
+    assert.deepEqual(view.sonarr, { url: 'http://192.168.1.50:8989', outside: false, root: undefined, rootAnime: undefined, rootTamil: undefined, profile: undefined, profileName: undefined, hasKey: true })
     assert.ok(!JSON.stringify(view).includes(KEY) && !JSON.stringify(view).includes(KEY2))
     assert.ok(getAppState('home_server')!.includes('192.168.1.50'))
     assert.equal(call('db:getAppState', 'home_server'), null)
@@ -743,6 +743,30 @@ async function database() {
     routes['POST /api/v3/movie'] = new Response(JSON.stringify([{ propertyName: 'RootFolderPath', errorMessage: 'Folder /movies is not writable by user abc' }]), { status: 400 })
     const refused = await ipc('server:request', movie2)
     assert.deepEqual([refused.ok, refused.reason, refused.message], [false, 'rejected', 'Folder /movies is not writable by user abc'])
+  })
+  await test('Tamil: a Tamil movie / show goes to the Tamil folder when one is picked, everything else as before', async () => {
+    const tamilMovie = call('db:upsertAnime', { media_type: 'movie', tmdb_id: 1000001, title: 'Vikram', title_jp: 'விக்ரம்', original_language: 'ta', episodes_total: 1, airing_status: 'FINISHED' })
+    const tamilTv = call('db:upsertAnime', { media_type: 'tv', tmdb_id: 1000002, title: 'Suzhal', original_language: 'ta', episodes_total: 8, airing_status: 'FINISHED' })
+    assert.equal(getAnimeRow(tamilMovie).original_language, 'ta')
+    routes['GET /api/v3/movie/lookup/tmdb'] = ({ url }: any) => ({ ...MOVIE_LOOKUP, tmdbId: Number(url.searchParams.get('tmdbId')) })
+    routes['POST /api/v3/movie'] = ({ body }: any) => ({ ...body, id: 77 })
+    const posted = () => stub.calls.filter(c => c.method === 'POST').at(-1)!.body.rootFolderPath
+    // No Tamil folder picked: the normal one.
+    await ipc('server:setOptions', 'radarr', { root: '/movies', profile: 6, profileName: 'HD' })
+    assert.equal((await ipc('server:request', tamilMovie)).ok, true); assert.equal(posted(), '/movies')
+    const view = await ipc('server:setOptions', 'radarr', { root: '/movies', rootTamil: '/tamil', profile: 6, profileName: 'HD' })
+    assert.equal(view.radarr.rootTamil, '/tamil')
+    assert.equal((await ipc('server:request', tamilMovie)).ok, true); assert.equal(posted(), '/tamil')
+    assert.equal((await ipc('server:request', movie2)).ok, true); assert.equal(posted(), '/movies') // not Tamil
+    await ipc('server:setOptions', 'sonarr', { root: '/tv', rootAnime: '/anime', rootTamil: '/tamil-tv', profile: 4, profileName: 'HD-1080p' })
+    routes['GET /api/v3/series/lookup'] = ({ url }: any) => [{ ...LOOKUP, tvdbId: Number(url.searchParams.get('term').slice(5)), id: 0 }]
+    assert.equal((await ipc('server:request', tamilTv)).ok, true)
+    assert.deepEqual([stub.calls.filter(c => c.method === 'POST').at(-1)!.body.rootFolderPath, stub.calls.filter(c => c.method === 'POST').at(-1)!.body.seriesType], ['/tamil-tv', 'standard'])
+    // The pure rule, both sides of every fallback.
+    const c = { root: '/movies', rootAnime: '/anime', rootTamil: '/tamil' }
+    assert.deepEqual([rootFor(c, { media_type: 'movie', original_language: 'ta' }), rootFor(c, { media_type: 'tv', original_language: 'ta' }), rootFor(c, { media_type: 'movie', original_language: 'en' }),
+      rootFor(c, { media_type: 'movie', original_language: null }), rootFor(c, { media_type: 'anime' }), rootFor({ root: '/m' }, { media_type: 'movie', original_language: 'ta' }), rootFor({ root: '/tv' }, { media_type: 'anime' })],
+      ['/tamil', '/tamil', '/movies', '/movies', '/anime', '/m', '/tv'])
   })
   await test('request needs a folder and a quality profile to have been picked', async () => {
     await ipc('server:setOptions', 'radarr', {})

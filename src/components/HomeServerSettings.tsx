@@ -258,16 +258,16 @@ function ServiceCard({ service, view, live, onChange, onTest }: {
     return () => { on = false }
   }, [connected, service, view?.url]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const pick = async (patch: Partial<Pick<ServerServiceView, 'root' | 'rootAnime' | 'profile'>>) => {
+  const pick = async (patch: Partial<Pick<ServerServiceView, 'root' | 'rootAnime' | 'rootTamil' | 'profile'>>) => {
     if (service === 'jellyfin' || !view) return
-    const next = { root: view.root, rootAnime: view.rootAnime, profile: view.profile, ...patch }
+    const next = { root: view.root, rootAnime: view.rootAnime, rootTamil: view.rootTamil, profile: view.profile, ...patch }
     try { onChange(await window.api.server.setOptions(service, { ...next, profileName: options?.profiles.find(p => p.id === next.profile)?.name })) }
     catch { setMessage({ ok: false, text: 'Could not save that choice' }) }
   }
-  const folder = (label: string, field: 'root' | 'rootAnime') => (
+  const folder = (label: string, field: 'root' | 'rootAnime' | 'rootTamil', empty = 'Choose…') => (
     <label className="block text-xs text-text-3">{label}
       <select value={view?.[field] ?? ''} disabled={!options} onChange={e => pick({ [field]: e.target.value || undefined })} className={`${input} mt-1 disabled:opacity-60`}>
-        <option value="">Choose…</option>
+        <option value="">{empty}</option>
         {/* A saved folder the server no longer lists stays visible, so it is not silently replaced; while the lists load it is shown as it is. */}
         {view?.[field] && !options?.roots.some(r => r.path === view[field]) && <option value={view[field]}>{view[field]}{options ? ' (not listed by the server)' : ''}</option>}
         {options?.roots.map(r => <option key={r.path} value={r.path}>{r.path}{r.accessible ? '' : ' (not accessible)'}</option>)}
@@ -317,9 +317,10 @@ function ServiceCard({ service, view, live, onChange, onTest }: {
       {service !== 'jellyfin' && connected && view && (
         <div className="space-y-2 border-t border-border pt-3">
           <p className="text-xs text-text-3">Where titles you request from Home Media go:</p>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {folder(service === 'sonarr' ? 'Folder for TV shows' : 'Folder for movies', 'root')}
             {service === 'sonarr' && folder('Folder for anime', 'rootAnime')}
+            {folder(service === 'sonarr' ? 'Folder for Tamil TV' : 'Folder for Tamil movies', 'rootTamil', 'Same as the normal folder')}
             <label className="block text-xs text-text-3">Quality
               <select value={view.profile ?? ''} disabled={!options} onChange={e => pick({ profile: Number(e.target.value) || undefined })} className={`${input} mt-1 disabled:opacity-60`}>
                 <option value="">Choose…</option>
@@ -328,6 +329,10 @@ function ServiceCard({ service, view, live, onChange, onTest }: {
               </select>
             </label>
           </div>
+          <p className="text-xs text-text-3">
+            Tamil {service === 'sonarr' ? 'shows' : 'movies'} (original language Tamil) go to the Tamil folder when one is picked. In {info.name}, set the
+            quality profile's language to <span className="text-text-2">Original</span> or <span className="text-text-2">Any</span>, or Tamil releases are turned down.
+          </p>
           {/* The room left on each folder's disk: a request never waits for it, it only warns. */}
           {options && options.roots.length > 0 && (
             <ul className="space-y-0.5 text-xs">

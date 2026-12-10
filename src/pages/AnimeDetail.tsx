@@ -394,7 +394,12 @@ export default function AnimeDetail() {
           <div className="max-w-3xl flex-1 space-y-4">
             <h1 className="font-display text-4xl font-black leading-tight text-white drop-shadow-lg lg:text-5xl">{displayTitle(anime)}</h1>
             {(displayTitle(anime) !== anime.title || anime.title_jp) && (
-              <p className="text-sm text-text-3">{[displayTitle(anime) !== anime.title ? anime.title : null, anime.title_jp].filter(Boolean).join(' · ')}</p>
+              <p className="text-sm text-text-3">
+                {displayTitle(anime) !== anime.title && anime.title}
+                {displayTitle(anime) !== anime.title && anime.title_jp && ' · '}
+                {/* The original title in its own script: Japanese for anime, TMDB's original language (Tamil 'ta', ...) for a movie / show. */}
+                {anime.title_jp && <span lang={isAnime(anime) ? 'ja' : anime.original_language ?? undefined}>{anime.title_jp}</span>}
+              </p>
             )}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-text-2">
               {anime.mean_score && <span className="font-semibold text-text-1">★ {anime.mean_score}%</span>}

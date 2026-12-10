@@ -303,12 +303,24 @@ export interface ServiceConfig {
   root?: string
   /** Sonarr only: root folder for anime. */
   rootAnime?: string
+  /** Optional root folder for Tamil titles (original language 'ta'): Radarr's Tamil movies, Sonarr's Tamil TV shows. */
+  rootTamil?: string
   profile?: number
   profileName?: string
   /** Jellyfin only: the user files are played as (an API key belongs to no user). */
   user?: string
 }
 export type ServerConfig = Partial<Record<Service, ServiceConfig>>
+
+/**
+ * The root folder a requested title goes to: an anime → the anime folder; a Tamil movie / TV show (TMDB original
+ * language 'ta') → the Tamil folder; each falls back to the normal folder when not set. Mirrored in ServerBlock's
+ * confirmation and used by server:plan, so what the user is told is where it goes.
+ */
+export function rootFor(c: Pick<ServiceConfig, 'root' | 'rootAnime' | 'rootTamil'>, row: { media_type?: string | null; original_language?: string | null }): string | undefined {
+  if (row.media_type !== 'movie' && row.media_type !== 'tv') return c.rootAnime ?? c.root
+  return (row.original_language === 'ta' ? c.rootTamil : undefined) ?? c.root
+}
 
 type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal; redirect: 'error' }) =>
   Promise<{ status: number; headers: { get(name: string): string | null }; body: { cancel?(): Promise<void>; getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<void> } } | null }>
@@ -573,7 +585,7 @@ export function loadConfig(): ServerConfig {
       // rewritten with another address (and the old ciphertext) gives no key at all.
       const c = saved?.[svc], url = text(c?.url, 300), [bound, key] = (dec(typeof c?.key === 'string' ? c.key : undefined) ?? '').split('\n')
       if (!url || !key || bound !== url) continue
-      out[svc] = { url, key, outside: c.outside === true, root: text(c.root, 500) ?? undefined, rootAnime: text(c.rootAnime, 500) ?? undefined, profile: int(c.profile, 1, MAX_ID) ?? undefined, profileName: text(c.profileName, 100) ?? undefined, ...(svc === 'jellyfin' && typeof c.user === 'string' && /^[0-9a-f-]{32,36}$/i.test(c.user) ? { user: c.user } : {}) }
+      out[svc] = { url, key, outside: c.outside === true, root: text(c.root, 500) ?? undefined, rootAnime: text(c.rootAnime, 500) ?? undefined, rootTamil: text(c.rootTamil, 500) ?? undefined, profile: int(c.profile, 1, MAX_ID) ?? undefined, profileName: text(c.profileName, 100) ?? undefined, ...(svc === 'jellyfin' && typeof c.user === 'string' && /^[0-9a-f-]{32,36}$/i.test(c.user) ? { user: c.user } : {}) }
     }
   } catch { /* nothing saved */ }
   return out
@@ -722,7 +734,7 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
     const svc = service(svcIn)
     // Only these fields of this one stored row are written (patchService), not the whole config as it could be read just now.
     if (svc && svc !== 'jellyfin' && loadConfig()[svc])
-      patchService(svc, { root: text(o?.root, 500) ?? undefined, rootAnime: svc === 'sonarr' ? text(o?.rootAnime, 500) ?? undefined : undefined, profile: int(o?.profile, 1, MAX_ID) ?? undefined, profileName: text(o?.profileName, 100) ?? undefined })
+      patchService(svc, { root: text(o?.root, 500) ?? undefined, rootAnime: svc === 'sonarr' ? text(o?.rootAnime, 500) ?? undefined : undefined, rootTamil: text(o?.rootTamil, 500) ?? undefined, profile: int(o?.profile, 1, MAX_ID) ?? undefined, profileName: text(o?.profileName, 100) ?? undefined })
     return publicConfig(loadConfig())
   })
   deps.handle('server:test', async (_e, svcIn: unknown) => {
@@ -778,7 +790,7 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
     const svc = movie ? 'radarr' : 'sonarr', c = loadConfig()[svc]
     try {
       if (!c) throw new ServerError('not-set', `${NAME[svc]} is not set up yet`)
-      const root = anime ? c.rootAnime ?? c.root : c.root
+      const root = rootFor(c, row)
       if (!root || !c.profile) throw new ServerError('not-set', `Pick a root folder and a quality profile for ${NAME[svc]} in Settings → Home server first`)
       let title: string, what = 'it'
       if (movie) {

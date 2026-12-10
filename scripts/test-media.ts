@@ -12,8 +12,9 @@ import { completionTotal, isAnime, mediaTypeOf, parseMediaFilter, seasonEpisode 
 import { animeLookupOrder, parseAnimeParam, tmdbPath, watchPath } from '../src/lib/watch'
 import { computeUpNext, latestAired } from '../src/lib/upnext'
 import { progressAfterWatching } from '../src/lib/progress'
+import { originalTitle } from '../src/lib/title'
 import {
-  OUT_AFTER_DAYS, outDay, TmdbError, absoluteOf, airedCount, airingAt, createTmdb, day, ensureTitle, flattenSeasons, image, loadSeasons, mapListItem, mapMovie, mapSeason, mapTv,
+  OUT_AFTER_DAYS, outDay, TmdbError, absoluteOf, airedCount, airingAt, createTmdb, day, ensureTitle, flattenSeasons, image, indiaRelease, loadSeasons, mapListItem, mapMovie, mapSeason, mapTv,
   saveTitle, scheduleRows, seasonCounts, seasonEpisodeOf, syncLibrary,
 } from '../electron/tmdb'
 
@@ -329,7 +330,7 @@ function tmdbPure() {
     assert.deepEqual(mapMovie(MOVIE, TODAY), {
       release: '1999-10-15',
       row: {
-        media_type: 'movie', tmdb_id: 550, title: 'Fight Club', title_en: null, title_jp: null,
+        media_type: 'movie', tmdb_id: 550, title: 'Fight Club', title_en: null, title_jp: null, original_language: 'en',
         cover_url: 'https://image.tmdb.org/t/p/w500/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg', banner_url: 'https://image.tmdb.org/t/p/w1280/hZkgoQYus5vegHoetLkCJzb17zJ.jpg',
         synopsis: MOVIE.overview, mean_score: 84, episodes_total: 1, format: 'MOVIE', airing_status: 'FINISHED', season_year: 1999,
         studio: 'Regency Enterprises', genres: '["Drama","Thriller"]', duration: 139,
@@ -350,11 +351,35 @@ function tmdbPure() {
     assert.deepEqual([m.title, m.title_jp], ['Spirited Away', '千と千尋の神隠し'])
     assert.equal(mapMovie({ ...MOVIE, title: '', original_title: 'Only original' }, TODAY)!.row.title, 'Only original')
   })
+  test('a Tamil movie is dated by its release in India: cinema first, else digital; other countries and other films are not', () => {
+    const rd = (...countries: [string, [number, string][]][]) => ({ results: countries.map(([c, d]) => ({ iso_3166_1: c, release_dates: d.map(([type, release_date]) => ({ type, release_date })) })) })
+    const VIKRAM = { ...MOVIE, original_language: 'ta', title: 'Vikram', original_title: 'விக்ரம்', status: 'Released', release_date: '2026-12-10',
+      release_dates: rd(['US', [[3, '2026-12-10T00:00:00.000Z']]], ['IN', [[4, '2027-01-20T00:00:00.000Z'], [3, '2026-12-12T00:00:00.000Z'], [1, '2026-11-01T00:00:00.000Z']]]) }
+    assert.equal(indiaRelease(VIKRAM), '2026-12-12') // a premiere (type 1) does not count, cinema before digital
+    assert.equal(indiaRelease({ release_dates: rd(['IN', [[4, '2026-12-20T00:00:00.000Z']]]) }), '2026-12-20')
+    assert.equal(indiaRelease({ release_dates: rd(['US', [[3, '2026-12-10T00:00:00.000Z']]]) }), null)
+    for (const junk of [null, {}, { release_dates: 'x' }, { release_dates: { results: [{ iso_3166_1: 'IN', release_dates: [{ type: 3, release_date: 'soon' }] }] } }]) assert.equal(indiaRelease(junk), null)
+    // Out in the US on the 10th, in Indian cinemas on the 12th: upcoming on the 11th, though TMDB says "Released".
+    const m = mapMovie(VIKRAM, TODAY.replace('12-07', '12-11'))!
+    assert.deepEqual([m.release, m.row.airing_status, m.row.original_language, m.row.title_jp], ['2026-12-12', 'NOT_YET_RELEASED', 'ta', 'விக்ரம்'])
+    assert.equal(mapMovie(VIKRAM, '2026-12-13')!.row.airing_status, 'FINISHED')
+    assert.equal(mapMovie({ ...VIKRAM, status: 'Canceled' }, '2026-12-13')!.row.airing_status, 'CANCELLED')
+    assert.equal(mapMovie({ ...VIKRAM, original_language: 'en' }, '2026-12-11')!.release, '2026-12-10') // not Tamil: TMDB's own date
+    assert.equal(mapMovie({ ...MOVIE, original_language: 'tamil' }, TODAY)!.row.original_language, null) // not a two-letter code
+  })
+  test('original title under the English one: other scripts only, movies / TV only', () => {
+    assert.deepEqual(originalTitle({ title: 'Vikram', title_jp: 'விக்ரம்', original_language: 'ta', media_type: 'movie' }), { text: 'விக்ரம்', lang: 'ta' })
+    assert.deepEqual(originalTitle({ title: 'Parasite', title_jp: '기생충', original_language: 'ko', media_type: 'movie' }), { text: '기생충', lang: 'ko' })
+    assert.equal(originalTitle({ title: 'Amelie', title_jp: 'Le Fabuleux Destin d\'Amélie Poulain', original_language: 'fr', media_type: 'movie' }), null)
+    assert.equal(originalTitle({ title: 'Vikram', title_jp: null, media_type: 'movie' }), null)
+    assert.equal(originalTitle({ title: 'Frieren', title_jp: '葬送のフリーレン', media_type: 'anime' }), null) // the title page shows anime's own line
+    assert.equal(originalTitle(null), null)
+  })
   test('a TV show: one row for the whole show, specials not counted', () => {
     assert.deepEqual(mapTv(TV), {
       seasons: [{ season: 1, count: 3 }, { season: 2, count: 3 }],
       row: {
-        media_type: 'tv', tmdb_id: 1399, title: 'Game of Thrones', title_en: null, title_jp: null,
+        media_type: 'tv', tmdb_id: 1399, title: 'Game of Thrones', title_en: null, title_jp: null, original_language: 'en',
         cover_url: 'https://image.tmdb.org/t/p/w500/1XS1oqL89opfnbLl8WnZY1O1uJx.jpg', banner_url: 'https://image.tmdb.org/t/p/w1280/2OMB0ynKlyIenMJWI2Dy9IWT4c.jpg',
         synopsis: TV.overview, mean_score: 84, format: 'TV', episodes_total: 6, airing_status: 'RELEASING', season_year: 2011,
         studio: 'HBO', genres: '["Sci-Fi & Fantasy","Drama"]', duration: 60,
@@ -559,6 +584,24 @@ async function tmdbClient() {
     assert.equal(await reason(api.browse('popular')), 'not-found')
     assert.equal(await reason(api.browse('popular', '')), 'not-found')
     assert.equal(s.calls.length, 4)
+  })
+  await run('Tamil lists: TMDB discover with original language ta; new / upcoming dated in India, by popularity', async () => {
+    const s = stubFetch({ '/discover/movie': results, '/discover/tv': { page: 1, total_pages: 1, results: [{ id: 1, name: 'ஒரு தொடர்', original_language: 'ta' }] } })
+    const api = createTmdb({ fetch: s.fetch, key: () => V3_KEY })
+    await api.tamil('popular'); await api.tamil('new', 1, '2026-12-11'); await api.tamil('upcoming', 2, '2026-12-11')
+    const tv = await api.tamil('tv')
+    const q = (i: number) => Object.fromEntries([...new URL(s.calls[i].url).searchParams].filter(([k]) => k !== 'api_key' && k !== 'language'))
+    const common = { with_original_language: 'ta', sort_by: 'popularity.desc', include_adult: 'false' }
+    assert.deepEqual(s.calls.map(c => c.path), ['/discover/movie', '/discover/movie', '/discover/movie', '/discover/tv'])
+    assert.deepEqual(q(0), { ...common, page: '1' })
+    assert.deepEqual(q(1), { ...common, page: '1', region: 'IN', with_release_type: '3|2|4', 'release_date.gte': '2026-10-12', 'release_date.lte': '2026-12-11' })
+    assert.deepEqual(q(2), { ...common, page: '2', region: 'IN', with_release_type: '3|2', 'release_date.gte': '2026-12-12', 'release_date.lte': '2027-06-09' })
+    assert.deepEqual([tv.items[0].media_type, tv.items[0].title, tv.items[0].original_language], ['tv', 'ஒரு தொடர்', 'ta']) // Tamil script is kept as it is
+  })
+  await run('a movie is asked for with its release dates (India\'s date for a Tamil film)', async () => {
+    const s = stubFetch({ '/movie/550': MOVIE })
+    await createTmdb({ fetch: s.fetch, key: () => V3_KEY }).movie(550)
+    assert.equal(new URL(s.calls[0].url).searchParams.get('append_to_response'), 'release_dates')
   })
   await run('answers are cached for ten minutes', async () => {
     const s = stubFetch({ '/movie/550': MOVIE, '/tv/1399/season/1': SEASON1 })

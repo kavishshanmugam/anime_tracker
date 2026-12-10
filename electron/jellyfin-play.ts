@@ -233,7 +233,8 @@ export function streamHeaders(d: { url: string; method: string; resourceType: st
   return auth ? { ...headers, Authorization: auth } : headers
 }
 
-export interface Track { index: number; label: string; default: boolean }
+/** `lang`: the stream's language tag as Jellyfin gives it ('eng', 'tam', ...; null = untagged). `forced`: signs / foreign lines only. `sdh`: for the hard of hearing. */
+export interface Track { index: number; label: string; default: boolean; lang: string | null; forced: boolean; sdh: boolean }
 /**
  * The subtitle and audio tracks of a MediaSource. Only text subtitles can be shown (fetched as WebVTT); picture
  * subtitles (PGS, VobSub) would have to be burned into the video by the server, which this player does not ask for.
@@ -244,7 +245,9 @@ export function mapTracks(source: any): { subtitles: Track[]; imageSubs: number;
   for (const s of list(source?.MediaStreams, 200)) {
     const index = int(s?.Index, 0, 1000)
     if (index === null || (s.Type !== 'Subtitle' && s.Type !== 'Audio')) continue
-    const track = { index, label: text(s.DisplayTitle, 100) ?? text(s.Language, 40) ?? `Track ${index}`, default: s.IsDefault === true }
+    const label = text(s.DisplayTitle, 100) ?? text(s.Language, 40) ?? `Track ${index}`
+    const track = { index, label, default: s.IsDefault === true, lang: text(s.Language, 20), forced: s.IsForced === true,
+      sdh: s.IsHearingImpaired === true || /\b(SDH|CC)\b/.test(text(s.Title, 100) ?? '') }
     if (s.Type === 'Audio') audio.push(track)
     else if (s.IsTextSubtitleStream === true) subtitles.push(track)
     else imageSubs++

@@ -15,7 +15,12 @@ import { browseYearVars } from '@/lib/library'
 import { MEDIA_LABEL, MEDIA_TABS, mediaTypeOf, parseMediaFilter } from '@/lib/media'
 import { tmdbPath } from '@/lib/watch'
 import TmdbSetup from '@/components/TmdbSetup'
+import { originalTitle } from '@/lib/title'
 import type { Anime, TmdbFail, TmdbList } from '@/types'
+
+type TamilList = 'popular' | 'new' | 'upcoming' | 'tv'
+/** Browse → Tamil: four TMDB lists of titles whose original language is Tamil (dated by their release in India). */
+const TAMIL_ROWS: [TamilList, string][] = [['new', 'New Tamil releases'], ['upcoming', 'Coming soon in cinemas'], ['popular', 'Popular Tamil movies'], ['tv', 'Popular Tamil TV']]
 
 const GENRES = ['Action', 'Adventure', 'Comedy', 'Drama', 'Ecchi', 'Fantasy', 'Horror', 'Mahou Shoujo', 'Mecha', 'Music',
   'Mystery', 'Psychological', 'Romance', 'Sci-Fi', 'Slice of Life', 'Sports', 'Supernatural', 'Thriller']
@@ -53,7 +58,7 @@ const QUERY = `query ($page: Int, $search: String, $genres: [String], $format: M
  * `compact` = a short strip (the "All" view, above the anime catalogue). Nothing here is hidden for being anime:
  * ponytail: TMDB also lists anime, so a show can appear here and in the anime catalogue; no automatic matching.
  */
-function TmdbBrowse({ type, q, compact }: { type: 'movie' | 'tv' | ''; q: string; compact?: boolean }) {
+function TmdbBrowse({ type, q, compact, tamil, heading }: { type: 'movie' | 'tv' | ''; q: string; compact?: boolean; tamil?: TamilList; heading?: string }) {
   const navigate = useNavigate()
   const { toast } = useToast()
   const { entries, refresh } = useLibrary()
@@ -70,7 +75,7 @@ function TmdbBrowse({ type, q, compact }: { type: 'movie' | 'tv' | ''; q: string
   const load = useCallback(async (p: number) => {
     const id = ++req.current
     setLoading(true)
-    const r: TmdbList | TmdbFail = await (q ? window.api.tmdb.search(q, type, p) : window.api.tmdb.browse(type ? kind : 'trending', type, p))
+    const r: TmdbList | TmdbFail = await (tamil ? window.api.tmdb.tamil(tamil, p) : q ? window.api.tmdb.search(q, type, p) : window.api.tmdb.browse(type ? kind : 'trending', type, p))
       .catch(() => ({ ok: false as const, reason: 'network' as const, message: 'Could not reach TMDB' }))
     if (id !== req.current) return
     setLoading(false)
@@ -81,7 +86,7 @@ function TmdbBrowse({ type, q, compact }: { type: 'movie' | 'tv' | ''; q: string
     setItems(prev => { const all = p === 1 ? r.items : [...prev, ...r.items]; return all.filter((m, i) => all.findIndex(x => keyOf(x) === keyOf(m)) === i) })
     setHasNext(r.hasNext)
     setPage(p)
-  }, [type, q, kind])
+  }, [type, q, kind, tamil])
   useEffect(() => { load(1) }, [load])
 
   const mine = useMemo(() => new Set(entries.filter(e => e.tmdb_id).map(keyOf)), [entries])
@@ -100,8 +105,8 @@ function TmdbBrowse({ type, q, compact }: { type: 'movie' | 'tv' | ''; q: string
   return (
     <section className={compact ? 'mb-8' : ''}>
       <div className="mb-3 flex flex-wrap items-center gap-3">
-        {compact && <h2 className="font-display text-lg font-bold text-text-1">Movies &amp; TV{q ? '' : ' · trending this week'}</h2>}
-        {!compact && !q && (
+        {compact && <h2 className="font-display text-lg font-bold text-text-1">{heading ?? `Movies & TV${q ? '' : ' · trending this week'}`}</h2>}
+        {!compact && !q && !tamil && (
           <select value={kind} onChange={e => setKind(e.target.value as 'trending' | 'popular')} className="rounded-card border border-border bg-bg-1 px-3 py-1.5 text-sm text-text-1">
             <option value="trending">Trending this week</option>
             <option value="popular">Most popular</option>
@@ -116,7 +121,7 @@ function TmdbBrowse({ type, q, compact }: { type: 'movie' | 'tv' | ''; q: string
             <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
               {shown.map(m => (
                 <PosterCard key={keyOf(m)}
-                  title={m.title} cover={m.cover_url} synopsis={m.synopsis}
+                  title={m.title} cover={m.cover_url} synopsis={m.synopsis} original={originalTitle(m)}
                   meta={[MEDIA_LABEL[mediaTypeOf(m)], m.season_year ? String(m.season_year) : '', m.mean_score ? `★ ${m.mean_score}%` : '']}
                   subtitle={mine.has(keyOf(m)) ? <span className="text-accent">In your lists</span> : [MEDIA_LABEL[mediaTypeOf(m)], m.season_year].filter(Boolean).join(' · ')}
                   onClick={() => open(m)}
@@ -166,8 +171,9 @@ export default function BrowseAll() {
     sort: params.get('sort') ?? 'POPULARITY_DESC',
   }
   // All / Anime / Movies / TV. Movies and TV come from TMDB (TmdbBrowse); the filters below are AniList's and apply to anime only.
+  const tamil = params.get('type') === 'tamil'
   const type = parseMediaFilter(params.get('type'))
-  const tmdbOnly = type === 'movie' || type === 'tv'
+  const tmdbOnly = type === 'movie' || type === 'tv' || tamil
   const set = (k: string, v: string) => {
     const next = new URLSearchParams(params)
     if (v) next.set(k, v); else next.delete(k)
@@ -251,8 +257,10 @@ export default function BrowseAll() {
           <div className="flex overflow-hidden rounded-card border border-border" role="group" aria-label="Type">
             {MEDIA_TABS.map(([value, label]) => (
               <button key={value} onClick={() => set('type', value)} aria-pressed={type === value}
-                className={`px-3 py-1.5 text-sm font-semibold ${type === value ? 'bg-accent text-white' : 'bg-bg-1 text-text-2 hover:text-text-1'}`}>{label}</button>
+                className={`px-3 py-1.5 text-sm font-semibold ${type === value && !tamil ? 'bg-accent text-white' : 'bg-bg-1 text-text-2 hover:text-text-1'}`}>{label}</button>
             ))}
+            <button onClick={() => set('type', 'tamil')} aria-pressed={tamil} title="Tamil movies and TV shows"
+              className={`border-l border-border px-3 py-1.5 text-sm font-semibold ${tamil ? 'bg-accent text-white' : 'bg-bg-1 text-text-2 hover:text-text-1'}`}>Tamil</button>
           </div>
           <input value={searchInput} onChange={e => setSearchInput(e.target.value)} placeholder="Search…"
             className="w-72 rounded-card border border-border bg-bg-1 px-3 py-1.5 text-sm text-text-1 outline-none placeholder:text-text-3 focus:border-accent" />
@@ -301,7 +309,9 @@ export default function BrowseAll() {
         </div>}
       </div>
 
-      {type !== 'anime' && <TmdbBrowse type={tmdbOnly ? type : ''} q={f.q} compact={!tmdbOnly} />}
+      {/* Tamil: the four lists, or (with a search) ordinary TMDB search, which finds titles typed in English or in Tamil script. */}
+      {tamil && !f.q && TAMIL_ROWS.map(([list, heading]) => <TmdbBrowse key={list} type="" q="" compact tamil={list} heading={heading} />)}
+      {type !== 'anime' && (!tamil || f.q) && <TmdbBrowse type={tmdbOnly && !tamil ? type as 'movie' | 'tv' : ''} q={f.q} compact={!tmdbOnly} />}
       {!type && <h2 className="mb-3 font-display text-lg font-bold text-text-1">Anime</h2>}
       {tmdbOnly ? null : loading && page === 1 && items.length === 0 ? <SkeletonGrid count={18} /> : items.length === 0 ? (
         <EmptyState title="No anime match these filters" description="Try loosening a filter." />

@@ -12,6 +12,7 @@ import HomeServerSettings from '@/components/HomeServerSettings'
 import { exportBackup } from '@/lib/palette'
 import { useUpdate } from '@/hooks/useUpdate'
 import { isAnime } from '@/lib/media'
+import { DEFAULT_TRACK_PREFS, TRACK_PREFS_KEY, parseTrackPrefs, type TrackPrefs } from '@/lib/tracks'
 
 const STATUS_LABELS: Record<MyStatus, string> = {
   watching: 'Watching',
@@ -216,6 +217,7 @@ export default function Settings() {
 
       {tab === 'playback' && (<>
       <PlaybackDefaults />
+      <HomePlayerPrefs />
       {/* Paid services */}
       <section className="space-y-3">
         <h2 className="font-display text-base font-semibold text-text-1">Streaming Services</h2>
@@ -527,6 +529,41 @@ function PlaybackDefaults() {
           <button className={seg(autoSkip)} onClick={() => { setAutoSkip(true); saveFlag({ autoSkip: true }) }}>On</button>
           <button className={seg(!autoSkip)} onClick={() => { setAutoSkip(false); saveFlag({ autoSkip: false }) }}>Off</button>
         </div>
+      </div>
+    </section>
+  )
+}
+
+/** The home-server player (movies and TV from Jellyfin): which audio language and subtitles it starts with. */
+function HomePlayerPrefs() {
+  const [p, setP] = useState<TrackPrefs>(DEFAULT_TRACK_PREFS)
+  useEffect(() => { window.api?.db.getAppState(TRACK_PREFS_KEY).then(v => setP(parseTrackPrefs(v))).catch(() => {}) }, [])
+  const save = (patch: Partial<TrackPrefs>) => { const next = { ...p, ...patch }; setP(next); window.api?.db.setAppState(TRACK_PREFS_KEY, JSON.stringify(next))?.catch(() => {}) }
+  const sel = 'rounded-card border border-border bg-bg-1 px-3 py-1.5 text-sm text-text-1'
+  return (
+    <section className="space-y-3">
+      <h2 className="font-display text-base font-semibold text-text-1">Movies and TV from your home server</h2>
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <p className="text-sm text-text-1">Audio language</p>
+          <p className="text-xs text-text-3">A Tamil film starts in Tamil, a Korean show in Korean, when the file has that track. Another track than the file's first makes the server send a new stream.</p>
+        </div>
+        <select aria-label="Audio language" value={p.audio} onChange={e => save({ audio: e.target.value as TrackPrefs['audio'] })} className={sel}>
+          <option value="original">Original language of the title</option>
+          <option value="file">As the file says</option>
+        </select>
+      </div>
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <p className="text-sm text-text-1">Subtitles</p>
+          <p className="text-xs text-text-3">Text subtitles of the file. A language you pick in the player is kept for the rest of that title. Anime keeps the file's own choice.</p>
+        </div>
+        <select aria-label="Subtitles" value={p.subs} onChange={e => save({ subs: e.target.value as TrackPrefs['subs'] })} className={sel}>
+          <option value="foreign">English when the audio isn't English</option>
+          <option value="english">Always English</option>
+          <option value="tamil">Tamil when available</option>
+          <option value="off">Off</option>
+        </select>
       </div>
     </section>
   )

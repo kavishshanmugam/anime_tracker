@@ -21,7 +21,7 @@
 //  DELETE /api/v3/movie/{id}?deleteFiles=true&addImportExclusion=false        (verified)
 import { CLEAN_LOG_STATE, CLEAN_RAN_STATE, CLEAN_STATE, getAppState, getCleanRows, getSeriesMates, getWatchEvents, setAppState } from './database'
 import {
-  ServerError, isReleasing, loadConfig, mapMovieItem, mapSeries, savedSeason, seasonChoices, tvdbFor,
+  ServerError, isReleasing, loadConfig, mapMovieItem, mapSeries, rootFor, savedSeason, seasonChoices, tvdbFor,
   type FolderSpace, type MovieInfo, type QueueItem, type SeriesInfo, type ServerContext, type ServerFailure,
 } from './home-server'
 import { flattenSeasons, loadSeasons } from './tmdb'
@@ -238,7 +238,7 @@ export function registerSpaceHandlers(ctx: ServerContext, deps: { handle: (chann
     const movie = row.media_type === 'movie', svc = movie ? 'radarr' : 'sonarr', c = loadConfig()[svc]
     try {
       if (!c) throw new ServerError('not-set', `${movie ? 'Radarr' : 'Sonarr'} is not set up yet`)
-      const folder = (!movie && row.media_type !== 'tv' ? c.rootAnime ?? c.root : c.root) ?? null
+      const folder = rootFor(c, row) ?? null
       const space: FolderSpace | null = folder ? (await api.space(svc).catch((): FolderSpace[] => [])).find(f => f.path === folder) ?? null : null
       if (movie) return { ok: true as const, service: svc, folder, space }
       const { tvdb, anime, season } = await seriesOf(row)

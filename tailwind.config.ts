@@ -37,8 +37,8 @@ export default {
         },
       },
       fontFamily: {
-        display: ['"General Sans"', 'system-ui', 'sans-serif'],
-        body: ['Geist', 'system-ui', 'sans-serif'],
+        display: ['"General Sans"', 'system-ui', '"Nirmala UI"', 'sans-serif'], // Nirmala UI (Windows 10/11): Tamil and other Indian scripts
+        body: ['Geist', 'system-ui', '"Nirmala UI"', 'sans-serif'],
         mono: ['"Geist Mono"', 'ui-monospace', 'monospace'],
       },
       borderRadius: {

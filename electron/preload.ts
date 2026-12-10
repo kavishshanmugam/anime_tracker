@@ -95,6 +95,7 @@ contextBridge.exposeInMainWorld('api', {
     setKey: (key: string) => ipcRenderer.invoke('tmdb:setKey', key),
     search: (query: string, type?: string, page?: number) => ipcRenderer.invoke('tmdb:search', query, type, page),
     browse: (kind: string, type?: string, page?: number) => ipcRenderer.invoke('tmdb:browse', kind, type, page),
+    tamil: (kind: string, page?: number) => ipcRenderer.invoke('tmdb:tamil', kind, page),
     ensure: (type: string, tmdbId: number) => ipcRenderer.invoke('tmdb:ensure', type, tmdbId),
     episodes: (animeId: number) => ipcRenderer.invoke('tmdb:episodes', animeId),
     sync: () => ipcRenderer.invoke('tmdb:sync'),

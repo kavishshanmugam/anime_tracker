@@ -10,6 +10,8 @@ import { dec, enc } from './accounts'
 import { batch, findTmdbRow, getAnimeRow, getAppState, getTmdbLibrary, replaceAiring, setAppState, upsertAnimeRow } from './database'
 
 export type TmdbType = 'movie' | 'tv'
+export type TamilList = 'popular' | 'new' | 'upcoming' | 'tv'
+export const TAMIL_LISTS: TamilList[] = ['popular', 'new', 'upcoming', 'tv']
 
 /** The `anime` columns a TMDB title fills (see ANIME_COLS in database.ts). mal_id / anilist_id are never set. */
 export interface TmdbRow {
@@ -18,6 +20,8 @@ export interface TmdbRow {
   title: string
   title_en: null
   title_jp: string | null
+  /** TMDB's original language (ISO 639-1: 'ta' = Tamil, 'en', 'ja', ...). Where a request goes and which audio plays first. */
+  original_language: string | null
   cover_url: string | null
   banner_url: string | null
   episodes_total: number | null
@@ -86,16 +90,33 @@ function base(raw: any, type: TmdbType, name: unknown, original: unknown) {
   const orig = text(original, 300)
   return {
     media_type: type, tmdb_id, title, title_en: null, title_jp: orig && orig !== title ? orig : null,
+    original_language: typeof raw.original_language === 'string' && /^[a-z]{2}$/.test(raw.original_language) ? raw.original_language : null,
     cover_url: image(raw.poster_path, 'w500'), banner_url: image(raw.backdrop_path, 'w1280'),
     synopsis: text(raw.overview, 5000), mean_score: score(raw.vote_average),
   }
 }
 
-/** /movie/{id} → row (+ release date for the calendar). null = not usable. */
+/**
+ * India's cinema (else digital) release date, from /movie/{id}?append_to_response=release_dates: TMDB's own
+ * release_date is the earliest anywhere (often an overseas premiere a day or more before India). Types: 2 limited
+ * theatrical, 3 theatrical, 4 digital; the earliest date of the first kind that has one. null = India has none listed.
+ */
+export function indiaRelease(raw: any): string | null {
+  const india = Array.isArray(raw?.release_dates?.results) ? raw.release_dates.results.find((r: any) => r?.iso_3166_1 === 'IN') : null
+  const dates = Array.isArray(india?.release_dates) ? india.release_dates.slice(0, 50) : []
+  for (const types of [[2, 3], [4]]) {
+    const found = dates.filter((d: any) => types.includes(d?.type)).map((d: any) => day(typeof d.release_date === 'string' ? d.release_date.slice(0, 10) : null)).filter(Boolean).sort()
+    if (found.length) return found[0]
+  }
+  return null
+}
+
+/** /movie/{id} → row (+ release date for the calendar). null = not usable. A Tamil movie is dated by its release in India (indiaRelease). */
 export function mapMovie(raw: any, today = localDay()): { row: TmdbRow; release: string | null } | null {
   const b = base(raw, 'movie', raw?.title, raw?.original_title)
   if (!b) return null
-  const release = day(raw.release_date), status = text(raw.status, 40)
+  const inIndia = b.original_language === 'ta' ? indiaRelease(raw) : null
+  const release = inIndia ?? day(raw.release_date), status = inIndia && raw.status !== 'Canceled' ? null : text(raw.status, 40) // India's date decides, not "Released" somewhere else
   const g = names(raw.genres)
   return {
     release,
@@ -252,8 +273,21 @@ export function createTmdb(deps: { fetch: FetchLike; key: () => string | null; n
       if (kind === 'popular' && !type) throw new TmdbError('not-found', 'Popular is listed for movies or for TV, not for both together')
       return list(await get(kind === 'popular' ? `/${type}/popular` : `/trending/${type || 'all'}/week`, { page: page1(page) }), type || undefined)
     },
+    /**
+     * Tamil lists (original language 'ta', TMDB's /discover). Dated in India (`region=IN`, which makes the release_date
+     * filters use India's dates): new = cinema or digital release in the last 60 days, upcoming = cinema release in the
+     * next 180 days. All by popularity.
+     */
+    tamil: async (kind: TamilList, page = 1, today = localDay()) => {
+      const plus = (n: number) => { const [y, m, d] = today.split('-').map(Number); return localDay(new Date(y, m - 1, d + n)) }
+      const common = { with_original_language: 'ta', sort_by: 'popularity.desc', include_adult: 'false', page: page1(page) }
+      if (kind === 'tv') return list(await get('/discover/tv', common), 'tv')
+      const dated: Record<string, string> = kind === 'new' ? { region: 'IN', with_release_type: '3|2|4', 'release_date.gte': plus(-60), 'release_date.lte': today }
+        : kind === 'upcoming' ? { region: 'IN', with_release_type: '3|2', 'release_date.gte': plus(1), 'release_date.lte': plus(180) } : {}
+      return list(await get('/discover/movie', { ...common, ...dated }), 'movie')
+    },
     movie: async (id: number) => {
-      const m = mapMovie(await get(`/movie/${id}`))
+      const m = mapMovie(await get(`/movie/${id}`, { append_to_response: 'release_dates' }))
       if (!m) throw new TmdbError('bad-response', 'TMDB sent a movie Home Media cannot use')
       return m
     },
@@ -340,7 +374,8 @@ const olderThan = (row: any, ms: number) => !(Date.now() - sqlTime(row?.updated_
 /** Local row id for a TMDB title: the saved row when there is a recent one, otherwise fetched and saved. A failed refresh keeps the saved row. */
 export async function ensureTitle(api: Tmdb, type: TmdbType, tmdbId: number): Promise<number> {
   const row = findTmdbRow(type, tmdbId)
-  if (row && !olderThan(row, 24 * 3_600_000) && (type === 'movie' || loadSeasons(tmdbId).length)) return row.id
+  // A row saved before the original language was kept is fetched once more (requests and audio choice use it).
+  if (row && !olderThan(row, 24 * 3_600_000) && row.original_language != null && (type === 'movie' || loadSeasons(tmdbId).length)) return row.id
   try { return await saveTitle(api, type, tmdbId) } catch (e) { if (row) return row.id; throw e }
 }
 
@@ -403,6 +438,10 @@ export function registerTmdbHandlers() {
   })
   ipcMain.handle('tmdb:browse', async (_e, kind: unknown, type: unknown, page: unknown) => {
     try { const r = await api.browse(kind === 'popular' ? 'popular' : 'trending', typeOf(type), page as number); return { ok: true as const, items: r.items.map(item), hasNext: r.hasNext } } catch (e) { return fail(e) }
+  })
+  ipcMain.handle('tmdb:tamil', async (_e, kind: unknown, page: unknown) => {
+    if (!TAMIL_LISTS.includes(kind as TamilList)) return { ok: false as const, reason: 'not-found' as TmdbFailure, message: 'No such list' }
+    try { const r = await api.tamil(kind as TamilList, page as number); return { ok: true as const, items: r.items.map(item), hasNext: r.hasNext } } catch (e) { return fail(e) }
   })
   ipcMain.handle('tmdb:ensure', async (_e, type: unknown, id: unknown) => {
     const t = typeOf(type), n = int(id, 1, MAX_ID)

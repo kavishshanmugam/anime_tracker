@@ -15,7 +15,7 @@ A local-first desktop app for movies, TV shows and anime in one place: track wha
 
 - **Automatic status** — start playing a show (in either player) and it moves to Watching; watch (or tick off) the last episode and it becomes Completed with the dates filled in. Choosing a status yourself always wins
 - **My List** — a MyAnimeList-style table of everything you've watched, are watching or plan to watch (tabs per status with counts; score, +1 episode and Watch/Rewatch on every row; poster grid view optional), with notes and progress tracking
-- **Movies and TV shows** — with your own free [TMDB](https://www.themoviedb.org) API key (**Settings → Accounts → TMDB**), My List, Browse and search (Ctrl K) also cover movies and TV shows; My List and Browse have an All / Anime / Movies / TV switch, and search results are labelled by type. A movie is one "Mark watched"; a TV show is one entry whose episodes are listed per season (S02E05) on its page — the calendar and "Continue watching" show the running episode number instead. Status, score, dates, notes, tags, stats, the calendar (next episodes, movie release dates) and Up Next work as for anime. Movie release dates and TV air dates are shown one day after the date TMDB lists (TMDB lists the origin country's date, without a time). They are tracked, and they play only from your own home server: a movie / TV row has a Watch button when its file is in your Jellyfin library (see *Home server*), otherwise it shows its type; they are never sent to the streaming sites. Not included: AniList / MyAnimeList sync for these titles (they stay local). An anime that TMDB also lists is not matched with its AniList entry automatically — add it from one side only. Without a key, anime works exactly as before and the movie / TV views show a short setup prompt. *This product uses the TMDB API but is not endorsed or certified by TMDB.*
+- **Movies and TV shows** — with your own free [TMDB](https://www.themoviedb.org) API key (**Settings → Accounts → TMDB**), My List, Browse and search (Ctrl K) also cover movies and TV shows; My List and Browse have an All / Anime / Movies / TV switch (Browse also a **Tamil** view — see *Tamil movies and TV*), and search results are labelled by type. A movie is one "Mark watched"; a TV show is one entry whose episodes are listed per season (S02E05) on its page — the calendar and "Continue watching" show the running episode number instead. Status, score, dates, notes, tags, stats, the calendar (next episodes, movie release dates) and Up Next work as for anime. Movie release dates and TV air dates are shown one day after the date TMDB lists (TMDB lists the origin country's date, without a time). They are tracked, and they play only from your own home server: a movie / TV row has a Watch button when its file is in your Jellyfin library (see *Home server*), otherwise it shows its type; they are never sent to the streaming sites. Not included: AniList / MyAnimeList sync for these titles (they stay local). An anime that TMDB also lists is not matched with its AniList entry automatically — add it from one side only. Without a key, anime works exactly as before and the movie / TV views show a short setup prompt. *This product uses the TMDB API but is not endorsed or certified by TMDB.*
 - **MAL / AniList import** — One-time migration from MyAnimeList XML export or AniList username
 - **Airing calendar** — Week and month views showing upcoming episodes for your shows (highlighted), plus the 20 most popular shows airing right now (can be switched off)
 - **Season watchdog** — Automatically detects sequels and spin-offs for shows you've watched
@@ -212,6 +212,22 @@ AniList lists every season of an anime as its own entry while Sonarr has one ser
   when ani.zip or TMDB cannot be asked, the line says so instead and it is tried again;
 - for TV shows, episode ticks rely on TMDB and TheTVDB numbering a show's seasons the same way, which is usual but not guaranteed.
 
+### Tamil movies and TV
+
+- **Browse → Tamil** (needs the TMDB key): *New Tamil releases* (in Indian cinemas or online in the last 60 days),
+  *Coming soon in cinemas* (the next 6 months), *Popular Tamil movies* and *Popular Tamil TV* — TMDB titles whose
+  original language is Tamil. Searching there (or with Ctrl K) finds titles typed in English or in Tamil script.
+- A Tamil film's release date is its **release in India** (cinema, else digital), not an earlier premiere abroad:
+  that is the date the calendar, *Coming soon* and the "out" notification use (one day later, as for all movies).
+- Titles in another script show their original title under the English one (Tamil, Korean, Hindi, Japanese …) on
+  Browse cards and the title page; Windows' Nirmala UI font draws Tamil.
+- **Requests**: Settings → Home server → Radarr has an optional **Folder for Tamil movies**, Sonarr a **Folder for
+  Tamil TV**. A title whose original language is Tamil goes there (otherwise, or when none is picked, to the normal
+  folder); the confirmation shows the folder. Point a Jellyfin library ("Tamil", type Movies) at that folder.
+  In Radarr / Sonarr the quality profile's **language** must allow Tamil — *Original* or *Any* — or Tamil releases
+  are rejected (Radarr: Settings → Profiles → the profile → Language; Sonarr 4: a custom format, or leave it at Any).
+- Titles saved before this version learn their original language the next time their page is opened.
+
 ### Disk space
 
 How big the files are — quality profile, size limits — is set in Sonarr / Radarr, not in Home Media. What Home Media does:
@@ -282,6 +298,14 @@ Jellyfin user, and Jellyfin keeps resume positions per user; with exactly one us
   saved to the chosen Jellyfin user and the episode is marked as played there.
 - Player: play / pause, seek bar with the buffered part, volume, speed, full screen, previous / next episode,
   *Mark watched*, text subtitles, audio track. Keys: Space, ← → (10 s), ↑ ↓ (volume), F, M.
+- **Audio language and subtitles** (Settings → Playback → *Movies and TV from your home server*): a movie / TV show
+  starts in its **original language** when the file has that track (a Tamil film in Tamil even when the file's first
+  track is Hindi or English; another track than the file's first means the server sends a new stream, sound
+  converted), or *as the file says*. Subtitles: **English when the audio isn't English** (default; with English audio
+  only a *forced* signs-only English track is shown), *Always English*, *Tamil when available* (else English for
+  non-English audio) or *Off*. Full subtitles are preferred over forced ones and plain ones over SDH. A language you
+  pick in the player is kept for the rest of that title. Language tags `ta` / `tam`, `en` / `eng` etc. are read
+  alike; an untagged audio track counts as the original language. Anime keeps the file's own choice, as before.
 
 **How the file is found** — by id, never by name. A movie by its TMDB id. A TV show by its TheTVDB id (or TMDB id),
 then the episode by season and episode number. An anime by the TheTVDB id from ani.zip, then the episode through

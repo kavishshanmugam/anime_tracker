@@ -172,6 +172,8 @@ export interface Anime {
   tvdb_id?: number | null
   /** An anime row: the TheTVDB season this entry is (-1 = not one single season). */
   tvdb_season?: number | null
+  /** A movie / TV row: TMDB's original language (ISO 639-1, 'ta' = Tamil). Anime rows have none. */
+  original_language?: string | null
 }
 
 export interface LibraryEntry {
@@ -198,9 +200,10 @@ export interface TmdbEpisode { number: number; season: number; episode: number; 
 
 // Home server — mirrors electron/home-server.ts.
 export type ServerName = 'sonarr' | 'radarr' | 'jellyfin'
-export interface ServerServiceView { url: string; hasKey: boolean; outside: boolean; root?: string; rootAnime?: string; profile?: number; profileName?: string; /** Jellyfin: who is watching. */ user?: string }
+export interface ServerServiceView { url: string; hasKey: boolean; outside: boolean; root?: string; rootAnime?: string; rootTamil?: string; profile?: number; profileName?: string; /** Jellyfin: who is watching. */ user?: string }
 // Playback from Jellyfin — mirrors electron/jellyfin-play.ts.
-export interface PlayTrack { index: number; label: string; default: boolean }
+/** `lang`: the language tag as the server gives it (null = untagged); `forced`: signs-only subtitles; `sdh`: for the hard of hearing. */
+export interface PlayTrack { index: number; label: string; default: boolean; lang?: string | null; forced?: boolean; sdh?: boolean }
 export interface PlayInfo {
   ok: true; itemId: string; name: string; sourceId: string; playSessionId: string | null
   /** direct = the file as it is · transcode = converted by the server: one stream that cannot be seeked in. */
@@ -471,6 +474,8 @@ export interface ElectronAPI {
     search: (query: string, type?: 'movie' | 'tv' | '', page?: number) => Promise<TmdbList | TmdbFail>
     /** Trending this week or popular. */
     browse: (kind: 'trending' | 'popular', type?: 'movie' | 'tv' | '', page?: number) => Promise<TmdbList | TmdbFail>
+    /** Tamil lists: popular movies, new releases in India (last 60 days), upcoming in India, popular TV. */
+    tamil: (kind: 'popular' | 'new' | 'upcoming' | 'tv', page?: number) => Promise<TmdbList | TmdbFail>
     /** Local row id for a TMDB title: the saved row, or fetched and saved now. */
     ensure: (type: 'movie' | 'tv', tmdbId: number) => Promise<{ ok: true; id: number } | TmdbFail>
     /** Episodes of a saved TV show (local row id) in watch order; [] for anything else. */
@@ -483,7 +488,7 @@ export interface ElectronAPI {
     config: () => Promise<ServerConfigView>
     /** Saves the address and key ('' address removes the service; '' key keeps the saved one while the address is unchanged) and tries them. */
     save: (service: ServerName, input: { url: string; key?: string; outside?: boolean }) => Promise<{ ok: boolean; message: string; config: ServerConfigView }>
-    setOptions: (service: 'sonarr' | 'radarr', options: { root?: string; rootAnime?: string; profile?: number; profileName?: string }) => Promise<ServerConfigView>
+    setOptions: (service: 'sonarr' | 'radarr', options: { root?: string; rootAnime?: string; rootTamil?: string; profile?: number; profileName?: string }) => Promise<ServerConfigView>
     /** Is it reachable, is the key right, is it that app. For Jellyfin also its libraries. */
     test: (service: ServerName) => Promise<{ ok: true; name: string; version: string; jellyfin?: { libraries: { name: string; type: string | null }[]; counts: { movies: number; series: number; episodes: number } } } | ServerFail>
     options: (service: 'sonarr' | 'radarr') => Promise<{ ok: true; roots: ServerFolderSpace[]; profiles: { id: number; name: string }[] } | ServerFail>

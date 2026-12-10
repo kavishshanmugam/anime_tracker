@@ -20,13 +20,15 @@ export interface PosterCardProps {
   width?: string
   /** English dub availability → DUB chip. */
   dub?: DubStatus
+  /** The original title in its own script (originalTitle in lib/title), a small line under the title. */
+  original?: { text: string; lang?: string } | null
 }
 
 const strip = (s: string) => s.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
 
 /** Crunchyroll-style poster: 2:3 art, details revealed on hover. */
 export default function PosterCard({
-  title, cover, subtitle, synopsis, meta, badge, accent, progress, onClick, onPlay, onBookmark, bookmarked, width, dub,
+  title, cover, subtitle, synopsis, meta, badge, accent, progress, onClick, onPlay, onBookmark, bookmarked, width, dub, original,
 }: PosterCardProps) {
   return (
     <div className={`group/card relative shrink-0 cursor-pointer ${width ?? 'w-full'}`} onClick={onClick}>
@@ -71,6 +73,7 @@ export default function PosterCard({
         </div>
       </div>
       <p className="mt-2 text-sm font-semibold leading-snug text-text-1 line-clamp-2 group-hover/card:text-accent">{title}</p>
+      {original && <p lang={original.lang} className="text-xs leading-snug text-text-3 line-clamp-1">{original.text}</p>}
       {subtitle && <div className="mt-0.5 text-xs text-text-3">{subtitle}</div>}
     </div>
   )

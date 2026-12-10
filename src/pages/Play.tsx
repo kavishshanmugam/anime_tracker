@@ -16,6 +16,7 @@ import { recordStarted, recordWatched } from '@/lib/progress'
 import { useToast } from '@/hooks/useToast'
 import { clearResume, fmtTime, getResume, loadResume, setResume } from '@/lib/resume'
 import { displayTitle } from '@/lib/title'
+import { DEFAULT_TRACK_PREFS, TRACK_PREFS_KEY, chooseTracks, langCode, parseTrackPrefs, type TrackPrefs } from '@/lib/tracks'
 import { missingFileRoute, watchPath } from '@/lib/watch'
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
@@ -65,6 +66,9 @@ export default function Play() {
   const audio = useRef<number | null>(null) // an audio track picked by hand
   const convert = useRef(false) // the file as it is did not play: only converted streams from now on
   const prefs = useRef({ volume: 1, muted: false, rate: 1 })
+  const trackPrefs = useRef<TrackPrefs>(DEFAULT_TRACK_PREFS) // Settings → Playback: audio language and subtitles (movies / TV)
+  // Languages picked by hand in this player: kept for the rest of this title (every episode), not for others.
+  const manual = useRef<{ id: number; audio?: string | null; sub?: string | null }>({ id: 0 })
 
   const report = useCallback((kind: 'start' | 'progress' | 'stop') => {
     const i = live.current
@@ -93,9 +97,22 @@ export default function Play() {
     if (away) { toast(away.message); navigate(away.to, { replace: true }); return }
     live.current = r.ok ? r : null
     if (r.ok) { pos.current = r.start; setTime(r.start); setLength(r.duration); setEnded(false) }
-    // The default subtitles once per episode, not again when the stream is replaced (a seek, another audio track).
-    if (r.ok && firstOpen.current) { firstOpen.current = false; setSub(r.subtitles.find(s => s.default)?.index ?? null) }
+    // The subtitles (and, for a movie / TV show, the audio language) once per episode, not again when the stream is
+    // replaced (a seek, another audio track). Anime: the file's defaults, as before. A movie / TV show: chooseTracks —
+    // the original language and "English when the audio isn't English" by default (Settings → Playback).
+    let switchTo: number | null = null
+    if (r.ok && firstOpen.current) {
+      firstOpen.current = false
+      const a = animeRef.current
+      if (a && !isAnime(a)) {
+        const own = manual.current.id === a.id ? manual.current : {}
+        const pick = chooseTracks({ audio: r.audio, subtitles: r.subtitles, current: r.audioIndex }, a.original_language, trackPrefs.current, own)
+        setSub(pick.subtitle); switchTo = pick.audio
+      } else setSub(r.subtitles.find(s => s.default)?.index ?? null)
+    }
     setInfo(r); setBusy(false)
+    // The original-language track is not the file's first: the server is asked for a stream with it (as a pick by hand would).
+    if (switchTo != null && r.ok) { audio.current = switchTo; open(r.start) }
   }, [animeId, epNum, report]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // A new title / episode: everything starts over. Leaving reports "stopped" (which also ends a conversion).
@@ -104,9 +121,11 @@ export default function Play() {
     live.current = null; animeRef.current = null; started.current = false; startedMark.current = false; watchedRef.current = false; audio.current = null; convert.current = false; lastSave.current = 0; asking.current = false; firstOpen.current = true
     setAnime(null); setInfo(null); setBusy(false); setWatched(false); setNotice(null); setSub(null); setEnded(false); setTime(0); setLength(0); setBuffered(0)
     const mine = ++gen.current
-    window.api.db.getAnime(animeId).then(a => {
+    if (manual.current.id !== animeId) manual.current = { id: animeId }
+    Promise.all([window.api.db.getAnime(animeId), window.api.db.getAppState(TRACK_PREFS_KEY).catch(() => null)]).then(([a, saved]) => {
       if (mine !== gen.current) return
       if (!a) { setInfo({ ok: false, reason: 'error', message: 'Could not load this title.' }); return }
+      trackPrefs.current = parseTrackPrefs(saved)
       animeRef.current = a; setAnime(a)
       open()
     }, () => { if (mine === gen.current) setInfo(FAILED) })
@@ -334,12 +353,20 @@ export default function Play() {
                   <span className="flex-1" />
                   {ok.audio.length > 1 && (
                     <select aria-label="Audio track" value={ok.audioIndex ?? ''} className={pick}
-                      onChange={e => { audio.current = Number(e.target.value); open(pos.current) }}>
+                      onChange={e => {
+                        audio.current = Number(e.target.value)
+                        manual.current.audio = langCode(ok.audio.find(a => a.index === audio.current)?.lang) ?? manual.current.audio
+                        open(pos.current)
+                      }}>
                       {ok.audio.map(a => <option key={a.index} value={a.index}>{a.label}</option>)}
                     </select>
                   )}
                   {ok.subtitles.length > 0 && (
-                    <select aria-label="Subtitles" value={sub ?? ''} onChange={e => setSub(e.target.value === '' ? null : Number(e.target.value))} className={pick}>
+                    <select aria-label="Subtitles" value={sub ?? ''} className={pick} onChange={e => {
+                      const n = e.target.value === '' ? null : Number(e.target.value)
+                      setSub(n)
+                      manual.current.sub = n === null ? 'off' : langCode(ok.subtitles.find(s => s.index === n)?.lang) ?? manual.current.sub
+                    }}>
                       <option value="">Subtitles off</option>
                       {ok.subtitles.map(s => <option key={s.index} value={s.index}>{s.label}</option>)}
                     </select>
