@@ -1,4 +1,4 @@
-# Senpai — project instructions
+# Home Media (formerly Senpai) — project instructions
 
 ## Testing: do not contact streaming sites unless asked
 

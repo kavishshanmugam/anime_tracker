@@ -1,6 +1,6 @@
 {
   "name": "home-media",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Movies, TV shows and anime in one desktop app: track, discover and watch",
   "main": "dist-electron/main.js",
   "scripts": {

@@ -9,6 +9,27 @@ Version numbers are `MAJOR.MINOR.PATCH`:
 
 Each version has a git tag `vX.Y.Z`. Newest first.
 
+## 0.7.0 — 2026-12-11
+Senpai is now **Home Media**: movies, TV shows and anime in one app, with Tamil movies and a TV mode.
+
+- New name everywhere: window, installer (`Home Media Setup 0.7.0.exe`), shortcuts, Windows app list.
+- Your library, settings, saved keys and backups carry over. Install Home Media over Senpai (don't uninstall Senpai
+  first). On first start it copies everything from the old Senpai folder into its own `Home Media` folder; the old
+  folder is kept as a backup and uninstalling no longer deletes any data. The copy is checked before it is used; if
+  it can't be made, the app says so and keeps using the old folder. Settings → About shows which folder is in use.
+  Re-pin it to the taskbar if you had Senpai pinned.
+- Tamil: Browse → Tamil (new releases, coming soon, popular movies and TV, by Indian release dates); optional Tamil
+  folders for requests to the home server (Radarr / Sonarr), so Tamil films get their own Jellyfin library.
+- Playback (home server): Tamil films always start with Tamil audio, with English subtitles when the file has them
+  (none otherwise, and none if subtitles are Off). Other titles: audio and subtitle preferences in Settings →
+  Playback. A track you pick by hand is remembered for that title.
+- Movies and TV show only their English title.
+- TV mode for a computer on a TV: bigger text, arrow keys / remote to move, Enter to open, Back to go back, player
+  keys and media keys. Settings → Playback, F9 to switch, or start with `--tv`.
+- README: watching on your TV with Jellyfin's TV apps.
+
+Not yet verified: the real upgrade over an installed Senpai, a real TV remote, playback against a real Jellyfin.
+
 ## 0.6.0 — 2026-12-07
 Disk space on the home server, and smoother playback of your own files.
 
