@@ -20,15 +20,13 @@ export interface PosterCardProps {
   width?: string
   /** English dub availability → DUB chip. */
   dub?: DubStatus
-  /** The original title in its own script (originalTitle in lib/title), a small line under the title. */
-  original?: { text: string; lang?: string } | null
 }
 
 const strip = (s: string) => s.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
 
 /** Crunchyroll-style poster: 2:3 art, details revealed on hover. */
 export default function PosterCard({
-  title, cover, subtitle, synopsis, meta, badge, accent, progress, onClick, onPlay, onBookmark, bookmarked, width, dub, original,
+  title, cover, subtitle, synopsis, meta, badge, accent, progress, onClick, onPlay, onBookmark, bookmarked, width, dub,
 }: PosterCardProps) {
   return (
     // Focusable (Tab, or TV mode's arrows) and opened with Enter like a link; focus shows the same details as hover.
@@ -55,7 +53,7 @@ export default function PosterCard({
         )}
 
         {/* Hover details */}
-        <div className="absolute inset-0 flex flex-col bg-bg-0/95 p-3 opacity-0 transition-opacity duration-200 group-hover/card:opacity-100 group-focus-within/card:opacity-100">
+        <div className="absolute inset-0 flex flex-col bg-bg-0/95 p-3 opacity-0 transition-opacity duration-200 group-hover/card:opacity-100 group-focus-visible/card:opacity-100 group-has-[:focus-visible]/card:opacity-100">
           <p className="font-display text-sm font-bold leading-tight text-text-1 line-clamp-3">{title}</p>
           {meta && meta.length > 0 && <p className="mt-1 text-[11px] text-text-3">{meta.filter(Boolean).join(' · ')}</p>}
           {synopsis && <p className="mt-2 flex-1 overflow-hidden text-xs leading-relaxed text-text-2 line-clamp-[8]">{strip(synopsis)}</p>}
@@ -75,8 +73,7 @@ export default function PosterCard({
           </div>
         </div>
       </div>
-      <p className="mt-2 text-sm font-semibold leading-snug text-text-1 line-clamp-2 group-hover/card:text-accent group-focus-within/card:text-accent">{title}</p>
-      {original && <p lang={original.lang} className="text-xs leading-snug text-text-3 line-clamp-1">{original.text}</p>}
+      <p className="mt-2 text-sm font-semibold leading-snug text-text-1 line-clamp-2 group-hover/card:text-accent group-focus-visible/card:text-accent group-has-[:focus-visible]/card:text-accent">{title}</p>
       {subtitle && <div className="mt-0.5 text-xs text-text-3">{subtitle}</div>}
     </div>
   )

@@ -14,7 +14,6 @@ import { getShowPrefs, loadShowPrefs, setShowPrefs, withShowPrefs } from '@/lib/
 import { SLEEP_CHOICES, STARTED_AFTER, STILL_WATCHING_AFTER, bingeStep, isWatched, resumeDone, episodeTag, shouldAskStillWatching, sleepChoiceLabel, sleepDue, sleepRemaining, startSleep, type SleepChoice, type SleepTimer } from '@/lib/player'
 import { announceCompleted } from '@/components/FinishedModal'
 import { PLAYBACK_LATER, completionTotal, isAnime } from '@/lib/media'
-import { tvMode } from '@/lib/tv'
 
 const MAX_AUTO_SWITCHES = 3
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
@@ -99,6 +98,9 @@ function WatchPlayer() {
   const resumeTriesRef = useRef(0)
   const [videoFs, setVideoFs] = useState(false)
   const videoFsRef = useRef(false)
+  // Whether the window was full screen when the page opened (TV mode, F11): leaving the video's full screen goes back to that.
+  // ponytail: judged by the window covering the whole screen; an IPC asking the window if this ever misjudges.
+  const wasFullscreen = useRef(window.outerWidth >= screen.width && window.outerHeight >= screen.height)
   // Theater mode: the player takes the full width and the episode list moves underneath. Remembered.
   const [theater, setTheaterState] = useState(() => { try { return localStorage.getItem('watch_theater') === 'on' } catch { return false } })
   const toggleTheater = useCallback(() => setTheaterState(v => { try { localStorage.setItem('watch_theater', v ? 'off' : 'on') } catch { /* */ } return !v }), [])
@@ -535,7 +537,7 @@ function WatchPlayer() {
     if (videoFsRef.current) { // leave: exit from the page's top document (works whichever frame went fullscreen)
       try { await webviewRef.current?.executeJavaScript('document.exitFullscreen()', true) } catch { /* already out */ }
       setVideoFs(false)
-      window.api.app.setFullscreen(tvMode()).catch(() => {}) /* TV mode stays full screen */
+      window.api.app.setFullscreen(wasFullscreen.current).catch(() => {}) /* back to how the window was */
       return
     }
     const wid = wcId()
@@ -547,7 +549,7 @@ function WatchPlayer() {
     else containerRef.current.requestFullscreen()
   }, [])
   toggleFullscreenRef.current = toggleFullscreen
-  useEffect(() => () => { window.api?.app.setFullscreen(tvMode()).catch(() => {}) /* TV mode stays full screen */ }, [])
+  useEffect(() => () => { window.api?.app.setFullscreen(wasFullscreen.current).catch(() => {}) /* back to how the window was */ }, [])
 
   useEffect(() => {
     const onChange = () => setIsFullscreen(!!document.fullscreenElement)
@@ -642,7 +644,7 @@ function WatchPlayer() {
     })
 
     wv.addEventListener('enter-html-full-screen', () => { setVideoFs(true); window.api.app.setFullscreen(true).catch(() => {}) })
-    wv.addEventListener('leave-html-full-screen', () => { setVideoFs(false); window.api.app.setFullscreen(tvMode()).catch(() => {}) /* TV mode stays full screen */ })
+    wv.addEventListener('leave-html-full-screen', () => { setVideoFs(false); window.api.app.setFullscreen(wasFullscreen.current).catch(() => {}) /* back to how the window was */ })
     wv.addEventListener('did-stop-loading', () => { setTimeout(() => applyPageAudio(false), 800) })
 
     wv.addEventListener('did-fail-load', (e: any) => {

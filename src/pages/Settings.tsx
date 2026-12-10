@@ -395,6 +395,8 @@ export default function Settings() {
         <p className="text-sm text-text-2">Home Media - movies, TV and anime</p>
         <p className="text-xs text-text-3">A desktop app for tracking the anime, movies and TV shows you watch.</p>
         <p className="text-xs text-text-3">Anime data from AniList. Movie and TV data from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+        {dataPath && <p className="text-xs text-text-3">Your data: <span className="font-mono text-text-2">{dataPath}</span>
+          {/[\\/]senpai$/i.test(dataPath) && <span className="text-status-dropped"> — still the old Senpai folder: do not delete it.</span>}</p>}
       </section>
       <UpdatesSettings />
       </>)}
@@ -581,7 +583,7 @@ function HomePlayerPrefs() {
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="text-sm text-text-1">Audio language</p>
-          <p className="text-xs text-text-3">A Tamil film starts in Tamil, a Korean show in Korean, when the file has that track. Another track than the file's first makes the server send a new stream.</p>
+          <p className="text-xs text-text-3">A Korean show starts in Korean when the file has that track. Tamil movies and shows: Tamil audio, English subtitles when available — unless subtitles are Off. Another track than the file's first makes the server send a new stream.</p>
         </div>
         <select aria-label="Audio language" value={p.audio} onChange={e => save({ audio: e.target.value as TrackPrefs['audio'] })} className={sel}>
           <option value="original">Original language of the title</option>

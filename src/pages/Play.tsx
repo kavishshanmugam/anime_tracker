@@ -368,7 +368,7 @@ export default function Play() {
                     <select aria-label="Audio track" value={ok.audioIndex ?? ''} className={pick}
                       onChange={e => {
                         audio.current = Number(e.target.value)
-                        manual.current.audio = langCode(ok.audio.find(a => a.index === audio.current)?.lang) ?? manual.current.audio
+                        manual.current.audio = langCode(ok.audio.find(a => a.index === audio.current)?.lang) ?? `#${audio.current}` // untagged: by position
                         open(pos.current)
                       }}>
                       {ok.audio.map(a => <option key={a.index} value={a.index}>{a.label}</option>)}
@@ -378,7 +378,7 @@ export default function Play() {
                     <select aria-label="Subtitles" value={sub ?? ''} className={pick} onChange={e => {
                       const n = e.target.value === '' ? null : Number(e.target.value)
                       setSub(n)
-                      manual.current.sub = n === null ? 'off' : langCode(ok.subtitles.find(s => s.index === n)?.lang) ?? manual.current.sub
+                      manual.current.sub = n === null ? 'off' : langCode(ok.subtitles.find(s => s.index === n)?.lang) ?? `#${n}`
                     }}>
                       <option value="">Subtitles off</option>
                       {ok.subtitles.map(s => <option key={s.index} value={s.index}>{s.label}</option>)}

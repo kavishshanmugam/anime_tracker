@@ -21,11 +21,11 @@
    card widths); a thick accent ring always shows where the focus is, whatever a control's own focus style says. */
 html.tv { font-size: 125%; }
 /* Drawn inside the element (a negative offset), so a parent's overflow: hidden (segmented buttons, shelves) cannot clip
-   it; the white inner line keeps it visible on an accent-coloured button too. */
+   it; an inner line in the page colour keeps it visible on an accent-coloured button too. */
 html.tv :focus-visible {
   outline: 4px solid rgb(var(--accent)) !important;
   outline-offset: -4px !important;
-  box-shadow: inset 0 0 0 6px rgb(255 255 255 / 0.9) !important;
+  box-shadow: inset 0 0 0 6px rgb(var(--bg-0) / 0.9) !important;
   border-radius: 6px;
 }
 /* Poster cards: their picture would cover an inside ring, so theirs goes around the outside. */

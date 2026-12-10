@@ -8,13 +8,10 @@ export function displayTitle(a: { title: string; title_en?: string | null } | nu
 }
 
 /**
- * A movie / TV title's original title when it is in another script (Tamil, Japanese, Hindi, ...), to show under the
- * English one: `lang` is TMDB's original language, for screen readers and font choice. Latin-script originals
- * (French, Spanish, ...) are left out: they would only repeat the name with accents. null = nothing to show.
+ * The small line under the title on the title page: anime only (romaji when the English title is shown, and the
+ * Japanese title). Movies and TV (Tamil included) show their English title alone: '' = no line.
  */
-export function originalTitle(a: { title: string; title_jp?: string | null; original_language?: string | null; media_type?: string | null } | null | undefined): { text: string; lang?: string } | null {
-  const o = a?.title_jp?.trim()
-  if (!a || !o || o === a.title || (a.media_type !== 'movie' && a.media_type !== 'tv')) return null
-  if (!/[^\u0000-ɏḀ-ỿ -⁯\s]/.test(o)) return null // only Latin letters, digits, punctuation
-  return { text: o, lang: a.original_language ?? undefined }
+export function secondaryTitle(a: { title: string; title_en?: string | null; title_jp?: string | null; media_type?: string | null }): string {
+  if (a.media_type === 'movie' || a.media_type === 'tv') return ''
+  return [displayTitle(a) !== a.title ? a.title : null, a.title_jp].filter(Boolean).join(' · ')
 }

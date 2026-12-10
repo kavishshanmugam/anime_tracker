@@ -15,7 +15,6 @@ import { browseYearVars } from '@/lib/library'
 import { MEDIA_LABEL, MEDIA_TABS, mediaTypeOf, parseMediaFilter } from '@/lib/media'
 import { tmdbPath } from '@/lib/watch'
 import TmdbSetup from '@/components/TmdbSetup'
-import { originalTitle } from '@/lib/title'
 import type { Anime, TmdbFail, TmdbList } from '@/types'
 
 type TamilList = 'popular' | 'new' | 'upcoming' | 'tv'
@@ -121,7 +120,7 @@ function TmdbBrowse({ type, q, compact, tamil, heading }: { type: 'movie' | 'tv'
             <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
               {shown.map(m => (
                 <PosterCard key={keyOf(m)}
-                  title={m.title} cover={m.cover_url} synopsis={m.synopsis} original={originalTitle(m)}
+                  title={m.title} cover={m.cover_url} synopsis={m.synopsis}
                   meta={[MEDIA_LABEL[mediaTypeOf(m)], m.season_year ? String(m.season_year) : '', m.mean_score ? `★ ${m.mean_score}%` : '']}
                   subtitle={mine.has(keyOf(m)) ? <span className="text-accent">In your lists</span> : [MEDIA_LABEL[mediaTypeOf(m)], m.season_year].filter(Boolean).join(' · ')}
                   onClick={() => open(m)}

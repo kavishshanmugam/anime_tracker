@@ -7,9 +7,11 @@ A local-first desktop app for movies, TV shows and anime in one place: track wha
 > update: Senpai disappears from Start and from Windows *Apps*, Home Media takes its place (in the same program folder).
 > On its first start Home Media **copies** your data from `%APPDATA%\senpai` to `%APPDATA%\Home Media` — library,
 > settings, backups and your saved sign-ins / API keys all come along. The old `%APPDATA%\senpai` folder is left
-> untouched as a backup; delete it yourself once you are happy. If you already uninstalled Senpai, its uninstaller has
+> untouched as a backup. Before deleting it, check that **Settings → About** shows `...\AppData\Roaming\Home Media` as
+> your data folder (if it still shows `...\senpai`, the copy has not worked yet: keep it). If you already uninstalled Senpai, its uninstaller has
 > removed `%APPDATA%\senpai`: import a JSON backup instead. Should you ever see both **Senpai** and **Home Media** in
-> *Apps*, uninstalling Senpai is safe once Home Media has started once (your data is in `%APPDATA%\Home Media` by then).
+> *Apps*, uninstalling Senpai is safe once Settings → About shows the Home Media folder. A taskbar pin to Senpai
+> stops working after the update: unpin it and pin Home Media again.
 
 ## Features
 
@@ -219,8 +221,8 @@ AniList lists every season of an anime as its own entry while Sonarr has one ser
   original language is Tamil. Searching there (or with Ctrl K) finds titles typed in English or in Tamil script.
 - A Tamil film's release date is its **release in India** (cinema, else digital), not an earlier premiere abroad:
   that is the date the calendar, *Coming soon* and the "out" notification use (one day later, as for all movies).
-- Titles in another script show their original title under the English one (Tamil, Korean, Hindi, Japanese …) on
-  Browse cards and the title page; Windows' Nirmala UI font draws Tamil.
+- Movies and TV shows show their English title only (no second line in Tamil script); Tamil text in descriptions
+  is drawn with Windows' Nirmala UI font.
 - **Requests**: Settings → Home server → Radarr has an optional **Folder for Tamil movies**, Sonarr a **Folder for
   Tamil TV**. A title whose original language is Tamil goes there (otherwise, or when none is picked, to the normal
   folder); the confirmation shows the folder. Point a Jellyfin library ("Tamil", type Movies) at that folder.
@@ -305,7 +307,11 @@ Jellyfin user, and Jellyfin keeps resume positions per user; with exactly one us
   only a *forced* signs-only English track is shown), *Always English*, *Tamil when available* (else English for
   non-English audio) or *Off*. Full subtitles are preferred over forced ones and plain ones over SDH. A language you
   pick in the player is kept for the rest of that title. Language tags `ta` / `tam`, `en` / `eng` etc. are read
-  alike; an untagged audio track counts as the original language. Anime keeps the file's own choice, as before.
+  alike; an untagged audio track counts as the original language; an untagged track you pick is kept by its position.
+  Anime keeps the file's own choice, as before. **Tamil movies and shows** always start with the Tamil track when
+  there is one (whatever the audio setting) and English subtitles when the file has them, otherwise none (never
+  another language's; *Off* in Settings keeps them off). A pick in the player still wins for that title; after picking
+  the audio by hand, subtitles follow the normal setting for that audio.
 
 **How the file is found** — by id, never by name. A movie by its TMDB id. A TV show by its TheTVDB id (or TMDB id),
 then the episode by season and episode number. An anime by the TheTVDB id from ani.zip, then the episode through

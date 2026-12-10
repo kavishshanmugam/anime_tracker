@@ -5,15 +5,22 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { useToast } from '@/hooks/useToast'
 import { dirOf, isBackKey, nextFocus, setTvMode, tvMode, type Dir } from '@/lib/tv'
 
+let fsChangedAt = -1e9 // when the page last entered / left full screen (performance.now)
 const FOCUSABLE = 'a[href], button, input, select, textarea, summary, [tabindex], video[controls]'
 
-/** Focusable, enabled, on the page (not hidden, not zero-sized). Inside the command palette when it is open. */
+/** An open modal (the command palette, a dialog with aria-modal): the focus stays inside it. The last one is on top. */
+const modal = () => document.querySelector<HTMLElement>('[data-command-palette]')
+  ?? [...document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]')].pop() ?? null
+
+/** Focusable, enabled, on the page (not hidden, not zero-sized), within a screen of the visible part; inside an open modal. */
+// ponytail: one getBoundingClientRect per focusable per key press (fine for a few thousand); the ±1 screen bound
+// keeps long lists cheap to score. A spatial index if a page ever has tens of thousands.
 function focusables(): HTMLElement[] {
-  const root = document.querySelector<HTMLElement>('[data-command-palette]') ?? document
+  const root = modal() ?? document, h = window.innerHeight
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(el => {
     if (el.tabIndex < 0 || (el as HTMLButtonElement).disabled || el.closest('[inert], [aria-hidden="true"]')) return false
     const r = el.getBoundingClientRect()
-    return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'
+    return r.width > 0 && r.height > 0 && r.bottom > -h && r.top < 2 * h && getComputedStyle(el).visibility !== 'hidden'
   })
 }
 
@@ -69,6 +76,7 @@ export function useTvNav() {
 
       if (isBackKey(e.key)) {
         if (typing(active) && e.key !== 'Escape') return // Backspace deletes text
+        if (e.key === 'Escape' && performance.now() - fsChangedAt < 300) return // Chromium used it to leave full screen
         // Escape on the normal pages is Layout's (it also checks the palette); here: Backspace / the remote's Back, and the player's page.
         if (e.key === 'Escape' && !path.startsWith('/play/')) return
         if (document.querySelector('[data-command-palette]')) return
@@ -90,8 +98,19 @@ export function useTvNav() {
       if (i >= 0) show(all[i])
       else if (path.startsWith('/play/')) active?.blur() // past the last control: the arrows are the player's again
     }
+    // Enter on a checkbox / radio ticks it (a remote has no Space). Caught first (capture) and stopped there, so it
+    // only ticks: no row, form or dialog around it also acts on the Enter.
+    const onTick = (e: KeyboardEvent) => {
+      const t = e.target as HTMLInputElement | null
+      if (!tvMode() || e.key !== 'Enter' || t?.tagName !== 'INPUT' || (t.type !== 'checkbox' && t.type !== 'radio')) return
+      e.preventDefault(); e.stopPropagation()
+      if (!t.disabled) t.click()
+    }
+    const onFs = () => { fsChangedAt = performance.now() }
+    window.addEventListener('keydown', onTick, true)
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    document.addEventListener('fullscreenchange', onFs)
+    return () => { window.removeEventListener('keydown', onTick, true); window.removeEventListener('keydown', onKey); document.removeEventListener('fullscreenchange', onFs) }
   }, [location.pathname, navigate, toast])
 
   // A new page: the focus goes to its content, so the first arrow press starts there (not in the top bar).

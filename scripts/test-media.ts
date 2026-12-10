@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import initSqlJs from 'sql.js'
+import { secondaryTitle } from '../src/lib/title'
 import { autoStatus } from '../electron/auto-status'
 import { getAllEntryAnimeIds, getSyncEntries, initDatabase, registerAllHandlers } from '../electron/database'
 import { mergePlan, type RemoteEntry } from '../electron/sync-merge'
@@ -12,7 +13,6 @@ import { completionTotal, isAnime, mediaTypeOf, parseMediaFilter, seasonEpisode 
 import { animeLookupOrder, parseAnimeParam, tmdbPath, watchPath } from '../src/lib/watch'
 import { computeUpNext, latestAired } from '../src/lib/upnext'
 import { progressAfterWatching } from '../src/lib/progress'
-import { originalTitle } from '../src/lib/title'
 import {
   OUT_AFTER_DAYS, outDay, TmdbError, absoluteOf, airedCount, airingAt, createTmdb, day, ensureTitle, flattenSeasons, image, indiaRelease, loadSeasons, mapListItem, mapMovie, mapSeason, mapTv,
   saveTitle, scheduleRows, seasonCounts, seasonEpisodeOf, syncLibrary,
@@ -83,8 +83,8 @@ async function main() {
   await Promise.all(pending)
 
   console.log('\n[One table, three types]')
-  const movie = call('db:upsertAnime', { media_type: 'movie', tmdb_id: 603, title: 'The Matrix', episodes_total: 1, airing_status: 'FINISHED', duration: 136 })
-  const tv = call('db:upsertAnime', { media_type: 'tv', tmdb_id: 603, title: 'Some Show', episodes_total: 10, airing_status: 'FINISHED', duration: 50 })
+  const movie = call('db:upsertAnime', { media_type: 'movie', tmdb_id: 603, title: 'The Matrix', episodes_total: 1, airing_status: 'FINISHED', duration: 136, original_language: 'en' })
+  const tv = call('db:upsertAnime', { media_type: 'tv', tmdb_id: 603, title: 'Some Show', episodes_total: 10, airing_status: 'FINISHED', duration: 50, original_language: 'en' })
   test('a TMDB id is unique per type: the same movie again is the same row, the same number as a TV show is another', () => {
     assert.notEqual(movie, tv)
     assert.equal(call('db:upsertAnime', { media_type: 'movie', tmdb_id: 603, title: 'The Matrix (1999)' }), movie)
@@ -365,15 +365,14 @@ function tmdbPure() {
     assert.equal(mapMovie(VIKRAM, '2026-12-13')!.row.airing_status, 'FINISHED')
     assert.equal(mapMovie({ ...VIKRAM, status: 'Canceled' }, '2026-12-13')!.row.airing_status, 'CANCELLED')
     assert.equal(mapMovie({ ...VIKRAM, original_language: 'en' }, '2026-12-11')!.release, '2026-12-10') // not Tamil: TMDB's own date
-    assert.equal(mapMovie({ ...MOVIE, original_language: 'tamil' }, TODAY)!.row.original_language, null) // not a two-letter code
+    assert.equal(mapMovie({ ...MOVIE, original_language: 'tamil' }, TODAY)!.row.original_language, '') // not a two-letter code: asked, none (never fetched again for it)
   })
-  test('original title under the English one: other scripts only, movies / TV only', () => {
-    assert.deepEqual(originalTitle({ title: 'Vikram', title_jp: 'விக்ரம்', original_language: 'ta', media_type: 'movie' }), { text: 'விக்ரம்', lang: 'ta' })
-    assert.deepEqual(originalTitle({ title: 'Parasite', title_jp: '기생충', original_language: 'ko', media_type: 'movie' }), { text: '기생충', lang: 'ko' })
-    assert.equal(originalTitle({ title: 'Amelie', title_jp: 'Le Fabuleux Destin d\'Amélie Poulain', original_language: 'fr', media_type: 'movie' }), null)
-    assert.equal(originalTitle({ title: 'Vikram', title_jp: null, media_type: 'movie' }), null)
-    assert.equal(originalTitle({ title: 'Frieren', title_jp: '葬送のフリーレン', media_type: 'anime' }), null) // the title page shows anime's own line
-    assert.equal(originalTitle(null), null)
+  test('title page: movies / TV (Tamil too) show the English title only; anime keeps romaji and Japanese', () => {
+    assert.equal(secondaryTitle({ title: 'Vikram', title_en: null, title_jp: 'விக்ரம்', media_type: 'movie' }), '')
+    assert.equal(secondaryTitle({ title: 'Vikram', title_en: 'Vikram (2022)', title_jp: 'விக்ரம்', media_type: 'movie' }), '')
+    assert.equal(secondaryTitle({ title: 'Squid Game', title_en: 'X', title_jp: '오징어 게임', media_type: 'tv' }), '')
+    assert.equal(secondaryTitle({ title: 'Sousou no Frieren', title_en: 'Frieren', title_jp: '葬送のフリーレン', media_type: 'anime' }), 'Sousou no Frieren · 葬送のフリーレン')
+    assert.equal(secondaryTitle({ title: 'Frieren', title_en: null, title_jp: null, media_type: null }), '') // anime with nothing more to say
   })
   test('a TV show: one row for the whole show, specials not counted', () => {
     assert.deepEqual(mapTv(TV), {
@@ -731,6 +730,17 @@ async function tmdbDatabase(call: (name: string, ...args: any[]) => any) {
     assert.equal(r.synced, 1)
     assert.deepEqual(s.calls.slice(before).map(c => c.path), ['/tv/1399', '/tv/1399/season/2'])
     assert.deepEqual(r.notifications, [{ title: 'New Episode', body: 'Game of Thrones S02E05 is out', animeId: tvId }])
+  })
+  await run('library sync: a finished title saved before original languages were kept learns it once', async () => {
+    call('db:importData', JSON.stringify({ anime: [{ ...call('db:getAnime', movieId), original_language: null }] })) // fetched just now, but no language
+    assert.equal(call('db:getAnime', movieId).original_language, null)
+    api.clear(); let before = s.calls.length
+    await syncLibrary(api, TODAY)
+    assert.deepEqual(s.calls.slice(before).map(c => c.path), ['/movie/550'])
+    assert.equal(call('db:getAnime', movieId).original_language, 'en')
+    api.clear(); before = s.calls.length
+    await syncLibrary(api, TODAY)
+    assert.equal(s.calls.length, before) // known now: finished, left alone
   })
   await run('library sync stops quietly when the key is rejected', async () => {
     age(tvId); api.clear(); routes['/tv/1399'] = 401

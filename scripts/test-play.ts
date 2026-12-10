@@ -268,7 +268,8 @@ async function pure() {
     assert.equal(chooseTracks({ audio, subtitles: [], current: 2 }, 'ta', DEFAULT_TRACK_PREFS).audio, null)
     assert.equal(chooseTracks({ audio, subtitles: [], current: 1 }, 'ko', DEFAULT_TRACK_PREFS).audio, null) // no Korean track
     assert.equal(chooseTracks({ audio, subtitles: [], current: 1 }, null, DEFAULT_TRACK_PREFS).audio, null)
-    assert.equal(chooseTracks({ audio, subtitles: [], current: 1 }, 'ta', P('file', 'foreign')).audio, null) // "as the file says"
+    assert.equal(chooseTracks({ audio, subtitles: [], current: 1 }, 'ta', P('file', 'foreign')).audio, 2) // Tamil: Tamil audio even with "as the file says"
+    assert.equal(chooseTracks({ audio, subtitles: [], current: 3 }, 'hi', P('file', 'foreign')).audio, null) // others: as the file says (Hindi would be 1)
   })
   const subs = [tr(10, 'eng', { forced: true }), tr(11, 'eng', { sdh: true }), tr(12, 'eng'), tr(13, 'tam'), tr(14, null, { default: true })]
   await test('subtitles "English when the audio isn\'t English": Tamil audio → full English (not forced, not SDH); English audio → forced only, or none', () => {
@@ -291,9 +292,44 @@ async function pure() {
   })
   await test('a choice made by hand wins for the rest of the title: audio language, subtitle language or off', () => {
     const t = { audio: [tr(1, 'tam', { default: true }), tr(2, 'eng')], subtitles: subs, current: 1 }
-    assert.deepEqual(chooseTracks(t, 'ta', DEFAULT_TRACK_PREFS, { audio: 'en' }), { audio: 2, subtitle: 10 }) // English audio picked → forced subs only
+    assert.deepEqual(chooseTracks(t, 'ta', DEFAULT_TRACK_PREFS, { audio: 'en' }), { audio: 2, subtitle: 10 }) // English audio picked by hand: the normal rule, forced English only
     assert.equal(chooseTracks(t, 'ta', DEFAULT_TRACK_PREFS, { sub: 'off' }).subtitle, null)
     assert.equal(chooseTracks(t, 'ta', DEFAULT_TRACK_PREFS, { sub: 'ta' }).subtitle, 13)
+  })
+  await test('Tamil titles: Tamil audio whenever there is a Tamil track, English subtitles if any, else none — whatever the settings', () => {
+    const audio = [tr(1, 'hin', { default: true }), tr(2, 'tam'), tr(3, 'eng')]
+    for (const prefs of [DEFAULT_TRACK_PREFS, P('file', 'foreign'), P('file', 'tamil'), P('original', 'english')]) {
+      assert.deepEqual(chooseTracks({ audio, subtitles: subs, current: 1 }, 'ta', prefs), { audio: 2, subtitle: 12 }, JSON.stringify(prefs)) // full English, not forced / SDH / Tamil
+      assert.deepEqual(chooseTracks({ audio, subtitles: [tr(13, 'tam'), tr(15, 'hin')], current: 1 }, 'ta', prefs), { audio: 2, subtitle: null }) // no English: none, never Tamil / Hindi
+    }
+    // No Tamil track: the file's own audio, English subtitles if any.
+    assert.deepEqual(chooseTracks({ audio: [tr(1, 'hin', { default: true }), tr(3, 'eng')], subtitles: subs, current: 1 }, 'ta', P('file', 'foreign')), { audio: null, subtitle: 12 })
+    assert.deepEqual(chooseTracks({ audio: [tr(1, 'hin', { default: true })], subtitles: [], current: 1 }, 'ta', DEFAULT_TRACK_PREFS), { audio: null, subtitle: null })
+    // Only forced English: still the English track (the only English there is).
+    assert.equal(chooseTracks({ audio, subtitles: [tr(10, 'eng', { forced: true })], current: 1 }, 'ta', DEFAULT_TRACK_PREFS).subtitle, 10)
+    // Subtitles switched off in Settings stay off.
+    assert.equal(chooseTracks({ audio, subtitles: subs, current: 1 }, 'ta', P('original', 'off')).subtitle, null)
+    // A pick by hand for the title still wins.
+    assert.deepEqual(chooseTracks({ audio, subtitles: subs, current: 1 }, 'ta', DEFAULT_TRACK_PREFS, { audio: 'hi', sub: 'ta' }), { audio: null, subtitle: 13 })
+    assert.equal(chooseTracks({ audio, subtitles: subs, current: 1 }, 'ta', DEFAULT_TRACK_PREFS, { sub: 'off' }).subtitle, null)
+    // Audio picked by hand: subtitles follow the normal settings for that audio (English audio → forced English only).
+    assert.deepEqual(chooseTracks({ audio, subtitles: subs, current: 1 }, 'ta', DEFAULT_TRACK_PREFS, { audio: 'en' }), { audio: 3, subtitle: 10 })
+    assert.deepEqual(chooseTracks({ audio, subtitles: subs, current: 1 }, 'ta', P('original', 'english'), { audio: 'en' }), { audio: 3, subtitle: 12 })
+  })
+  await test('unknown / junk original language: treated as unknown, nothing switched, no error', () => {
+    const t = { audio: [tr(1, 'hin', { default: true }), tr(2, 'tam')], subtitles: [tr(12, 'eng')], current: 1 }
+    for (const l of ['', '??', null, undefined, 'x-y', 'und']) assert.equal(chooseTracks(t, l as any, DEFAULT_TRACK_PREFS).audio, null, String(l))
+  })
+  await test('untagged tracks picked by hand are kept by position for the title; a position that is not there → nothing forced', () => {
+    const t = { audio: [tr(1, null, { default: true }), tr(2, null)], subtitles: [tr(5, null), tr(6, null)], current: 1 }
+    assert.deepEqual(chooseTracks(t, 'ta', DEFAULT_TRACK_PREFS, { audio: '#2', sub: '#6' }), { audio: 2, subtitle: 6 })
+    assert.deepEqual(chooseTracks(t, 'ta', DEFAULT_TRACK_PREFS, { audio: '#9', sub: '#9' }), { audio: null, subtitle: null })
+  })
+  await test('Cantonese (TMDB "cn") matches tracks tagged yue / Cantonese, or Chinese when that is all there is; Mandarin is "zh"', () => {
+    assert.deepEqual(['yue', 'Cantonese', 'cmn', 'Mandarin', 'chi', 'zho'].map(langCode), ['cn', 'cn', 'zh', 'zh', 'zh', 'zh'])
+    assert.equal(chooseTracks({ audio: [tr(1, 'eng', { default: true }), tr(2, 'yue')], subtitles: [], current: 1 }, 'cn', DEFAULT_TRACK_PREFS).audio, 2)
+    assert.equal(chooseTracks({ audio: [tr(1, 'eng', { default: true }), tr(2, 'chi')], subtitles: [], current: 1 }, 'cn', DEFAULT_TRACK_PREFS).audio, 2)
+    assert.equal(chooseTracks({ audio: [tr(1, 'eng', { default: true }), tr(2, 'yue')], subtitles: [], current: 1 }, 'zh', DEFAULT_TRACK_PREFS).audio, null) // Mandarin wanted: Cantonese is not it
   })
   await test('saved preferences: defaults "original language" and "English when the audio isn\'t English"; junk falls back', () => {
     assert.deepEqual(parseTrackPrefs(null), DEFAULT_TRACK_PREFS)

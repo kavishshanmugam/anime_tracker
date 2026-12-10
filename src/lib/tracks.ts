@@ -25,7 +25,8 @@ export function parseTrackPrefs(raw: string | null | undefined): TrackPrefs {
 // ISO 639-2 (what Jellyfin / MKV files mostly use: 'eng', 'tam') and English names → ISO 639-1 (what TMDB uses: 'en', 'ta').
 const CODES: Record<string, string> = {
   eng: 'en', english: 'en', tam: 'ta', tamil: 'ta', jpn: 'ja', japanese: 'ja', hin: 'hi', hindi: 'hi', tel: 'te', telugu: 'te',
-  mal: 'ml', malayalam: 'ml', kan: 'kn', kannada: 'kn', kor: 'ko', korean: 'ko', zho: 'zh', chi: 'zh', chinese: 'zh',
+  mal: 'ml', malayalam: 'ml', kan: 'kn', kannada: 'kn', kor: 'ko', korean: 'ko', zho: 'zh', chi: 'zh', chinese: 'zh', cmn: 'zh', mandarin: 'zh',
+  yue: 'cn', cantonese: 'cn', // TMDB writes Cantonese as 'cn'
   fra: 'fr', fre: 'fr', french: 'fr', deu: 'de', ger: 'de', german: 'de', spa: 'es', spanish: 'es', ita: 'it', italian: 'it',
   por: 'pt', portuguese: 'pt', rus: 'ru', russian: 'ru', ara: 'ar', arabic: 'ar', tha: 'th', thai: 'th', ind: 'id', ben: 'bn', mar: 'mr', urd: 'ur',
 }
@@ -37,12 +38,18 @@ export function langCode(v: unknown): string | null {
   return CODES[t] ?? t
 }
 
+/** Track tags that count as `lang`: Cantonese films often carry their sound tagged as Chinese ('chi' / 'zho'). */
+const SAME: Record<string, string[]> = { cn: ['cn', 'zh'] }
+const isLang = (tag: unknown, lang: string) => { const c = langCode(tag); return !!c && (SAME[lang] ?? [lang]).includes(c) }
+
 /** The best subtitle track in `lang`: full subtitles before forced (signs-only) ones, then not SDH, then the file's default, then the first. */
 function bestSub(subs: MediaTrack[], lang: string, forced = false): MediaTrack | null {
   const rank = (s: MediaTrack) => (!!s.forced !== forced ? 4 : 0) + (s.sdh ? 2 : 0) + (s.default ? 0 : 1)
-  const all = subs.filter(s => langCode(s.lang) === lang && (forced ? s.forced : true))
+  const all = subs.filter(s => isLang(s.lang, lang) && (forced ? s.forced : true))
   return all.sort((a, b) => rank(a) - rank(b))[0] ?? null
 }
+/** A manual pick of an untagged track is kept by its position: '#3' = track index 3. */
+const byIndex = (v: string | null | undefined) => v?.startsWith('#') ? Number(v.slice(1)) : null
 
 /**
  * The tracks to start with. `titleLang`: the title's original language (TMDB, 'ta' = Tamil). `manual`: what the user
@@ -54,18 +61,29 @@ export function chooseTracks(
   t: { audio: MediaTrack[]; subtitles: MediaTrack[]; current: number | null },
   titleLang: string | null | undefined, prefs: TrackPrefs, manual: { audio?: string | null; sub?: string | null } = {},
 ): { audio: number | null; subtitle: number | null } {
-  // Audio: a language picked by hand, else the original language (when wanted and the file has it), else the stream's own.
-  const wantAudio = manual.audio ?? (prefs.audio === 'original' ? langCode(titleLang) : null)
-  const matches = wantAudio ? t.audio.filter(a => langCode(a.lang) === wantAudio) : []
+  const lang = langCode(titleLang) // '' / junk / missing: unknown
+  // Tamil titles (owner's rule): Tamil audio whenever the file has it, whatever the audio setting; English subtitles
+  // when there are some, else none. Only a pick by hand for the title overrides it.
+  const tamil = lang === 'ta'
+  // Audio: a track picked by hand (by language, or by position when untagged), else the original language (when
+  // wanted, always for Tamil, and the file has it), else the stream's own.
+  const wantAudio = manual.audio ?? (prefs.audio === 'original' || tamil ? lang : null)
+  const at = byIndex(wantAudio)
+  const matches = at != null ? t.audio.filter(a => a.index === at) : wantAudio ? t.audio.filter(a => isLang(a.lang, wantAudio)) : []
   const pick = matches.find(a => a.index === t.current) ?? matches.find(a => a.default) ?? matches[0] ?? null
   const audio = pick && pick.index !== t.current ? pick.index : null
   const playing = t.audio.find(a => a.index === (audio ?? t.current)) ?? t.audio.find(a => a.default) ?? t.audio[0]
   // What is heard: the track's tag; a file with untagged audio counts as the title's original language.
-  const heard = langCode(playing?.lang) ?? langCode(titleLang)
+  const heard = langCode(playing?.lang) ?? lang
 
   if (manual.sub === 'off') return { audio, subtitle: null }
+  const subAt = byIndex(manual.sub)
+  if (subAt != null) return { audio, subtitle: t.subtitles.some(s => s.index === subAt) ? subAt : null }
   if (manual.sub) return { audio, subtitle: bestSub(t.subtitles, manual.sub)?.index ?? null }
   const english = bestSub(t.subtitles, 'en')
+  // Subtitles switched off in Settings stay off; otherwise English or none, never another language's, no notice.
+  // A Tamil title whose audio was picked by hand follows the normal rules below for that audio.
+  if (tamil && !manual.audio) return { audio, subtitle: prefs.subs === 'off' ? null : english?.index ?? null }
   switch (prefs.subs) {
     case 'off': return { audio, subtitle: null }
     case 'english': return { audio, subtitle: english?.index ?? null }

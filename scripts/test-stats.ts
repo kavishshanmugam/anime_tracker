@@ -9,7 +9,7 @@ import { progressAfterWatching } from '../src/lib/progress'
 import { dayKey, parseDay, streaks, wrapped, parseGenres, type WrappedShow, type WrappedRows } from '../src/lib/stats'
 import { ACTIONS, continueActions, filterActions, moveIndex } from '../src/lib/palette'
 import { NAV } from '../src/lib/nav'
-import { pickUserData } from '../electron/user-data'
+import { copyFilter, oldLibraryChanged, parseMarker, pickUserData, readMarker, writeMarker, type Io } from '../electron/user-data'
 import type { AnimeWithEntry } from '../src/types'
 
 let passed = 0, failed = 0
@@ -309,57 +309,179 @@ test('moveIndex: clamps to the list, and stays 0 when the list is empty', () => 
 console.log('\n[Renamed to Home Media: user data copied once]')
 {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'home-media-userdata-test-'))
-  const oldDir = path.join(root, 'senpai'), newDir = path.join(root, 'Home Media'), quiet = () => {}
+  const oldDir = path.join(root, 'senpai'), newDir = path.join(root, 'Home Media'), tmp = `${newDir}.copying`
+  const DB = 'SQLite format 3\0library'
+  const io = (over: Partial<Io> = {}): Io => ({ fs, alive: () => false, sleep: () => {}, now: () => 1_700_000_000_000, pid: 4242, log: () => {}, waitMs: 1000, ...over })
+  const aside = () => fs.readdirSync(root).filter(n => n.startsWith('Home Media.') && n !== 'Home Media.copying')
+  const owner = (pid: number) => { fs.mkdirSync(tmp); fs.writeFileSync(path.join(tmp, '.copy-owner'), JSON.stringify({ pid, time: 1_700_000_000_000 })) }
   const seedOld = () => {
-    fs.rmSync(oldDir, { recursive: true, force: true }); fs.rmSync(newDir, { recursive: true, force: true })
-    fs.mkdirSync(path.join(oldDir, 'backups'), { recursive: true })
-    fs.writeFileSync(path.join(oldDir, 'senpai.db'), 'DB'); fs.writeFileSync(path.join(oldDir, 'Local State'), '{"os_crypt":{}}')
+    fs.rmSync(root, { recursive: true, force: true })
+    for (const d of ['backups', 'Cache/Cache_Data', 'Code Cache/js', 'GPUCache', 'DawnWebGPUCache', 'Local Storage/leveldb', 'Partitions/stream/Cache', 'Partitions/stream/Local Storage', 'Partitions/stream/Code Cache'])
+      fs.mkdirSync(path.join(oldDir, d), { recursive: true })
+    fs.writeFileSync(path.join(oldDir, 'senpai.db'), DB); fs.writeFileSync(path.join(oldDir, 'Local State'), '{"os_crypt":{}}')
     fs.writeFileSync(path.join(oldDir, 'backups', 'senpai-1.db'), 'B1'); fs.writeFileSync(path.join(oldDir, 'lockfile'), '')
+    fs.writeFileSync(path.join(oldDir, 'Cache/Cache_Data', 'x'), 'c'); fs.writeFileSync(path.join(oldDir, 'Partitions/stream/Cache', 'x'), 'c')
+    fs.writeFileSync(path.join(oldDir, 'Local Storage/leveldb', 'a.log'), 'L'); fs.writeFileSync(path.join(oldDir, 'Partitions/stream/Local Storage', 'b'), 'P')
   }
-  test('old folder, no new one: everything is copied (not the lock file), the old folder stays as it was', () => {
+  const has = (...p: string[]) => fs.existsSync(path.join(newDir, ...p))
+  test('first start: copied without the lock file or caches, marker written last, the old folder untouched', () => {
     seedOld()
-    assert.equal(pickUserData(oldDir, newDir, fs, quiet), newDir)
-    assert.equal(fs.readFileSync(path.join(newDir, 'senpai.db'), 'utf8'), 'DB')
-    assert.equal(fs.readFileSync(path.join(newDir, 'Local State'), 'utf8'), '{"os_crypt":{}}') // the key to the saved API keys
-    assert.equal(fs.readFileSync(path.join(newDir, 'backups', 'senpai-1.db'), 'utf8'), 'B1')
-    assert.equal(fs.existsSync(path.join(newDir, 'lockfile')), false)
-    assert.deepEqual(fs.readdirSync(oldDir).sort(), ['Local State', 'backups', 'lockfile', 'senpai.db'])
-    assert.equal(fs.existsSync(`${newDir}.copying`), false)
+    const r = pickUserData(oldDir, newDir, io())
+    assert.equal(r.status, 'copied'); assert.equal(r.dir, newDir)
+    assert.equal(fs.readFileSync(path.join(newDir, 'senpai.db'), 'utf8'), DB)
+    assert.ok(has('Local State') && has('backups', 'senpai-1.db') && has('Local Storage', 'leveldb', 'a.log') && has('Partitions', 'stream', 'Local Storage', 'b'))
+    for (const p of ['lockfile', 'Cache', 'Code Cache', 'GPUCache', 'DawnWebGPUCache', 'Partitions/stream/Cache', 'Partitions/stream/Code Cache', '.copy-owner']) assert.equal(has(p), false, p)
+    const m = readMarker(newDir)!
+    assert.equal(m.dbSize, DB.length); assert.equal(typeof m.dbMtimeMs, 'number'); assert.equal(m.from, oldDir)
+    assert.ok(fs.existsSync(path.join(oldDir, 'lockfile')) && fs.existsSync(path.join(oldDir, 'Cache'))) // old folder as it was
+    assert.equal(fs.existsSync(tmp), false)
   })
-  test('the new folder exists: never copied over (later changes in Senpai do not overwrite it)', () => {
-    fs.writeFileSync(path.join(newDir, 'senpai.db'), 'NEWER'); fs.writeFileSync(path.join(oldDir, 'senpai.db'), 'OLD')
+  test('copyFilter: caches at the top and in Partitions/<name>/ only', () => {
+    const f = (p: string) => copyFilter(oldDir, path.join(oldDir, p))
+    for (const p of ['Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'Shared Dictionary', 'GrShaderCache', 'ShaderCache', 'lockfile', 'Partitions/x/Cache', 'Partitions/x/GPUCache', 'Partitions/x/Code Cache'])
+      assert.equal(f(p), false, p)
+    for (const p of ['senpai.db', 'Local State', 'Network', 'IndexedDB', 'Session Storage', 'Partitions', 'Partitions/x', 'Partitions/x/Network', 'backups/Cache'])
+      assert.equal(f(p), true, p)
+  })
+  test('a finished copy (marker) is used as it is, never copied over', () => {
+    seedOld(); pickUserData(oldDir, newDir, io())
+    fs.writeFileSync(path.join(newDir, 'senpai.db'), 'NEWER')
     let copies = 0
-    assert.equal(pickUserData(oldDir, newDir, { ...fs, cpSync: () => { copies++ } } as any, quiet), newDir)
-    assert.equal(copies, 0)
+    const r = pickUserData(oldDir, newDir, io({ fs: { ...fs, cpSync: () => { copies++ } } as any }))
+    assert.equal(r.status, 'ready'); assert.equal(copies, 0)
     assert.equal(fs.readFileSync(path.join(newDir, 'senpai.db'), 'utf8'), 'NEWER')
   })
-  test('no old folder (a new user): the new folder, nothing copied', () => {
+  test('no old folder: a new install, nothing copied', () => {
     fs.rmSync(root, { recursive: true, force: true }); fs.mkdirSync(root)
-    assert.equal(pickUserData(oldDir, newDir, fs, quiet), newDir)
-    assert.equal(fs.existsSync(newDir), false) // Electron creates it on first use
+    assert.deepEqual(pickUserData(oldDir, newDir, io()), { dir: newDir, status: 'fresh' })
   })
-  test('a copy cut short: no new folder, the old one is used in place this time, the next start copies again', () => {
-    seedOld()
-    const failing = { ...fs, cpSync: (from: string, to: string) => { fs.mkdirSync(to); fs.writeFileSync(path.join(to, 'half'), ''); throw new Error('EBUSY: file in use') } }
-    const said: string[] = []
-    assert.equal(pickUserData(oldDir, newDir, failing as any, m => said.push(m)), oldDir)
-    assert.equal(fs.existsSync(newDir), false)
-    assert.equal(fs.existsSync(`${newDir}.copying`), false)
-    assert.match(said[0], /could not copy.*EBUSY/)
-    // A leftover from a crash during the copy is replaced, not merged into.
-    fs.mkdirSync(`${newDir}.copying`); fs.writeFileSync(path.join(`${newDir}.copying`, 'stale'), '')
-    assert.equal(pickUserData(oldDir, newDir, fs, quiet), newDir)
-    assert.equal(fs.existsSync(path.join(newDir, 'stale')), false)
-    assert.equal(fs.readFileSync(path.join(newDir, 'senpai.db'), 'utf8'), 'DB')
+  test('a Home Media folder without the marker is unfinished: put aside (not deleted) and copied again', () => {
+    seedOld(); fs.mkdirSync(newDir); fs.writeFileSync(path.join(newDir, 'Local State'), 'half')
+    const r = pickUserData(oldDir, newDir, io())
+    assert.equal(r.status, 'copied'); assert.ok(readMarker(newDir))
+    const a = aside(); assert.equal(a.length, 1); assert.match(a[0], /^Home Media\.incomplete-/)
+    assert.equal(fs.readFileSync(path.join(root, a[0], 'Local State'), 'utf8'), 'half')
   })
-  test('the rename into place fails: the old folder is used, nothing half-made is left', () => {
+  test('a temporary folder left by a start that died: put aside, copied afresh', () => {
+    seedOld(); owner(1); fs.writeFileSync(path.join(tmp, 'stale'), 'x')
+    const r = pickUserData(oldDir, newDir, io({ alive: pid => pid !== 1 }))
+    assert.equal(r.status, 'copied'); assert.equal(has('stale'), false)
+    assert.match(aside()[0], /^Home Media\.copying\.stale-/)
+  })
+  test('two starts at once: the second waits for the first one\'s copy and uses it, without copying', () => {
+    seedOld(); owner(7)
+    let copies = 0, waits = 0
+    const r = pickUserData(oldDir, newDir, io({
+      alive: pid => pid === 7, fs: { ...fs, cpSync: () => { copies++ } } as any,
+      sleep: () => { if (++waits === 3) { writeMarker(tmp, { from: oldDir, dbSize: 1, dbMtimeMs: 1, copiedAt: '2026-12-11T10:00:00.000Z' }); fs.rmSync(path.join(tmp, '.copy-owner')); fs.renameSync(tmp, newDir) } },
+    }))
+    assert.equal(r.status, 'ready'); assert.equal(copies, 0); assert.equal(waits, 3)
+  })
+  test('the other start never finishes: "busy" after the wait (this start quits), its folder untouched', () => {
+    seedOld(); owner(7)
+    let t = 1_700_000_000_000
+    const r = pickUserData(oldDir, newDir, io({ alive: () => true, now: () => t, sleep: ms => { t += ms } }))
+    assert.equal(r.status, 'busy'); assert.ok(fs.existsSync(path.join(tmp, '.copy-owner')))
+  })
+  test('a copy that fails: the old folder is used in place with the error, nothing half-made is left; the next start copies', () => {
     seedOld()
-    assert.equal(pickUserData(oldDir, newDir, { ...fs, renameSync: () => { throw new Error('EPERM') } } as any, quiet), oldDir)
-    assert.equal(fs.existsSync(newDir), false)
-    assert.equal(fs.existsSync(`${newDir}.copying`), false)
+    const r = pickUserData(oldDir, newDir, io({ fs: { ...fs, cpSync: () => { throw new Error('EBUSY: file in use') } } as any }))
+    assert.equal(r.status, 'fallback'); assert.equal(r.dir, oldDir); assert.match((r as any).error, /EBUSY/)
+    assert.equal(fs.existsSync(newDir), false); assert.equal(fs.existsSync(tmp), false)
+    assert.equal(pickUserData(oldDir, newDir, io()).status, 'copied')
+  })
+  test('the rename into place fails: fallback, nothing half-made left', () => {
+    seedOld()
+    const r = pickUserData(oldDir, newDir, io({ fs: { ...fs, renameSync: () => { throw new Error('EPERM') } } as any }))
+    assert.equal(r.status, 'fallback'); assert.equal(fs.existsSync(newDir), false); assert.equal(fs.existsSync(tmp), false)
+  })
+  test('a library copied short (Senpai writing): copied once more; still wrong → fallback', () => {
+    seedOld()
+    const cut = { ...fs, cpSync: (a: any, b: any, o: any) => { fs.cpSync(a, b, o); fs.writeFileSync(path.join(b, 'senpai.db'), 'SQLite') } } as any
+    assert.equal(pickUserData(oldDir, newDir, io({ fs: cut })).status, 'copied') // the retry copied it whole
+    assert.equal(fs.readFileSync(path.join(newDir, 'senpai.db'), 'utf8'), DB)
+    seedOld()
+    const r = pickUserData(oldDir, newDir, io({ fs: { ...cut, copyFileSync: (_a: any, b: any) => fs.writeFileSync(b, 'not sqlite at all') } as any }))
+    assert.equal(r.status, 'fallback'); assert.match((r as any).error, /kept changing/); assert.equal(fs.existsSync(newDir), false)
+  })
+  test('the library changes while it is copied (same size, torn): rejected; a second, steady copy is taken', () => {
+    const torn = (times: number) => {
+      let n = 0
+      const write = () => { if (n++ < times) fs.writeFileSync(path.join(oldDir, 'senpai.db'), `SQLite format 3\0librar${n}`) } // same length, other bytes
+      return { ...fs, cpSync: (a: any, b: any, o: any) => { fs.cpSync(a, b, o); write() }, copyFileSync: (a: any, b: any) => { fs.copyFileSync(a, b); write() } } as any
+    }
+    seedOld()
+    const once = pickUserData(oldDir, newDir, io({ fs: torn(1) }))
+    assert.equal(once.status, 'copied')
+    assert.equal(fs.readFileSync(path.join(newDir, 'senpai.db'), 'utf8'), fs.readFileSync(path.join(oldDir, 'senpai.db'), 'utf8')) // the steady version
+    seedOld()
+    const always = pickUserData(oldDir, newDir, io({ fs: torn(9) }))
+    assert.equal(always.status, 'fallback'); assert.equal(fs.existsSync(newDir), false); assert.equal(fs.existsSync(tmp), false)
+  })
+  test('a marker of the wrong shape counts as no marker: the folder is put aside (kept) and copied again', () => {
+    const good = { from: oldDir, dbSize: 3, dbMtimeMs: 4, copiedAt: '2026-12-11T10:00:00.000Z' }
+    assert.deepEqual(parseMarker(good), good)
+    assert.deepEqual(parseMarker({ ...good, dbSize: null, dbMtimeMs: null, keptMtimeMs: 5, recopy: true }), { ...good, dbSize: null, dbMtimeMs: null, keptMtimeMs: 5, recopy: true })
+    for (const bad of [{}, 7, 'x', null, [], true, { ...good, from: '' }, { ...good, from: 3 }, { ...good, copiedAt: 'soon' }, { ...good, copiedAt: undefined },
+      { ...good, dbSize: '3' }, { ...good, dbMtimeMs: undefined }, { ...good, keptMtimeMs: 'x' }, { ...good, recopy: 'yes' }, { ...good, dbSize: Infinity }])
+      assert.equal(parseMarker(bad), null, JSON.stringify(bad))
+    for (const raw of ['{}', '42', '"done"', 'not json', JSON.stringify({ ...good, dbSize: 'big' })]) {
+      seedOld(); fs.mkdirSync(newDir); fs.writeFileSync(path.join(newDir, 'migrated.json'), raw); fs.writeFileSync(path.join(newDir, 'keep'), 'k')
+      const r = pickUserData(oldDir, newDir, io())
+      assert.equal(r.status, 'copied', raw); assert.equal(has('keep'), false)
+      const a = aside(); assert.equal(a.length, 1); assert.ok(fs.existsSync(path.join(root, a[0], 'keep')), raw)
+    }
+  })
+  test('a Home Media folder without the marker but with a real library is kept as it is (adopted), never copied over', () => {
+    seedOld(); fs.mkdirSync(newDir); fs.writeFileSync(path.join(newDir, 'senpai.db'), 'SQLite format 3\0mine')
+    let copies = 0
+    const r = pickUserData(oldDir, newDir, io({ fs: { ...fs, cpSync: () => { copies++ } } as any }))
+    assert.equal(r.status, 'ready'); assert.equal(copies, 0); assert.equal(aside().length, 0)
+    assert.equal(fs.readFileSync(path.join(newDir, 'senpai.db'), 'utf8'), 'SQLite format 3\0mine')
+    const m = readMarker(newDir)!
+    assert.equal(m.adopted, true); assert.equal(m.dbMtimeMs, null)
+    assert.equal(oldLibraryChanged(m, { size: 999, mtimeMs: 9e12 }), false) // never asked about Senpai's library
+    assert.equal(pickUserData(oldDir, newDir, io()).status, 'ready') // and stays so
+  })
+  test('without a real library (empty, not SQLite, only Local State) the unmarked folder is put aside and Senpai is copied', () => {
+    for (const db of ['', 'garbage', null]) {
+      seedOld(); fs.mkdirSync(newDir); fs.writeFileSync(path.join(newDir, 'Local State'), 'x')
+      if (db !== null) fs.writeFileSync(path.join(newDir, 'senpai.db'), db)
+      assert.equal(pickUserData(oldDir, newDir, io()).status, 'copied', String(db))
+      assert.equal(fs.readFileSync(path.join(newDir, 'senpai.db'), 'utf8'), DB)
+      assert.equal(aside().length, 1)
+    }
+  })
+  test('a lock held for hours by a live start is never taken over; a dead owner\'s lock is', () => {
+    seedOld(); owner(7)
+    let copies = 0, t = 1_700_000_000_000 + 5 * 3600_000
+    const r = pickUserData(oldDir, newDir, io({ alive: pid => pid === 7, now: () => t, sleep: ms => { t += ms }, fs: { ...fs, cpSync: () => { copies++ } } as any }))
+    assert.equal(r.status, 'busy'); assert.equal(copies, 0); assert.equal(aside().length, 0)
+    assert.equal(pickUserData(oldDir, newDir, io({ alive: () => false })).status, 'copied')
+    assert.equal(aside().length, 1)
+  })
+  test('"Use the newer Senpai library": the current folder is put aside (renamed) and the copy made again', () => {
+    seedOld(); pickUserData(oldDir, newDir, io())
+    fs.writeFileSync(path.join(newDir, 'mine'), 'x'); writeMarker(newDir, { ...readMarker(newDir)!, recopy: true })
+    const r = pickUserData(oldDir, newDir, io())
+    assert.equal(r.status, 'copied'); assert.equal(has('mine'), false)
+    const a = aside(); assert.equal(a.length, 1); assert.match(a[0], /^Home Media\.replaced-/)
+    assert.ok(fs.existsSync(path.join(root, a[0], 'mine')))
+  })
+  test('oldLibraryChanged: asks only when Senpai\'s library changed after the copy, and not again after "Keep this one"', () => {
+    const m = { from: oldDir, dbSize: 100, dbMtimeMs: 5000, copiedAt: 'x' }
+    assert.equal(oldLibraryChanged(m, { size: 100, mtimeMs: 5000 }), false)
+    assert.equal(oldLibraryChanged(m, { size: 100, mtimeMs: 4000 }), false)
+    assert.equal(oldLibraryChanged(m, null), false) // old folder gone
+    assert.equal(oldLibraryChanged(m, { size: 100, mtimeMs: 9000 }), true)
+    assert.equal(oldLibraryChanged(m, { size: 120, mtimeMs: 5000 }), true)
+    assert.equal(oldLibraryChanged({ ...m, keptMtimeMs: 9000 }, { size: 100, mtimeMs: 9000 }), false)
+    assert.equal(oldLibraryChanged({ ...m, keptMtimeMs: 9000 }, { size: 100, mtimeMs: 12000 }), true) // changed again
+    assert.equal(oldLibraryChanged({ ...m, dbMtimeMs: null }, { size: 1, mtimeMs: 1 }), false) // there was no library
   })
   fs.rmSync(root, { recursive: true, force: true })
 }
+
 
 async function downloadTests() {
   const atest = async (name: string, fn: () => Promise<void>) => {

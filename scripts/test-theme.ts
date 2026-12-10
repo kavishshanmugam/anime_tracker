@@ -83,8 +83,9 @@ console.log('\n[TV mode: arrow-key navigation]')
     assert.equal(nextFocus(all, row1[3], 'right'), -1)
     assert.equal(nextFocus(all, row1[0], 'left'), -1)
   })
-  test('up / down go to the row above / below, the most overlapping item first', () => {
-    assert.equal(nextFocus(all, row1[1], 'down'), at(row2[0])) // 60–160 overlaps 120–220 by 40, 180–280 by 40: the nearer centre wins
+  test('up / down go to the row above / below, overlapping items first, the nearest centre among them', () => {
+    assert.equal(nextFocus(all, row1[1], 'down'), at(row2[0])) // both overlap by 40 with centres 60 to each side: a tie keeps the first
+    assert.equal(nextFocus(all, box(130, 100), 'down'), at(row2[1])) // both overlap, same distance down: the nearer centre (230, not 110, from 180) wins
     assert.equal(nextFocus(all, row1[2], 'down'), at(row2[1]))
     assert.equal(nextFocus(all, row2[2], 'up'), at(row1[2])) // two items overlap it equally: the first one wins
     assert.equal(nextFocus(all, row1[0], 'up'), at(nav[0]))

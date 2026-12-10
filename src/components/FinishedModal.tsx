@@ -87,7 +87,7 @@ export default function FinishedModal() {
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onClick={close}>
-      <div className="w-full max-w-md overflow-hidden rounded-card border border-border bg-bg-1 shadow-2xl" onClick={e => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label="Finished" className="w-full max-w-md overflow-hidden rounded-card border border-border bg-bg-1 shadow-2xl" onClick={e => e.stopPropagation()}>
         <div className="relative h-28 overflow-hidden">
           {(anime.banner_url || anime.cover_url) && <img src={anime.banner_url ?? anime.cover_url!} alt="" className="h-full w-full object-cover opacity-60" />}
           <div className="absolute inset-0 bg-gradient-to-t from-bg-1 to-transparent" />

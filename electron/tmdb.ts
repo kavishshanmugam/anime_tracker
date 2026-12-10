@@ -90,7 +90,8 @@ function base(raw: any, type: TmdbType, name: unknown, original: unknown) {
   const orig = text(original, 300)
   return {
     media_type: type, tmdb_id, title, title_en: null, title_jp: orig && orig !== title ? orig : null,
-    original_language: typeof raw.original_language === 'string' && /^[a-z]{2}$/.test(raw.original_language) ? raw.original_language : null,
+    // '' = asked, TMDB has no usable code (so the row is not fetched again just for this); null = never asked (older rows).
+    original_language: typeof raw.original_language === 'string' && /^[a-z]{2}$/.test(raw.original_language) ? raw.original_language : '',
     cover_url: image(raw.poster_path, 'w500'), banner_url: image(raw.backdrop_path, 'w1280'),
     synopsis: text(raw.overview, 5000), mean_score: score(raw.vote_average),
   }
@@ -386,8 +387,13 @@ export async function ensureTitle(api: Tmdb, type: TmdbType, tmdbId: number): Pr
 export async function syncLibrary(api: Tmdb, today = localDay()): Promise<{ synced: number; notifications: { title: string; body: string; animeId: number }[] }> {
   let synced = 0
   const notifications: { title: string; body: string; animeId: number }[] = []
+  let langChecks = 0
   for (const r of getTmdbLibrary()) {
-    if (r.airing_status === 'FINISHED' || r.airing_status === 'CANCELLED' || !olderThan(r, 6 * 3_600_000)) continue
+    // Rows saved before the original language was kept learn it once, finished or not (Tamil folders, Tamil audio);
+    // 25 a run so a big old library is caught up over a few syncs without a burst of requests.
+    const noLang = r.original_language == null && langChecks < 25
+    if (noLang) langChecks++
+    else if (r.airing_status === 'FINISHED' || r.airing_status === 'CANCELLED' || !olderThan(r, 6 * 3_600_000)) continue
     try {
       await saveTitle(api, r.media_type, r.tmdb_id, today)
       synced++

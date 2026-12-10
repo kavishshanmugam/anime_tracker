@@ -9,7 +9,7 @@ import { registerTmdbHandlers } from './tmdb'
 import { loadConfig, registerServerHandlers } from './home-server'
 import { registerPlayHandlers, streamHeaders } from './jellyfin-play'
 import { registerSpaceHandlers } from './server-space'
-import { pickUserData, LEGACY_DIR_NAME, DIR_NAME } from './user-data'
+import { pickUserData, oldLibraryChanged, writeMarker, LEGACY_DIR_NAME, DIR_NAME, type Picked } from './user-data'
 
 const isDev = !app.isPackaged
 
@@ -20,11 +20,58 @@ if (process.env.HOME_MEDIA_NO_SOURCE_CHECKS) process.env.SENPAI_NO_SOURCE_CHECKS
 // anything uses it — the single-instance lock below included. Only when started as this app (package name; Electron
 // prefers a productName when one is set) with Electron's default folder: a profile set by whoever started us (a
 // test launcher calling app.setPath first, or a script run as "Electron") is left alone.
+// Installed builds only: a dev run (npm run dev) keeps Electron's own folder and never copies the real library.
+let picked: Picked | null = null
 {
   const appData = app.getPath('appData'), name = app.getName()
-  if ((name === 'home-media' || name === DIR_NAME) && path.resolve(app.getPath('userData')) === path.resolve(appData, name)) {
-    app.setPath('userData', pickUserData(path.join(appData, LEGACY_DIR_NAME), path.join(appData, DIR_NAME)))
+  if (app.isPackaged && (name === 'home-media' || name === DIR_NAME) && path.resolve(app.getPath('userData')) === path.resolve(appData, name)) {
+    picked = pickUserData(path.join(appData, LEGACY_DIR_NAME), path.join(appData, DIR_NAME))
+    // Another start is still copying (two starts at once): this one says so and leaves (migrationQuestions). It must
+    // not create the Home Media folder (Chromium's profile, the single-instance lock) under the copying start.
+    const dir = picked.status === 'busy' ? path.join(app.getPath('temp'), 'home-media-waiting') : picked.dir
+    app.setPath('userData', dir)
+    app.setPath('sessionData', dir) // cookies, Local Storage: the same folder (Electron's default, made explicit)
   }
+}
+
+/**
+ * After start-up, before the library is opened: says when the copy failed (once per error), and asks once when the
+ * old Senpai library changed after it was copied. "Use the newer" restarts the app, which then copies again.
+ */
+async function migrationQuestions(): Promise<'quit' | void> {
+  if (!picked) return
+  if (picked.status === 'busy') {
+    await dialog.showMessageBox({ type: 'info', title: 'Home Media', buttons: ['OK'], message: 'Home Media is still copying your data from Senpai',
+      detail: 'Try again in a minute. (Another start of Home Media is copying it; nothing was changed by this one.)' })
+    app.exit(0)
+    return 'quit'
+  }
+  if (picked.status === 'fallback') {
+    const seen = path.join(app.getPath('appData'), `${DIR_NAME}.copy-failed.txt`) // not in the old folder: that stays untouched
+    let last = ''; try { last = fs.readFileSync(seen, 'utf8') } catch { /* first time */ }
+    if (last !== picked.error) {
+      await dialog.showMessageBox({
+        type: 'warning', title: 'Home Media', buttons: ['OK'],
+        message: 'Your library could not be copied to the Home Media folder',
+        detail: `Home Media is using your old Senpai folder for now:\n${picked.dir}\n\nDo NOT delete that folder and do not uninstall anything. The copy is tried again at the next start.\n\nError: ${picked.error}`,
+      })
+      try { fs.writeFileSync(seen, picked.error) } catch { /* shown again next time */ }
+    }
+    return
+  }
+  if (picked.status !== 'ready') return
+  const marker = picked.marker, oldDb = path.join(marker.from, 'senpai.db')
+  let st: fs.Stats | null = null; try { st = fs.statSync(oldDb) } catch { /* old folder gone */ }
+  if (!oldLibraryChanged(marker, st)) return
+  const { response } = await dialog.showMessageBox({
+    type: 'question', title: 'Home Media', buttons: ['Use the newer Senpai library', 'Keep this one'], defaultId: 1, cancelId: 1,
+    message: 'Your old Senpai library changed after it was copied',
+    detail: `Senpai was used after its library was copied to Home Media (${marker.copiedAt.slice(0, 10)}).\n\n` +
+      'Use the newer Senpai library: Home Media restarts and copies it again; the current Home Media folder is kept, renamed, not deleted.\n' +
+      'Keep this one: Home Media keeps what it has, and does not ask again for this Senpai library.',
+  })
+  if (response === 0) { writeMarker(picked.dir, { ...marker, recopy: true }); app.relaunch(); app.exit(0); return 'quit' }
+  writeMarker(picked.dir, { ...marker, keptMtimeMs: st!.mtimeMs })
 }
 
 // Single instance lock
@@ -189,6 +236,8 @@ app.on('web-contents-created', (_event, contents) => {
 })
 
 app.whenReady().then(async () => {
+  // A question that fails (a broken marker, a dialog error) must not stop the app: it just is not asked this time.
+  if (await migrationQuestions().catch(e => { console.error('[user-data]', e) }) === 'quit') return
   try {
     backupDb()
   } catch (e) {
