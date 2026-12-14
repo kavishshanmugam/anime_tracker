@@ -518,7 +518,7 @@ export default function AnimeDetail() {
             </div>
             {tmdb && !local && <p className="text-xs text-text-3">{PLAYBACK_LATER}.</p>}
             {!tmdb && local && <p className="text-xs text-text-3">This anime is on your home server: Watch plays your own file.</p>}
-            <ServerBlock anime={anime} onEpisodes={setOnServer} />
+            <ServerBlock anime={anime} onEpisodes={setOnServer} nextEp={entry?.my_status === 'completed' ? 1 : nextEp} />
           </div>
         </div>
       </div>

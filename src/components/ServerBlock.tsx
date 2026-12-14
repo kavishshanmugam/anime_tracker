@@ -1,28 +1,42 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useToast } from '@/hooks/useToast'
 import { mediaTypeOf } from '@/lib/media'
-import { fmtBytes, serverConfig, serverConfigChanged, serverLabel, serverScope, spaceText } from '@/lib/server'
+import { checkLocal, serverConfig, serverConfigChanged, serverLabel, serverScope, spaceText, timeLeft } from '@/lib/server'
 import { displayTitle } from '@/lib/title'
-import type { Anime, ElectronAPI, ServerConfigView, ServerPlan, ServerRemoveOption, ServerStatus } from '@/types'
+import RemovePanel, { btn, quiet, seasonName } from './RemovePanel'
+import type { Anime, ServerConfigView, ServerPlan, ServerStatus } from '@/types'
 
-type Removal = Awaited<ReturnType<ElectronAPI['server']['removePlan']>>
-const seasonName = (n: number) => n ? `Season ${n}` : 'Specials'
-const files = (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`
-const removeLabel = (o: ServerRemoveOption, anime: boolean) =>
-  `${o.scope === 'movie' ? 'The movie' : o.scope === 'series' ? (anime ? 'The whole series — every season' : 'The whole show') : seasonName(o.season ?? 0)} — ${files(o.files)}${o.size ? `, ${fmtBytes(o.size)}` : ''}`
-const btn = 'rounded-[4px] px-3 py-1 text-xs font-bold uppercase tracking-wide disabled:opacity-50'
-const quiet = 'rounded-[4px] border border-border px-3 py-1 text-xs font-semibold text-text-2 hover:text-text-1 disabled:opacity-50'
+const POLL_MS = 15_000
+
+/**
+ * What to say about a title that is on the server's list: downloading (with % and time left), ready, or not there yet
+ * and why. `asked`: Get this was pressed on this page a moment ago (the server is still searching).
+ */
+export function liveLine(s: ServerStatus, o: { unreleased: boolean; asked: boolean }): { state: 'downloading' | 'ready' | 'waiting'; text: string } {
+  if (s.downloading != null) {
+    const left = timeLeft(s.timeleft ?? null)
+    return { state: 'downloading', text: `Downloading ${s.downloading}%${left ? ` · ${left} left` : ''}` }
+  }
+  if (s.have) return { state: 'ready', text: s.scope === 'movie' || s.have === s.total ? 'Ready to watch' : `Ready to watch — ${s.have} of ${s.total} episodes` }
+  if (o.unreleased) return { state: 'waiting', text: "Not released yet — it downloads by itself when it's out, and you get a notification" }
+  if (o.asked) return { state: 'waiting', text: 'Searching for a copy…' }
+  return { state: 'waiting', text: "No copy found yet — it'll download automatically when one appears" }
+}
 
 /**
  * Title page: what the home server has of this title, a button to ask for it (with the room left on the server and,
  * for a series, which seasons), more seasons of a series that is there, and removing it from the server. Renders
  * nothing (and asks nothing) unless the matching service — Radarr for a movie, Sonarr for a TV show or an anime — is
  * set up. `onEpisodes` gets the episode numbers whose file is on the server, for the ticks on the episode cards.
+ * Once asked for, it follows the title live (every 15 s while the window is visible): searching → downloading with %
+ * and time left → "Ready — Play" (`nextEp`: the episode Play starts at; the home-server player).
  */
-export default function ServerBlock({ anime, onEpisodes }: { anime: Anime; onEpisodes: (episodes: Set<number>) => void }) {
+export default function ServerBlock({ anime, onEpisodes, nextEp = 1 }: { anime: Anime; onEpisodes: (episodes: Set<number>) => void; nextEp?: number }) {
   const { toast } = useToast()
+  const navigate = useNavigate()
   const kind = mediaTypeOf(anime), service = kind === 'movie' ? 'radarr' : 'sonarr', name = kind === 'movie' ? 'Radarr' : 'Sonarr'
+  const unreleased = kind === 'movie' && anime.airing_status === 'NOT_YET_RELEASED'
   const [config, setConfig] = useState<ServerConfigView | null>(null)
   const [status, setStatus] = useState<ServerStatus | null>(null)
   /** The open panel: asking for the title, more seasons of it, or removing it. */
@@ -30,15 +44,13 @@ export default function ServerBlock({ anime, onEpisodes }: { anime: Anime; onEpi
   const [plan, setPlan] = useState<ServerPlan | { ok: false; message: string } | null>(null)
   const [ticked, setTicked] = useState<Set<number>>(new Set())
   const [future, setFuture] = useState(true)
-  const [removal, setRemoval] = useState<Removal | null>(null)
-  const [choice, setChoice] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
+  const [askedAt, setAskedAt] = useState(0)
   const target = config?.[service]
 
   const shownId = useRef(anime.id) // the title on screen now: an answer for another one (the page moved on) is dropped
   shownId.current = anime.id
   const box = useRef<HTMLDivElement>(null)
-  const cancel = useRef<HTMLButtonElement>(null)
 
   useEffect(() => { serverConfig().then(setConfig) }, [])
   const load = useCallback(async () => {
@@ -49,30 +61,34 @@ export default function ServerBlock({ anime, onEpisodes }: { anime: Anime; onEpi
     onEpisodes(new Set(s?.episodes ?? []))
   }, [anime.id]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    setStatus(null); setPanel(null); onEpisodes(new Set())
+    setStatus(null); setPanel(null); setAskedAt(0); onEpisodes(new Set())
     if (target && anime.id) load()
   }, [!!target, anime.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Opening a panel asks the server what it would do: the room and the seasons, or exactly what would be deleted.
+  // Follow it while something is on its way (downloading, or asked for and nothing there yet); paused while hidden.
+  const following = status?.state === 'present' && (status.downloading != null || !status.have)
   useEffect(() => {
-    setPlan(null); setRemoval(null); setChoice(null)
-    if (!panel) return
+    if (!following) return
+    const timer = setInterval(() => { if (!document.hidden) load() }, POLL_MS)
+    const back = () => { if (!document.hidden) load() }
+    document.addEventListener('visibilitychange', back)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', back) }
+  }, [following, load])
+  // Became ready: ask Jellyfin again, so the page's own Play buttons use the file too.
+  const ready = status?.state === 'present' && !!status.have && status.downloading == null
+  useEffect(() => { if (ready) checkLocal([anime.id], true).catch(() => {}) }, [ready, anime.id])
+
+  // Opening a panel asks the server what it would do: the room and the seasons.
+  useEffect(() => {
+    setPlan(null)
+    if (panel !== 'get' && panel !== 'more') return
     const id = anime.id
-    const failed = { ok: false as const, reason: 'unreachable' as const, message: `Could not reach ${name}` }
-    if (panel === 'remove') {
-      cancel.current?.focus() // never the button that deletes
-      window.api.server.removePlan(id).catch(() => failed).then(r => {
-        if (shownId.current !== id) return
-        setRemoval(r) // nothing is chosen for the user, even when there is one choice: Delete stays off until they pick
-      })
-    } else {
-      box.current?.focus()
-      window.api.server.plan(id).catch(() => failed).then(p => {
-        if (shownId.current !== id) return
-        setPlan(p)
-        if (p.ok) { setTicked(new Set(p.seasons?.filter(s => s.ticked).map(s => s.season))); setFuture(!!p.releasing && kind !== 'anime') } // an anime entry is one season: later seasons are other entries, so not by default
-      })
-    }
+    box.current?.focus()
+    window.api.server.plan(id).catch(() => ({ ok: false as const, reason: 'unreachable' as const, message: `Could not reach ${name}` })).then(p => {
+      if (shownId.current !== id) return
+      setPlan(p)
+      if (p.ok) { setTicked(new Set(p.seasons?.filter(s => s.ticked).map(s => s.season))); setFuture(!!p.releasing && kind !== 'anime') } // an anime entry is one season: later seasons are other entries, so not by default
+    })
   }, [panel, anime.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!target || status?.state === 'off') return null
@@ -87,6 +103,7 @@ export default function ServerBlock({ anime, onEpisodes }: { anime: Anime; onEpi
       const r = await work(id)
       toast(r.message)
       serverConfigChanged() // My List's remembered badges are out of date now
+      if (r.ok) setAskedAt(Date.now())
       if (shownId.current === id) setPanel(null)
       await load()
     } catch { toast(`Could not reach ${name}`) } finally { setBusy(false) }
@@ -95,11 +112,11 @@ export default function ServerBlock({ anime, onEpisodes }: { anime: Anime; onEpi
   const seasons = plan?.ok ? plan.seasons ?? [] : []
   const picked = [...ticked].sort((a, b) => a - b)
   const whole = plan?.ok && plan.wholeOnly === true, canAdd = !series || whole || picked.length > 0
-  const request = () => send(id => window.api.server.request(id, series && !whole ? { seasons: picked, future } : undefined))
+  const request = () => send(id => window.api.server.request(id, series && !whole ? { seasons: picked, future } : unreleased ? { via: 'upcoming' } : undefined))
   const more = () => send(id => window.api.server.moreSeasons(id, picked))
-  const option = removal?.ok && choice !== null ? removal.options[choice] : undefined
-  const remove = () => option && send(id => window.api.server.remove(id, option.scope, option.season))
   const tick = (n: number, on: boolean) => setTicked(t => { const next = new Set(t); if (on) next.add(n); else next.delete(n); return next })
+  const live = status?.state === 'present' ? liveLine(status, { unreleased, asked: Date.now() - askedAt < 3 * 60_000 }) : null
+  const playEp = kind === 'movie' ? 1 : status?.episodes?.includes(nextEp) ? nextEp : status?.episodes?.[0] ?? nextEp
 
   const space = plan?.ok ? (
     <p className={`text-xs ${plan.space?.low ? 'font-semibold text-status-onhold' : 'text-text-3'}`}>
@@ -140,7 +157,6 @@ export default function ServerBlock({ anime, onEpisodes }: { anime: Anime; onEpi
               {status.scope === 'seasons' ? ` (season${status.seasons?.length === 1 ? '' : 's'} ${status.seasons?.join(', ')})` : status.scope === 'series' && kind === 'anime' ? ' (whole series)' : ''}
             </span>
           )}
-          {status.scope === 'movie' && <span className="text-text-2">{status.have ? 'Downloaded' : status.downloading != null ? 'Downloading' : 'Not downloaded yet'}</span>}
           <span className="text-text-3">{status.monitored ? `${name} is watching for it` : `Not monitored in ${name}`}</span>
           {!panel && (<>
             {series && <button onClick={() => setPanel('more')} className={quiet}>Get more seasons</button>}
@@ -148,12 +164,31 @@ export default function ServerBlock({ anime, onEpisodes }: { anime: Anime; onEpi
           </>)}
         </>)}
         {status?.state === 'absent' && (<>
-          <span className="text-text-2">Not on your server</span>
-          {!panel && <button onClick={() => setPanel('get')} className={`${btn} bg-accent text-white hover:bg-accent-hover`}>Get this</button>}
+          <span className="text-text-2">{unreleased ? 'Not released yet' : 'Not on your server'}</span>
+          {!panel && <button onClick={() => setPanel('get')} className={`${btn} bg-accent text-white hover:bg-accent-hover`}>{unreleased ? "Get it when it's out" : 'Get this'}</button>}
         </>)}
         {status?.state === 'unmatched' && <span className="text-text-2">Not matched — {status.note}</span>}
         {status?.state === 'error' && <span className="text-status-dropped">{status.note}</span>}
       </div>
+
+      {/* Get it, then watch it: where the request is now. */}
+      {live && (
+        <div className="space-y-1.5 border-t border-border pt-2" role="status">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className={`text-sm font-semibold ${live.state === 'ready' ? 'text-status-completed' : live.state === 'downloading' ? 'text-text-1' : 'text-text-2'}`}>{live.text}</span>
+            {live.state === 'ready' && (
+              <button onClick={() => navigate(`/play/${anime.id}/${playEp}`)} className={`${btn} bg-accent text-white hover:bg-accent-hover`}>
+                ▶ Play{kind === 'movie' ? '' : ` E${playEp}`}
+              </button>
+            )}
+          </div>
+          {live.state === 'downloading' && (
+            <div role="progressbar" aria-label={`${displayTitle(anime)} download`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={status!.downloading!} className="h-1.5 w-full overflow-hidden rounded-full bg-bg-2">
+              <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${status!.downloading}%` }} />
+            </div>
+          )}
+        </div>
+      )}
 
       {panel === 'get' && status?.state === 'absent' && (
         !folder || !target.profile ? (
@@ -162,7 +197,8 @@ export default function ServerBlock({ anime, onEpisodes }: { anime: Anime; onEpi
           <div ref={box} tabIndex={-1} role="group" aria-label={`Add to ${name}?`} className="space-y-2 border-t border-border pt-2 focus:outline-none">
             <p className="text-xs text-text-2">
               Add <span className="font-semibold text-text-1">{displayTitle(anime)}</span> to {name}? Folder <span className="font-mono text-text-1">{folder}</span>, quality <span className="text-text-1">{target.profileName ?? `profile ${target.profile}`}</span>.
-              {' '}{kind === 'movie' ? `${name} starts looking for it straight away.` : whole ? `${name} starts looking for the episodes straight away.` : `${name} starts looking for the seasons ticked below straight away; the others are left alone.`}
+              {' '}{unreleased ? `${name} watches for it and downloads it when it is released; you get a notification when it is ready to watch.`
+                : kind === 'movie' ? `${name} starts looking for it straight away.` : whole ? `${name} starts looking for the episodes straight away.` : `${name} starts looking for the seasons ticked below straight away; the others are left alone.`}
             </p>
             {!plan && <p className="text-xs text-text-3" role="status">Asking {name}…</p>}
             {plan && !plan.ok && <p className="text-xs text-status-dropped" role="alert">{plan.message}</p>}
@@ -207,43 +243,7 @@ export default function ServerBlock({ anime, onEpisodes }: { anime: Anime; onEpi
         </div>
       )}
 
-      {panel === 'remove' && (
-        <div role="alertdialog" aria-label="Remove from server" className="space-y-2 border-t border-border pt-2">
-          {!removal && <p className="text-xs text-text-3" role="status">Asking {name} what is there…</p>}
-          {removal && !removal.ok && <p className="text-xs text-status-dropped" role="alert">{removal.message}</p>}
-          {removal?.ok && (<>
-            <p className="text-xs text-text-2">Delete <span className="font-semibold text-text-1">{removal.title}</span> from your server? Choose what to delete:</p>
-            <div className="space-y-1">
-              {removal.options.map((o, i) => (
-                <label key={`${o.scope}${o.season ?? ''}`} className="flex items-center gap-1.5 text-xs text-text-1">
-                  <input type="radio" name="server-remove" className="h-3.5 w-3.5 accent-accent" checked={choice === i} disabled={busy} onChange={() => setChoice(i)} />
-                  {removeLabel(o, kind === 'anime')}
-                </label>
-              ))}
-            </div>
-            {option && (
-              <p className="text-xs font-semibold text-status-dropped">
-                This deletes {files(option.files)}{option.size ? ` (${fmtBytes(option.size)})` : ''} of {removal.title}
-                {option.scope === 'season' ? ` — ${seasonName(option.season ?? 0).toLowerCase()} —` : option.scope === 'series' ? ' — every season —' : ''} from the server's disk
-                {option.scope === 'season' ? `, and ${name} stops watching for that season` : `, and takes it off ${name}'s list`}. It cannot be undone.
-              </p>
-            )}
-            {option?.shared && (
-              <p className="text-xs font-semibold text-status-onhold">
-                {option.scope === 'series'
-                  ? `The series on the server is shared by the seasons in your list: their files are deleted too${option.others?.length ? ` — ${option.others.join(', ')}` : ''}.`
-                  : `This season on the server is — or may be — shared with another entry of your list, whose files are deleted too${option.others?.length ? ` — ${option.others.join(', ')}` : ''}.`}
-              </p>
-            )}
-            {removal.downloading && <p className="text-xs font-semibold text-status-onhold">A download of this title is in progress — when it finishes it will be imported again. Remove it from the queue in {name} if you do not want that.</p>}
-            <p className="text-xs text-text-3">Your Home Media list, progress and history are not changed.</p>
-          </>)}
-          <div className="flex gap-2">
-            <button ref={cancel} onClick={() => setPanel(null)} disabled={busy} className={quiet}>Cancel</button>
-            <button onClick={remove} disabled={busy || !option} className={`${btn} border border-status-dropped text-status-dropped hover:bg-status-dropped hover:text-white`}>{busy ? 'Deleting…' : 'Delete from server'}</button>
-          </div>
-        </div>
-      )}
+      {panel === 'remove' && <RemovePanel animeId={anime.id} anime={kind === 'anime'} name={name} onClose={() => setPanel(null)} onRemoved={() => { setPanel(null); load() }} />}
     </div>
   )
 }
