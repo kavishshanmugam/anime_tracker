@@ -150,7 +150,7 @@ export default function ServerBlock({ anime, onEpisodes, nextEp = 1 }: { anime: 
         <span className="text-[11px] font-bold uppercase tracking-wide text-text-3">Home server</span>
         {!status && <span className="text-text-3">Checking…</span>}
         {status?.state === 'present' && (<>
-          <span title={serverScope(status)} className={`font-semibold ${status.have ? 'text-status-completed' : 'text-text-1'}`}>{serverLabel(status)}</span>
+          {live?.state !== 'downloading' && <span title={serverScope(status)} className={`font-semibold ${status.have ? 'text-status-completed' : 'text-text-1'}`}>{serverLabel(status)}</span>}
           {status.scope !== 'movie' && (
             <span className="text-text-2" title={serverScope(status)}>
               {status.have} of {status.total} episodes downloaded
