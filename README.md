@@ -29,7 +29,12 @@ A local-first desktop app for movies, TV shows and anime in one place: track wha
 - **English dub tracking** — dub status (complete / in progress / sub only) from the community MAL-Dubs list, DUB badges, Sub/Dub and airing filters, and a notification when a show's dub finishes
 - **Subtitles** — in the streaming player English subtitle tracks are switched on automatically; change or turn off from the player's ⚙ menu. The home-server player has its own subtitle list (text subtitles of the file)
 - **Profile** — Settings → Profile: your name and avatar (colour or picture, kept on this computer only), a quick stats summary, which page the app opens on, and which notifications you get (new episodes, sequels, dubs)
-- **Streaming-style UI** — Every section is a tab in the top bar (Home, My List, Browse, Seasonal, Calendar, For You, Sequels) with search, notifications, Stats and Settings beside them, rotating hero banner, horizontal shelves, episode thumbnails & titles (AniList), series pages with episode grids, player with Up Next list
+- **Navigation** — the top bar has five tabs: **Home · Movies · TV · Anime · Server**, with search, notifications, Stats, Settings and your profile as icons beside them.
+  - **Home** mixes everything: continue watching and new episodes (anime, movies and TV), what arrived on your home server (with Play), recommendations of every kind (AniList for anime, TMDB recommendations of the movies / shows you liked), new movies, movies coming soon and trending TV.
+  - **Movies** and **TV**: ready on your server, trending, new releases (TV: new episodes this week), coming soon (movies, with *Get it when it's out*), Tamil rows, popular, one genre at a time, and *Browse all* for the full filterable grid. Needs a TMDB key.
+  - **Anime**: the anime home (Up Next, Caught Up, recommendations, what is airing) with **My List, Seasonal, Calendar, For You, Sequels and Browse** as sub-tabs under it. Every old address still works.
+  - **Server**: what is downloading, what is ready to watch, what you asked for, and disk space (see *Home server*). The tab shows a small badge with the number of downloads in progress.
+- **Streaming-style UI** — rotating hero banner, horizontal shelves, episode thumbnails & titles (AniList), series pages with episode grids, player with Up Next list
 - **In-app streaming (anime, from the streaming sites)** — Locked-down player with skip intro/outro (AniSkip), true video fullscreen (⛶ on the video), an on-video ⚙ menu for 0.5–3x speed and "Best available" quality that steps down only when it buffers, auto progress tracking and next-episode prompt
 - **Self-healing sources** — Streaming sites are data-driven, health-checked, auto-failover between mirrors, and new domains are discovered automatically when one dies
 - **Security gate** — Every streaming domain is vetted (malware DNS filters, domain age, redirects, parked/fake-site detection) before the player will load it
@@ -38,7 +43,8 @@ A local-first desktop app for movies, TV shows and anime in one place: track wha
 - **Discovery** — "Because you watched …" rows and "Surprise me" (a random pick from your watchlist, optionally short shows only) on Home, trailers, a Characters & Staff tab with voice actors, studio and staff pages, a countdown to the next episode, and a Dub filter on the calendar
 - **Year in review and streaks** — Stats shows your current and longest watch streak and top studios; "Year in review" sums up a year (episodes, hours, top genres and studios, busiest day, most-binged show). Episode figures only count what you watched or marked in Home Media — imported lists have no per-episode history
 - **Light theme** — Settings → Profile → Theme: Dark, Light or System, plus a choice of six accent colours. The player, banners and artwork stay dark
-- **Update check** — Home Media checks GitHub for a newer release shortly after start-up and from Settings → About; it downloads the installer only when you ask and always asks again before running it
+- **Update check** — Home Media checks GitHub for a newer release shortly after start-up and from Settings → About; *Get the update* opens the release page in your browser, where you download the installer and run it yourself
+- **Logo** — a house with a play button, in the accent colour (`resources/logo.svg`; the app icon is `resources/icon.png`, made from it)
 - **Command palette** — Ctrl+K to search and jump to any show, or run an action: go to a page, continue watching, Surprise me, sync accounts, export a backup
 - **Data export/import** — Full JSON backup and restore
 
@@ -78,11 +84,10 @@ TMDB key or your home-server addresses and keys (they are encrypted for the PC t
 Importing a backup is meant for an empty library or for the library the backup came from: a title in the backup replaces
 a local title that has the same internal number, even when it is a different title.
 
-Home Media can also fetch the new installer itself (Settings → About → Check now). For that to work, the GitHub repository
-must be public and each version published as a normal release (not a draft or pre-release) tagged with the version from
-`package.json` (e.g. `v0.2.0`), with exactly one installer `.exe` attached. The installer is not code-signed: Home Media only
-accepts it over HTTPS from GitHub and checks its size and published checksum, which does not protect against a
-compromised GitHub account.
+Home Media also tells you when there is a new version (Settings → About → Check now): **Get the update** opens the
+release page on GitHub in your browser — download the installer there and run it. For the check to work, the GitHub
+repository must be public and each version published as a normal release (not a draft or pre-release) tagged with the
+version from `package.json` (e.g. `v0.2.0`). The installer is not code-signed, so Windows may warn about it.
 
 ## First-time setup
 
@@ -193,9 +198,34 @@ if Windows is set to use a proxy, requests go through it like any other app's.
   **Get more seasons** and **Remove from server** are on the same line once the title is there (see *Disk space*).
 - In **My List**, a small badge on titles that are on the server (*On server*, *On server 5/12*, *Downloading 40%*,
   *Requested*). *Downloading* counts only what is still on its way; a download that failed or could not be imported
-  shows as *needs attention* (details on the Downloads page).
-- **Downloads** (link in Settings → Home server, or Ctrl+K → *Go to Downloads*): the current queue of both services,
-  refreshed every 15 seconds while the window is visible.
+  shows as *needs attention* (details on the Server tab).
+- The **Server** tab: *Downloading* (the current queue of both services, refreshed every 15 seconds while the window
+  is visible), *Ready to watch* (what was downloaded in the last two weeks, with Play, Open and Remove; *Clear list*
+  hides them without deleting anything), *Coming when released*, *Picked for you* (with *Not interested*), *Asked for*
+  (requests not ready yet) and *Disk space*. Remove uses the same check as the title page.
+
+**Get it, then watch it** — after **Get this**, the title page follows the request live (every 15 seconds while the
+window is visible): *Searching for a copy…* → *Downloading 42% · 12 min left* with a progress bar → **Ready to watch**
+with a **Play** button (the home-server player, at your next episode). When nothing is found it says so plainly: *Not
+released yet* (it downloads by itself when it is out) or *No copy found yet — it'll download automatically when one
+appears*. Every movie is added to Radarr with minimum availability *released*, so it is never grabbed as a cinema
+recording.
+
+**Upcoming list and notifications** — a movie that is not out yet has **Get it when it's out** (on its page and under
+the cards of the *Coming soon* rows on Home and Movies): Radarr watches for it and downloads it on release. Whenever
+something you asked for (Get this, Get it when it's out, Picked for you) has been downloaded, Windows shows a
+notification — *Interstellar is on your home server — ready to watch*; clicking it opens the title. Home Media checks
+every five minutes while it is open, and once at start for what arrived while it was closed; what you were told about
+is remembered, so nothing is announced twice. Turn it off in **Settings → Home server → Notifications**.
+
+**Automatic picks** (off unless you switch it on: **Settings → Home server → Automatic picks**) — Home Media asks Radarr
+for new and upcoming **Tamil and English** movies you are likely to enjoy. It is free and works on this PC only: it
+looks at the movies and shows you rated highly or finished, asks TMDB what fans of those also like (plus TMDB's new,
+upcoming and Tamil lists), keeps movies out in the last 120 days or due in the next 180 that are rated at least
+6.5 by at least 50 people (both adjustable), and ranks them by how many of your favourites point to them, your genres,
+your share of Tamil titles and the rating. Safeguards: at most 3 a week (adjustable, up to 10), runs at most once a
+day, never asks again for a movie you removed, said *Not interested* to, already asked for or already have. Picks show
+on the Server tab as **Picked for you**; *Not interested* removes the movie from Radarr and it is never picked again.
 - Jellyfin: titles that are in its libraries play inside Home Media — see *Watching your own files* below.
 
 **How titles are matched** — nothing is matched by name. Movies are found by their TMDB id. TV shows by their TheTVDB
@@ -432,7 +462,7 @@ there as soon as they are downloaded.
 | Key | Action |
 |-----|--------|
 | Ctrl+K | Command palette / search |
-| Alt+1-7 | Jump to a tab in the top bar (left to right) |
+| Alt+1-5 | Jump to a tab in the top bar (Home, Movies, TV, Anime, Server) |
 | Escape | Go back |
 | F9 | TV mode on / off (see TV mode) |
 | Space (Enter), ← →, ↑ ↓, F, M | Home-server player: play / pause, 10 s back / forward, volume, full screen, mute |
