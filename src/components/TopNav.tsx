@@ -106,7 +106,10 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
       >
         {/* Logo */}
         <button onClick={() => navigate('/')} className="mr-4 flex items-center gap-2">
-          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-sm font-black text-white" aria-hidden="true">▶</span>
+          {/* The app's mark (resources/logo.svg, also the app icon): a house with a play button, in the accent colour. */}
+          <svg className="h-8 w-8 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
+            <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" /><path d="M10 10.75v6.5l5.25-3.25z" fill="currentColor" />
+          </svg>
           <span className="font-display text-lg font-bold tracking-wide text-text-1 hidden whitespace-nowrap sm:block [.tv_&]:hidden">HOME MEDIA</span>
         </button>
 
