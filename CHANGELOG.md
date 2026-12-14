@@ -9,6 +9,27 @@ Version numbers are `MAJOR.MINOR.PATCH`:
 
 Each version has a git tag `vX.Y.Z`. Newest first.
 
+## 0.8.0 — 2026-12-14
+A Netflix-style layout, and the home server does more by itself.
+
+- New top bar: **Home · Movies · TV · Anime · Server**. Home mixes everything (continue watching, new on your server,
+  recommendations, new and coming-soon movies). Anime holds the tracking pages (My List, Seasonal, Calendar, For You,
+  Sequels, Browse). Old links still work.
+- **Server** page: what's downloading (with time left), what's ready to watch (Play), what's coming when released,
+  automatic picks, your requests, and disk space. A badge on Server shows how many are downloading.
+- **Get it, then watch it:** after Get this, the title page shows Searching → Downloading % and time left → Ready ▶ Play.
+- **Coming soon:** "Get it when it's out" on movies not out yet — Radarr downloads each on release.
+- **Notifications:** a Windows notification when something you asked for is ready to watch (also catches up on what
+  arrived while the app was closed). Can be turned off in Settings → Home server.
+- **Automatic picks** (off until you turn it on, Settings → Home server): new Tamil and English movies matched to what
+  you like and watch, requested automatically — at most 3 a week by default, with a minimum rating. "Not interested"
+  removes one and it is never picked again.
+- New logo: a house with a play button.
+- Updates no longer download and run an installer by themselves: "Update available" opens the release page. An
+  unused background connection was removed. (Both are the kind of behaviour antivirus programs like Kaspersky flag.)
+
+Not yet verified on the real server: notifications, automatic picks, the full Get this → Play flow.
+
 ## 0.7.0 — 2026-12-11
 Senpai is now **Home Media**: movies, TV shows and anime in one app, with Tamil movies and a TV mode.
 
