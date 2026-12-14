@@ -1,13 +1,15 @@
 import { Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import TopNav, { NAV } from './TopNav'
+import AnimeTabs from './AnimeTabs'
+import { isAnimePage } from '@/lib/nav'
 import { loadProfile } from '@/hooks/useProfile'
 
 // "Open on: My List" (Settings → Profile) applies once, when the app starts.
 let startPageApplied = false
 
 // Pages with a full-bleed hero banner: the nav floats transparently over it until you scroll.
-const HERO_ROUTES = [/^\/$/, /^\/anime\/[^/]+$/]
+const HERO_ROUTES = [/^\/$/, /^\/anime$/, /^\/anime\/[^/]+$/]
 
 // Scroll position per history entry, so Back returns exactly where you were.
 const scrollByKey = new Map<string, number>()
@@ -32,7 +34,7 @@ export default function Layout() {
       const tag = (e.target as HTMLElement).tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
       if (e.key === 'Escape' && !document.querySelector('[data-command-palette]')) { navigate(-1); return }
-      if (e.altKey && e.key >= '1' && e.key <= '7') {
+      if (e.altKey && e.key >= '1' && e.key <= String(NAV.length)) {
         navigate(NAV[Number(e.key) - 1].to) // same order as the tabs in the bar
       }
     }
@@ -66,6 +68,8 @@ export default function Layout() {
         <TopNav overlay={hero && !scrolled} />
         {/* Hero pages pull up under the transparent nav; others get the standard page frame. */}
         <div data-tv-content className={hero ? '-mt-[60px]' : 'mx-auto max-w-[1600px] px-4 py-8 lg:px-10'}>
+          {/* The Anime tab's own tabs; its hero home shows them under the hero instead. */}
+          {!hero && isAnimePage(location.pathname) && <AnimeTabs className="mb-6" />}
           <Outlet />
         </div>
       </main>

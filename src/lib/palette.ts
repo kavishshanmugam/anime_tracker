@@ -1,6 +1,6 @@
 // Command palette actions (Ctrl+K): the registry, the "Continue watching" entries and the filter.
 import type { AnimeWithEntry } from '@/types'
-import { NAV } from '@/lib/nav'
+import { ANIME_TABS, NAV } from '@/lib/nav'
 import { pickRandom } from '@/lib/recommend'
 import { computeUpNext, type ScheduleRow } from '@/lib/upnext'
 import { watchPath } from '@/lib/watch'
@@ -33,10 +33,11 @@ export async function exportBackup(toast: (message: string) => void): Promise<vo
 
 const PAGES = [
   ...NAV,
+  ...ANIME_TABS.filter(t => t.to !== '/anime'),
   { to: '/stats', label: 'Stats', desc: 'Your watching in numbers' },
   { to: '/wrapped', label: 'Year in review', desc: 'This year: episodes, top genres, streaks' },
   { to: '/settings', label: 'Settings', desc: 'Profile, playback, sources, accounts, home server, data' },
-  { to: '/downloads', label: 'Downloads', desc: 'What your home server is downloading' },
+  { to: '/settings?tab=server', label: 'Automatic picks (Settings)', desc: 'Movies picked for you and requested by themselves (Settings → Home server)' },
 ]
 
 /** Every fixed action. "Continue watching" entries depend on the library and come from continueActions(). */

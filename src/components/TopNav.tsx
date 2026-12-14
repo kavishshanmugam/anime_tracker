@@ -10,7 +10,8 @@ import { Avatar } from './ProfileSettings'
 import { NAV } from '@/lib/nav'
 import { useUpdate } from '@/hooks/useUpdate'
 import { useToast } from '@/hooks/useToast'
-import { fmtBytes } from '@/lib/server'
+import { fmtBytes, serverConfig, serverConfigChanged } from '@/lib/server'
+import { runPicks } from '@/lib/picks'
 
 export { NAV }
 // Airing sync runs once per app session (TopNav mounts on several pages).
@@ -21,6 +22,26 @@ const Icon = {
   stats: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 20V10M12 20V4M19 20v-7" /></svg>,
   gear: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33h0a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51h0a1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v0a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z" /></svg>,
   bell: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 01-3.46 0" /></svg>,
+}
+
+/**
+ * How many downloads Sonarr / Radarr have going (the Server tab's badge). Asked every 30 s while the window is visible,
+ * and only when one of them is set up.
+ */
+function useDownloading(): number {
+  const [n, setN] = useState(0)
+  useEffect(() => {
+    let alive = true
+    const load = () => serverConfig().then(c => {
+      if (!c?.sonarr && !c?.radarr) { setN(0); return }
+      if (!document.hidden) return window.api.server.queue().then(q => { if (alive) setN(q.items.filter(i => i.status === 'downloading' || i.status === 'queued').length) })
+    }).catch(() => {})
+    load()
+    const t = setInterval(load, 30_000)
+    document.addEventListener('visibilitychange', load)
+    return () => { alive = false; clearInterval(t); document.removeEventListener('visibilitychange', load) }
+  }, [])
+  return n
 }
 
 function useOutside(open: boolean, close: () => void) {
@@ -46,6 +67,7 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
   const update = useUpdate()
   const { toast } = useToast()
   const bellRef = useOutside(menu === 'bell', close)
+  const downloading = useDownloading()
 
   useEffect(close, [location.pathname])
 
@@ -77,11 +99,19 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
         const library = await window.api.db.getLibrary()
         if ((await loadProfile()).notify.dubs) for (const c of await dubChanges(library)) addNotification({ type: 'dub', ...c })
       } catch { /* offline */ }
+      // Automatic picks (off unless switched on; at most once a day — runPicks keeps the date).
+      try {
+        const picked = await runPicks(await window.api.db.getLibrary())
+        if (picked.length) { serverConfigChanged(); toast(`Picked for you and asked Radarr for: ${picked.join(', ')}`) }
+      } catch { /* offline */ }
     }
     run()
     // Re-sync every 3 hours so newly announced / delayed episodes are picked up while the app stays open.
     setInterval(run, 3 * 3_600_000) // app-lifetime timer; started once
   }, [addNotification])
+
+  // A "Ready to watch" notification was clicked: its title page.
+  useEffect(() => window.api?.app.onOpen(p => { if (/^\/anime\/\d+$/.test(p)) navigate(p) }), [navigate])
 
   // The automatic clean-up of the home server removed something: said at once, and kept in the notifications.
   useEffect(() => window.api?.server.onCleaned(removed => {
@@ -115,7 +145,12 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
 
         <nav className="flex min-w-0 items-stretch overflow-x-auto [scrollbar-width:none]">
           {NAV.map(n => (
-            <NavLink key={n.to} to={n.to} end={n.to === '/'} title={n.desc} className={({ isActive }) => link(isActive)}>{n.label}</NavLink>
+            <NavLink key={n.to} to={n.to} end title={n.desc} className={({ isActive }) => link(isActive || !!n.also?.includes(location.pathname))}>
+              {n.label}
+              {n.to === '/server' && downloading > 0 && (
+                <span title={`${downloading} downloading`} className="ml-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-bold text-white">{downloading}</span>
+              )}
+            </NavLink>
           ))}
         </nav>
 

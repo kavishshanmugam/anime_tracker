@@ -8,7 +8,7 @@ import { compareVersions, isNewer, isAllowedDownloadUrl, safeAssetName, pickInst
 import { progressAfterWatching } from '../src/lib/progress'
 import { dayKey, parseDay, streaks, wrapped, parseGenres, type WrappedShow, type WrappedRows } from '../src/lib/stats'
 import { ACTIONS, continueActions, filterActions, moveIndex } from '../src/lib/palette'
-import { NAV } from '../src/lib/nav'
+import { ANIME_TABS, NAV } from '../src/lib/nav'
 import { copyFilter, oldLibraryChanged, parseMarker, pickUserData, readMarker, writeMarker, type Io } from '../electron/user-data'
 import type { AnimeWithEntry } from '../src/types'
 
@@ -122,12 +122,12 @@ test('filters by case-insensitive substring of the label', () => {
   assert.deepEqual(filterActions(ACTIONS, 'backup').map(a => a.id), ['export'])
   assert.deepEqual(filterActions(ACTIONS, 'zzz'), [])
 })
-test('registry: every main page plus Stats, Year in review, Settings, Downloads; unique ids', () => {
+test('registry: every main page and anime tab plus Stats, Year in review, Settings, automatic picks; unique ids', () => {
   const ids = ACTIONS.map(a => a.id)
   assert.equal(new Set(ids).size, ids.length)
-  for (const to of [...NAV.map(n => n.to), '/stats', '/wrapped', '/settings', '/downloads']) assert.ok(ids.includes(`go:${to}`), to)
+  for (const to of [...NAV.map(n => n.to), ...ANIME_TABS.map(t => t.to), '/stats', '/wrapped', '/settings', '/settings?tab=server']) assert.ok(ids.includes(`go:${to}`), to)
   for (const id of ['surprise', 'sync', 'export']) assert.ok(ids.includes(id), id)
-  assert.deepEqual(filterActions(ACTIONS, 'go to').length, NAV.length + 4)
+  assert.deepEqual(filterActions(ACTIONS, 'go to').length, NAV.length + ANIME_TABS.length - 1 + 4)
 })
 test('page actions navigate to their route', () => {
   const went: string[] = []

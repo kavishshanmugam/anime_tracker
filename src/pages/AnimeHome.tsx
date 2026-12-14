@@ -10,7 +10,7 @@ import { getRecommendations, getSeasonAnime, getTrendingAnime } from '@/lib/anil
 import { getBecauseShelves, getPersonalRecommendations, pickRandom, pickSources, type BecauseShelf, type Recommendation } from '@/lib/recommend'
 import { getEpisodeMeta, type EpisodeMeta } from '@/lib/episodes'
 import { anilistPath, ensureLocal, watchPath } from '@/lib/watch'
-import { completionTotal } from '@/lib/media'
+import { completionTotal, isAnime } from '@/lib/media'
 import { computeUpNext, nextAiringByAnime, timeUntil, type ScheduleRow } from '@/lib/upnext'
 import { useDubs } from '@/hooks/useDubs'
 import { progressAfterWatching } from '@/lib/progress'
@@ -19,6 +19,7 @@ import { getResume, loadResume } from '@/lib/resume'
 import type { AniListMedia, AnimeWithEntry } from '@/types'
 import { displayTitle } from '@/lib/title'
 import { announceCompleted } from '@/components/FinishedModal'
+import AnimeTabs from '@/components/AnimeTabs'
 
 function currentSeason() {
   const m = new Date().getMonth()
@@ -30,9 +31,12 @@ const isStale = (d: string | null) => !!d && Date.now() - new Date(d).getTime() 
 // Remote shelves are cached for the session so going back to Home is instant.
 let remoteCache: { trending: AniListMedia[]; season: AniListMedia[] } | null = null
 
-export default function Home() {
+/** The Anime tab's home (the app's home before 0.8): up next, recommendations, what is airing. */
+export default function AnimeHome() {
   const navigate = useNavigate()
-  const { entries, loading, updateEntry, refresh } = useLibrary()
+  const { entries: everything, loading, updateEntry, refresh } = useLibrary()
+  // Anime only: movies and TV shows have their own tabs, and Home mixes everything.
+  const entries = useMemo(() => everything.filter(isAnime), [everything])
   const { toast } = useToast()
   const [trending, setTrending] = useState<AniListMedia[]>(remoteCache?.trending ?? [])
   const [season, setSeason] = useState<AniListMedia[]>(remoteCache?.season ?? [])
@@ -241,6 +245,7 @@ export default function Home() {
 
       {/* Pulled up over the hero's fade; in the light theme the hero stays dark, so the content starts below it instead. */}
       <div className="relative z-10 -mt-16 space-y-10 [[data-theme=light]_&]:mt-8">
+        <AnimeTabs className="px-4 lg:px-10" />
         {!loading && entries.length === 0 && (
           <div className="mx-4 flex flex-wrap items-center justify-between gap-4 rounded-card border border-accent/30 bg-accent/10 p-5 lg:mx-10">
             <div>

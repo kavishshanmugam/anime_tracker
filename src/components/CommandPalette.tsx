@@ -29,8 +29,8 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
   // Actions first (all of them until you type, then the ones matching), anime results under them.
   const actions = useMemo(
-    // "Go to Downloads" only once Sonarr or Radarr is set up.
-    () => open ? filterActions([...continueActions(entries, schedule), ...ACTIONS.filter(a => hasServer || a.id !== 'go:/downloads')], query) : [],
+    // "Go to Server" only once Sonarr or Radarr is set up.
+    () => open ? filterActions([...continueActions(entries, schedule), ...ACTIONS.filter(a => hasServer || a.id !== 'go:/server')], query) : [],
     [open, entries, schedule, query, hasServer],
   )
   const shown = loading ? [] : results

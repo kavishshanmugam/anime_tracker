@@ -20,6 +20,7 @@
     "test:server": "esbuild scripts/test-server.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-test/test-server.cjs --log-level=warning && node dist-test/test-server.cjs",
     "test:space": "esbuild scripts/test-space.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-test/test-space.cjs --log-level=warning && node dist-test/test-space.cjs",
     "test:play": "esbuild scripts/test-play.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-test/test-play.cjs --log-level=warning && node dist-test/test-play.cjs",
+    "test:picks": "esbuild scripts/test-picks.ts --bundle --platform=node --format=cjs --outfile=dist-test/test-picks.cjs --log-level=warning && node dist-test/test-picks.cjs",
     "test:sources": "esbuild scripts/test-sources.ts --bundle --platform=node --format=cjs --outfile=dist-test/test-sources.cjs --log-level=warning && node dist-test/test-sources.cjs"
   },
   "dependencies": {

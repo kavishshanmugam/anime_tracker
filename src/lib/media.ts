@@ -33,3 +33,11 @@ export const PLAYBACK_LATER = 'Movies and TV shows play from your own home serve
 
 /** "S02E05". */
 export const seasonEpisode = (season: number, episode: number) => `S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`
+
+/** TMDB's genre ids (their /genre/{type}/list, which does not change): the genre rows of Movies / TV and the automatic picks' taste match. */
+export const TMDB_GENRES: Record<'movie' | 'tv', [number, string][]> = {
+  movie: [[28, 'Action'], [12, 'Adventure'], [16, 'Animation'], [35, 'Comedy'], [80, 'Crime'], [99, 'Documentary'], [18, 'Drama'], [10751, 'Family'],
+    [14, 'Fantasy'], [36, 'History'], [27, 'Horror'], [10402, 'Music'], [9648, 'Mystery'], [10749, 'Romance'], [878, 'Science Fiction'], [53, 'Thriller'], [10752, 'War']],
+  tv: [[10759, 'Action & Adventure'], [16, 'Animation'], [35, 'Comedy'], [80, 'Crime'], [99, 'Documentary'], [18, 'Drama'], [10751, 'Family'],
+    [9648, 'Mystery'], [10764, 'Reality'], [10765, 'Sci-Fi & Fantasy'], [10768, 'War & Politics']],
+}

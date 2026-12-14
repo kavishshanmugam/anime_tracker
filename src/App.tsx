@@ -12,6 +12,9 @@ function TvKeys() { useTvNav(); return null }
 import { lazy, Suspense } from 'react'
 
 const Home = lazy(() => import('@/pages/Home'))
+const AnimeHome = lazy(() => import('@/pages/AnimeHome'))
+const MediaHome = lazy(() => import('@/pages/MediaHome'))
+const Server = lazy(() => import('@/pages/Server'))
 const Library = lazy(() => import('@/pages/Library'))
 const ComingForYou = lazy(() => import('@/pages/ComingForYou'))
 const Calendar = lazy(() => import('@/pages/Calendar'))
@@ -24,7 +27,6 @@ const Seasonal = lazy(() => import('@/pages/Seasonal'))
 const BrowseAll = lazy(() => import('@/pages/BrowseAll'))
 const Works = lazy(() => import('@/pages/Works'))
 const Settings = lazy(() => import('@/pages/Settings'))
-const Downloads = lazy(() => import('@/pages/Downloads'))
 const Watch = lazy(() => import('@/pages/Watch'))
 const Play = lazy(() => import('@/pages/Play'))
 const Layout = lazy(() => import('@/components/Layout'))
@@ -63,6 +65,10 @@ function AppRoutes() {
           needsOnboarding ? <Navigate to="/onboarding" replace /> :
           <Suspense fallback={<LoadingFallback hero />}><Home /></Suspense>
         } />
+        <Route path="/anime" element={<Suspense fallback={<LoadingFallback hero />}><AnimeHome /></Suspense>} />
+        <Route path="/movies" element={<Suspense fallback={<LoadingFallback />}><MediaHome key="movie" type="movie" /></Suspense>} />
+        <Route path="/tv" element={<Suspense fallback={<LoadingFallback />}><MediaHome key="tv" type="tv" /></Suspense>} />
+        <Route path="/server" element={<Suspense fallback={<LoadingFallback />}><Server /></Suspense>} />
         <Route path="/library" element={<Suspense fallback={<LoadingFallback />}><Library /></Suspense>} />
         <Route path="/coming-for-you" element={<Suspense fallback={<LoadingFallback />}><ComingForYou /></Suspense>} />
         <Route path="/calendar" element={<Suspense fallback={<LoadingFallback />}><Calendar /></Suspense>} />
@@ -75,7 +81,7 @@ function AppRoutes() {
         <Route path="/studio/:id" element={<Suspense fallback={<LoadingFallback />}><Works kind="studio" /></Suspense>} />
         <Route path="/staff/:id" element={<Suspense fallback={<LoadingFallback />}><Works kind="staff" /></Suspense>} />
         <Route path="/settings" element={<Suspense fallback={<LoadingFallback />}><Settings /></Suspense>} />
-        <Route path="/downloads" element={<Suspense fallback={<LoadingFallback />}><Downloads /></Suspense>} />
+        <Route path="/downloads" element={<Navigate to="/server" replace />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

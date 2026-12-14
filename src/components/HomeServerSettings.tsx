@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { capsText, fmtBytes, playCaps, serverConfigChanged, spaceText } from '@/lib/server'
 import { tmdbHasKey } from '@/lib/media'
+import { PICK_DEFAULTS, checkLog, loadPickSettings, pickRule, savePickSettings, PICK_LOG, type PickLog, type PickSettings } from '@/lib/picks'
 import type { ElectronAPI, PlayCaps,ServerCleanSettings, ServerCleanView, ServerConfigView, ServerName, ServerServiceView } from '@/types'
 
 const INFO: Record<ServerName, { name: string; example: string; does: string; key: string }> = {
@@ -94,18 +95,71 @@ export default function HomeServerSettings() {
             {jf && <> Jellyfin has {jf.counts.movies} movies and {jf.counts.series} shows ({jf.counts.episodes} episodes) in {jf.libraries.length} {jf.libraries.length === 1 ? 'library' : 'libraries'}{jf.libraries.length ? `: ${jf.libraries.map(l => l.name).join(', ')}` : ''}.</>}
           </p>
         </div>
-        {(config?.sonarr || config?.radarr) && <Link to="/downloads" className="inline-block text-sm text-accent hover:underline">See what is downloading →</Link>}
+        {(config?.sonarr || config?.radarr) && <Link to="/server" className="inline-block text-sm text-accent hover:underline">See what is downloading →</Link>}
       </section>
 
       {config && SERVICES.map(s => <ServiceCard key={s} service={s} view={config[s]} live={live[s]} onChange={c => changed(c, s)} onTest={() => check(s)} />)}
+      {(config?.sonarr || config?.radarr) && <Notify />}
+      {config?.radarr && <Picks />}
       {(config?.sonarr || config?.radarr) && <AutoClean key={`${config.sonarr?.url}|${config.radarr?.url}`} />}
     </div>
   )
 }
 
+/** Windows notifications when something asked for is ready to watch (on by default). */
+function Notify() {
+  const [on, setOn] = useState<boolean | null>(null)
+  useEffect(() => { window.api.server.tracked().then(t => setOn(t.notify)).catch(() => {}) }, [])
+  if (on === null) return null
+  return (
+    <section className="space-y-2 rounded-card border border-border bg-bg-1 p-4">
+      <h2 className="font-display text-base font-semibold text-text-1">Notifications</h2>
+      <label className="flex items-center gap-2 text-sm text-text-1">
+        <input type="checkbox" checked={on} onChange={e => window.api.server.setNotify(e.target.checked).then(setOn)} className="h-4 w-4 accent-accent" />
+        Tell me when something I asked for is ready to watch
+      </label>
+      <p className="text-xs text-text-3">A Windows notification when a movie or episode you asked for (Get this, Get it when it's out, Picked for you) has been downloaded. Checked every few minutes while Home Media is open, and once when it starts for what arrived while it was closed.</p>
+    </section>
+  )
+}
+
+/** Automatic picks: off by default; how many a week and how well rated, and what was picked. */
+function Picks() {
+  const [s, setS] = useState<PickSettings | null>(null)
+  const [log, setLog] = useState<PickLog[]>([])
+  useEffect(() => {
+    loadPickSettings().then(setS).catch(() => setS(PICK_DEFAULTS))
+    window.api.db.getAppState(PICK_LOG).then(v => { try { setLog(checkLog(JSON.parse(v ?? '[]'))) } catch { /* none */ } }).catch(() => {})
+  }, [])
+  if (!s) return null
+  const save = (patch: Partial<PickSettings>) => { const next = { ...s, ...patch }; setS(next); savePickSettings(next).catch(() => {}) }
+  const num = (label: string, key: 'perWeek' | 'minRating' | 'minVotes', min: number, max: number, step = 1) => (
+    <label className="flex items-center gap-2">{label}
+      <input type="number" min={min} max={max} step={step} defaultValue={s[key]} key={`${key}${s[key]}`}
+        onBlur={e => { const n = Number(e.target.value); if (Number.isFinite(n) && n >= min && n <= max) save({ [key]: n }); else e.target.value = String(s[key]) }} className={`${input} w-20`} />
+    </label>
+  )
+  return (
+    <section className="space-y-3 rounded-card border border-border bg-bg-1 p-4">
+      <h2 className="font-display text-base font-semibold text-text-1">Automatic picks</h2>
+      <label className="flex items-center gap-2 text-sm text-text-1">
+        <input type="checkbox" checked={s.on} onChange={e => save({ on: e.target.checked })} className="h-4 w-4 accent-accent" />
+        Ask Radarr for new Tamil and English movies I am likely to enjoy
+      </label>
+      <p className="text-xs text-text-3">{pickRule(s)} Runs at most once a day while Home Media is open. Picks show on the Server tab as "Picked for you", where Not interested removes one and it is never picked again.</p>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-text-2">
+        {num('Most picks a week', 'perWeek', 1, 10)}
+        {num('Lowest TMDB rating', 'minRating', 0, 9, 0.5)}
+        {num('Fewest votes', 'minVotes', 0, 100000, 10)}
+      </div>
+      {log.length > 0 && <p className="text-xs text-text-3">Picked lately: {log.slice(0, 6).map(p => p.title).join(', ')}</p>}
+    </section>
+  )
+}
+
 const when = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString() }
 /** Removing watched titles from the server by itself. Off unless switched on here; what it would remove is shown either way. */
-function AutoClean() {
+export function AutoClean() {
   const [view, setView] = useState<ServerCleanView | null>(null)
   const [days, setDays] = useState('')
   const [error, setError] = useState<string | null>(null)

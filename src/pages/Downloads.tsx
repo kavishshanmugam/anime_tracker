@@ -6,8 +6,8 @@ import type { ElectronAPI } from '@/types'
 type Queue = Awaited<ReturnType<ElectronAPI['server']['queue']>>
 const EVERY_MS = 15_000
 
-/** What Sonarr and Radarr are downloading right now. Refreshes by itself while the window is visible. */
-export default function Downloads() {
+/** What Sonarr and Radarr are downloading right now. Refreshes by itself while the window is visible. `embedded`: a section of the Server page. */
+export default function Downloads({ embedded = false }: { embedded?: boolean }) {
   const [queue, setQueue] = useState<Queue | null>(null)
   const [busy, setBusy] = useState(false)
   const [at, setAt] = useState<number | null>(null)
@@ -28,10 +28,10 @@ export default function Downloads() {
   }, [load])
 
   return (
-    <div className="mx-auto max-w-3xl space-y-5">
+    <div className={embedded ? 'space-y-3' : 'mx-auto max-w-3xl space-y-5'}>
       <div className="flex flex-wrap items-end gap-3">
         <div className="flex-1">
-          <h1 className="font-display text-3xl font-black text-text-1">Downloads</h1>
+          {embedded ? <h2 className="font-display text-xl font-bold text-text-1">Downloading</h2> : <h1 className="font-display text-3xl font-black text-text-1">Downloads</h1>}
           <p className="text-sm text-text-3">What your home server is getting right now (Sonarr and Radarr).</p>
         </div>
         {at && <span className="text-xs text-text-3">Updated {new Date(at).toLocaleTimeString()}</span>}
@@ -39,7 +39,7 @@ export default function Downloads() {
       </div>
 
       {!queue && <p className="text-sm text-text-3" role="status">Asking your home server…</p>}
-      {queue && !queue.configured && (
+      {queue && !queue.configured && !embedded && (
         <p className="text-sm text-text-3">No home server is set up yet. Connect Sonarr or Radarr in <Link to="/settings?tab=server" className="text-accent hover:underline">Settings → Home server</Link>.</p>
       )}
       {queue?.errors.map(e => <p key={e.service} className="text-sm text-status-dropped">{e.service}: {e.message}</p>)}
