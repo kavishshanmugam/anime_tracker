@@ -534,7 +534,7 @@ export interface ElectronAPI {
     state: () => Promise<UpdateState>
     /** Asks GitHub for the latest release. Never throws for offline / no release: see `status` and `message`. */
     check: () => Promise<UpdateState>
-    /** Downloads the installer (progress arrives through onState), then asks with a native dialog before running it. */
+    /** Opens the release page in the browser (the app itself never downloads or runs an installer). */
     install: () => Promise<UpdateState>
     onState: (callback: (state: UpdateState) => void) => () => void
   }

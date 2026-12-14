@@ -120,7 +120,7 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
 
         <div className="flex shrink-0 items-center gap-1">
           {update.available && (
-            <button onClick={() => navigate('/settings?tab=about')} title={`Home Media ${update.latest} is available — open Settings to install it`}
+            <button onClick={() => navigate('/settings?tab=about')} title={`Home Media ${update.latest} is available — open Settings to get it`}
               className="mr-1 whitespace-nowrap rounded-full border border-accent/40 bg-accent/10 px-3 py-1 text-xs font-semibold text-accent transition-colors hover:bg-accent/20">
               Update available
             </button>

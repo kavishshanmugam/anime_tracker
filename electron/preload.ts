@@ -166,9 +166,5 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.removeAllListeners('deep-link')
       ipcRenderer.on('deep-link', (_event, url) => callback(url))
     },
-    onExtensionMessage: (callback: (msg: any) => void) => {
-      ipcRenderer.removeAllListeners('extension:message')
-      ipcRenderer.on('extension:message', (_event, msg) => callback(msg))
-    },
   },
 })

@@ -1,12 +1,14 @@
-// Update check against GitHub Releases — no auto-update library, and nothing is ever installed without a click
-// in Settings plus a native confirmation. The installer is NOT code-signed: what protects the download is HTTPS to
-// GitHub-only hosts, the size (and SHA-256, when GitHub publishes one) from the release, and the user's confirmation.
-import { app, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
+// Update check against GitHub Releases — no auto-update library. "Get the update" in Settings opens the release page
+// in the browser; nothing is downloaded or run by the app itself (see install()). The download helpers below are kept,
+// with their tests, for a future signed installer.
+import { app, ipcMain, shell, type BrowserWindow } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import crypto from 'node:crypto'
 
 const RELEASE_URL = 'https://api.github.com/repos/kavishshanmugam/anime_tracker/releases/latest'
+const RELEASES_PAGE = 'https://github.com/kavishshanmugam/anime_tracker/releases/latest'
+let releasePage = RELEASES_PAGE
 const MAX_BYTES = 300 * 1024 * 1024
 const MAX_HOPS = 5
 const STALL_MS = 30_000
@@ -193,10 +195,6 @@ export interface UpdateState {
 }
 
 let state: UpdateState = { current: '', latest: null, available: false, canInstall: false, notes: '', status: 'idle' }
-let installer: Installer | null = null
-let downloaded: { version: string; file: string; installer: Installer } | null = null
-/** Set while a download runs; aborting it also deletes the partial file. */
-let cancelDownload: AbortController | null = null
 let getWindow: () => BrowserWindow | null = () => null
 
 function set(patch: Partial<UpdateState>): UpdateState {
@@ -223,10 +221,10 @@ async function check(): Promise<UpdateState> {
     if (!parseVersion(release?.tag_name)) throw new Error('The latest release has no version tag')
     const latest = String(release.tag_name).trim().replace(/^v/, '')
     const available = isNewer(latest, state.current)
-    installer = available ? pickInstaller(release.assets) : null
+    if (typeof release.html_url === 'string' && release.html_url.startsWith(`${RELEASES_PAGE.slice(0, -'/latest'.length)}/`)) releasePage = release.html_url
     return set({
-      status: available && downloaded?.version === latest ? 'ready' : 'idle',
-      latest, available, canInstall: !!installer, checkedAt: Date.now(),
+      status: 'idle',
+      latest, available, canInstall: available, checkedAt: Date.now(),
       notes: typeof release.body === 'string' ? release.body.replace(/\r\n/g, '\n').slice(0, 20_000) : '',
     })
   } catch (e: any) {
@@ -236,41 +234,16 @@ async function check(): Promise<UpdateState> {
   }
 }
 
+/**
+ * "Get the update": opens the release page in the browser. The installer is downloaded and run by the user from there.
+ * ponytail: download() and its checks stay (tested) but nothing calls them: an app that downloads an
+ * unsigned .exe and starts it is what behaviour-based antivirus flags as a dropper (Kaspersky PDM flagged 0.7.0).
+ * Code-sign the installer before ever wiring it back.
+ */
 async function install(): Promise<UpdateState> {
-  const target = installer, version = state.latest
-  if (busy() || !state.available || !target || !version) return state
-  try {
-    if (downloaded?.version !== version || !fs.existsSync(downloaded.file)) {
-      set({ status: 'downloading', message: undefined, progress: { received: 0, total: target.size } })
-      cancelDownload = new AbortController()
-      try {
-        const file = await download(target, app.getPath('temp'), (received, total) => set({ progress: { received, total } }), cancelDownload.signal)
-        downloaded = { version, file, installer: target }
-      } finally { cancelDownload = null }
-    }
-    set({ status: 'ready', progress: undefined })
-    const options = {
-      type: 'question' as const, buttons: ['Install and close Home Media', 'Not now'], defaultId: 1, cancelId: 1, noLink: true,
-      title: 'Home Media update', message: `Install Home Media ${version}?`,
-      detail: `The installer was downloaded from GitHub to:\n${downloaded.file}\n\nIt is not code-signed, so Windows may show a SmartScreen warning. Home Media will close and the installer will start.`,
-    }
-    const win = getWindow()
-    const { response } = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
-    if (response !== 0) return state
-    // The file sat in the temp folder while the dialog was open (or since an earlier "Not now"): check it again
-    // right before running it. ponytail: a swap in the instant between this check and the launch is not covered.
-    if (!fileMatches(downloaded.file, downloaded.installer)) {
-      try { fs.rmSync(path.dirname(downloaded.file), { recursive: true, force: true }) } catch { /* */ }
-      downloaded = null
-      throw new Error('the downloaded installer changed on disk and was deleted. Download it again.')
-    }
-    const failure = await shell.openPath(downloaded.file)
-    if (failure) throw new Error(failure)
-    app.quit()
-    return state
-  } catch (e: any) {
-    return set({ status: 'error', progress: undefined, message: `Update failed: ${String(e?.message ?? e)}` })
-  }
+  if (!state.available) return state
+  await shell.openExternal(releasePage).catch(() => {})
+  return state
 }
 
 export function initUpdater(win: () => BrowserWindow | null): void {
@@ -282,8 +255,6 @@ export function initUpdater(win: () => BrowserWindow | null): void {
   // Downloads from earlier runs are never reused (what was downloaded is only remembered in memory): clear them out.
   // (Not from a second instance on its way out: the folder could be the first instance's download in progress.)
   if (app.hasSingleInstanceLock()) removeOldDownloads(app.getPath('temp'))
-  // Quitting mid-download: stop it and delete the partial file. (A finished installer that is about to run is not touched.)
-  app.on('before-quit', () => cancelDownload?.abort())
   // One quiet check shortly after start-up; test runs (SENPAI_NO_SOURCE_CHECKS) stay off the network.
   if (!process.env.SENPAI_NO_SOURCE_CHECKS) setTimeout(() => { check() }, 15_000)
 }

@@ -81,7 +81,6 @@ if (!gotLock) {
 }
 
 let mainWindow: BrowserWindow | null = null
-let wss: any = null // WebSocket server ref for cleanup
 
 function getWasmPath(): string {
   if (isDev) {
@@ -192,30 +191,6 @@ function createWindow(): void {
   })
 }
 
-// WebSocket server for browser extension communication
-function startExtensionServer(): void {
-  // ponytail: lazy import, only needed at runtime
-  import('ws').then(({ WebSocketServer }) => {
-    wss = new WebSocketServer({ host: '127.0.0.1', port: 9876 })
-
-    wss.on('connection', (ws) => {
-      ws.on('message', (raw) => {
-        try {
-          const msg = JSON.parse(raw.toString())
-          // Forward to renderer
-          mainWindow?.webContents.send('extension:message', msg)
-        } catch { /* ignore malformed messages */ }
-      })
-    })
-
-    wss.on('error', (err) => {
-      console.error('Extension WS server error:', err.message)
-    })
-  }).catch(() => {
-    console.warn('ws module not available, extension server disabled')
-  })
-}
-
 app.on('second-instance', () => {
   if (mainWindow) {
     if (mainWindow.isMinimized()) mainWindow.restore()
@@ -300,14 +275,12 @@ app.whenReady().then(async () => {
   mainWindow?.on('blur', applyMediaKeys)
   mainWindow?.webContents.on('render-process-gone', dropMediaKeys)
   mainWindow?.webContents.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) dropMediaKeys() }) // a reload; hash routes are in-place
-  startExtensionServer()
   initUpdater(() => mainWindow)
 })
 
 app.on('before-quit', () => {
   globalShortcut.unregisterAll()
   flushStreamState()
-  if (wss) { try { wss.close() } catch {} }
 })
 
 app.on('window-all-closed', () => {

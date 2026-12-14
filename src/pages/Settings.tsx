@@ -443,16 +443,13 @@ function UpdatesSettings() {
         {state.available && state.canInstall && (
           <button onClick={install} disabled={busy}
             className="rounded-card bg-accent px-4 py-2 text-sm font-medium text-text-1 hover:bg-accent-hover disabled:opacity-50">
-            {state.status === 'ready' ? 'Install…' : 'Download & install'}
+            Get the update
           </button>
         )}
       </div>
-      {state.available && !state.canInstall && (
-        <p className="text-xs text-text-3">This release has no installer Home Media can download and verify; get it from the project's GitHub releases page.</p>
-      )}
-      {state.available && state.canInstall && (
+      {state.available && (
         <p className="text-xs text-text-3">
-          The installer is downloaded from GitHub and you are asked before it runs. It is not code-signed, so Windows may warn about it.
+          Opens the release page on GitHub in your browser: download the installer there and run it. It is not code-signed, so Windows may warn about it.
         </p>
       )}
       {state.available && state.notes && (
