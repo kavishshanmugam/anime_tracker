@@ -194,7 +194,9 @@ export interface LibraryEntry {
 
 /** Mirrors electron/tmdb.ts. reason 'no-key' = no TMDB API key set yet (show the setup prompt). */
 export interface TmdbFail { ok: false; reason: 'no-key' | 'bad-key' | 'not-found' | 'rate-limit' | 'network' | 'bad-response'; message: string }
-export interface TmdbList { ok: true; items: Anime[]; hasNext: boolean }
+/** List entries also carry `release_date`, `votes` and `genre_ids` (TmdbItem); they are never saved. */
+export type TmdbItem = Anime & { release_date?: string | null; votes?: number | null; genre_ids?: number[] }
+export interface TmdbList { ok: true; items: TmdbItem[]; hasNext: boolean }
 /** `number` is the absolute episode number progress is counted in; season / episode are for the SxxEyy label. */
 export interface TmdbEpisode { number: number; season: number; episode: number; title: string | null; thumbnail: string | null; airAt: number | null }
 
@@ -233,6 +235,8 @@ export interface ServerStatus {
   seasons?: number[]
   /** Percent done of what is downloading for it; null = nothing is. */
   downloading?: number | null
+  /** The longest time left of those downloads ("1.02:03:04", see timeLeft in @/lib/server). */
+  timeleft?: string | null
   /** A download of it is stuck (failed, could not be imported, or marked with a warning). */
   attention?: boolean
   /** Episode numbers whose file is on the server (title page only). */
@@ -262,6 +266,13 @@ export interface ServerCleanView {
   log: { title: string; what: string; size: number; at: string }[]
   /** What the next run would remove (also while it is switched off), and how many more would follow later. */
   preview: { title: string; what: string; size: number; watchedAt: string }[]; more: number
+}
+// Requests and "Ready to watch" — mirrors electron/server-watch.ts.
+export interface ServerTracked { service: 'sonarr' | 'radarr'; ref: number; animeId: number; title: string; at: string; via: 'get' | 'upcoming' | 'pick' }
+export interface ServerRecent {
+  service: 'sonarr' | 'radarr'; ref: number; tmdbId: number | null; title: string; at: string; episodes: number; detail: string | null
+  /** The library row it is (0 = none saved yet). */
+  animeId: number; mediaType: MediaType; cover: string | null
 }
 export interface ServerQueueItem {
   service: 'sonarr' | 'radarr'; id: number; refId: number | null; season: number | null; title: string; detail: string | null
@@ -473,7 +484,9 @@ export interface ElectronAPI {
     /** type '' = movies and TV together. Items are rows that may not be saved yet (`id` 0). */
     search: (query: string, type?: 'movie' | 'tv' | '', page?: number) => Promise<TmdbList | TmdbFail>
     /** Trending this week or popular. */
-    browse: (kind: 'trending' | 'popular', type?: 'movie' | 'tv' | '', page?: number) => Promise<TmdbList | TmdbFail>
+    browse: (kind: 'trending' | 'popular' | 'new' | 'upcoming' | 'genre', type?: 'movie' | 'tv' | '', page?: number, genre?: number) => Promise<TmdbList | TmdbFail>
+    /** TMDB's recommendations (or similar titles) for a title, by TMDB id. */
+    related: (type: 'movie' | 'tv', tmdbId: number, which?: 'recommendations' | 'similar') => Promise<TmdbList | TmdbFail>
     /** Tamil lists: popular movies, new releases in India (last 60 days), upcoming in India, popular TV. */
     tamil: (kind: 'popular' | 'new' | 'upcoming' | 'tv', page?: number) => Promise<TmdbList | TmdbFail>
     /** Local row id for a TMDB title: the saved row, or fetched and saved now. */
@@ -497,7 +510,7 @@ export interface ElectronAPI {
     /** Many titles in one go; only those that are on the server are in the answer. {} when no server is set up. */
     statuses: (animeIds: number[]) => Promise<Record<number, ServerStatus>>
     /** Add the title to Sonarr / Radarr and start a search. Ask the user first. A series: only `seasons` are fetched (none given = the default choice); `future` = also what comes out later. */
-    request: (animeId: number, options?: { seasons?: number[]; future?: boolean }) => Promise<{ ok: true; message: string } | ServerFail>
+    request: (animeId: number, options?: { seasons?: number[]; future?: boolean; via?: 'get' | 'upcoming' | 'pick' }) => Promise<{ ok: true; message: string } | ServerFail>
     /** What a request would do: the folder, the room on its disk and, for a series, the seasons to choose from. */
     plan: (animeId: number) => Promise<ServerPlan | ServerFail>
     /** A series already in Sonarr: watch for these seasons too and search for them. */
@@ -512,6 +525,13 @@ export interface ElectronAPI {
     clean: () => Promise<ServerCleanView>
     setClean: (settings: ServerCleanSettings) => Promise<ServerCleanView>
     queue: (fresh?: boolean) => Promise<{ configured: boolean; items: ServerQueueItem[]; errors: { service: string; message: string }[] }>
+    /** What was imported in the last two weeks, per title, newest first. */
+    recent: () => Promise<{ ok: true; configured: boolean; items: ServerRecent[] } | ServerFail>
+    /** Requests made from Home Media, movies said "Not interested" to (TMDB ids), and whether "ready" notifications are on. */
+    tracked: () => Promise<{ requests: ServerTracked[]; rejected: number[]; notify: boolean }>
+    /** Forget a request; `notInterested` (a movie): never picked automatically again. */
+    dismiss: (service: 'sonarr' | 'radarr', ref: number, notInterested?: boolean) => Promise<boolean>
+    setNotify: (on: boolean) => Promise<boolean>
     /** Titles were matched with the server in the background: an earlier `statuses` answer is out of date. Returns the unsubscribe. */
     onChanged: (callback: () => void) => () => void
   }
@@ -548,6 +568,8 @@ export interface ElectronAPI {
     onMediaKey: (callback: (key: 'playpause' | 'next' | 'previous') => void) => () => void
     /** Ctrl+K pressed while focus is inside the player's webview (the app window never sees that key). */
     onOpenPalette: (callback: () => void) => () => void
+    /** A notification was clicked: show this page. */
+    onOpen: (callback: (path: string) => void) => () => void
     onDeepLink: (callback: (url: string) => void) => void
   }
 }

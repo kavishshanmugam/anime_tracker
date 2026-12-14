@@ -335,6 +335,11 @@ export function getSeriesMates(tvdbId: number, exceptId: number, season?: number
 }
 export function getWatchEvents():{ anime_id: number; episode: number; watched_at: string | null }[] { return query('SELECT anime_id, episode, watched_at FROM watch_event') }
 export function findTmdbRow(type: string, tmdbId: number): any | null { return query('SELECT * FROM anime WHERE media_type = ? AND tmdb_id = ?', [type, tmdbId])[0] ?? null }
+/** The row a TheTVDB series is (a TV show, or the anime entry that is `season` of it); rows in the library first. */
+export function findTvdbRow(tvdbId: number, season: number | null = null): any | null {
+  return query(`SELECT a.* FROM anime a LEFT JOIN library_entry le ON le.anime_id = a.id WHERE a.tvdb_id = ?
+    ORDER BY (a.media_type = 'tv' OR a.tvdb_season = ?) DESC, le.id IS NULL, a.id LIMIT 1`, [tvdbId, season ?? -2])[0] ?? null
+}
 
 /** Default minutes per episode when a row has no runtime: a movie, a TV episode, an anime episode. */
 const MINUTES = "COALESCE(a.duration, CASE a.media_type WHEN 'movie' THEN 110 WHEN 'tv' THEN 45 ELSE 24 END)"

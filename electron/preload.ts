@@ -94,7 +94,8 @@ contextBridge.exposeInMainWorld('api', {
     status: () => ipcRenderer.invoke('tmdb:status'),
     setKey: (key: string) => ipcRenderer.invoke('tmdb:setKey', key),
     search: (query: string, type?: string, page?: number) => ipcRenderer.invoke('tmdb:search', query, type, page),
-    browse: (kind: string, type?: string, page?: number) => ipcRenderer.invoke('tmdb:browse', kind, type, page),
+    browse: (kind: string, type?: string, page?: number, genre?: number) => ipcRenderer.invoke('tmdb:browse', kind, type, page, genre),
+    related: (type: string, id: number, which?: string) => ipcRenderer.invoke('tmdb:related', type, id, which),
     tamil: (kind: string, page?: number) => ipcRenderer.invoke('tmdb:tamil', kind, page),
     ensure: (type: string, tmdbId: number) => ipcRenderer.invoke('tmdb:ensure', type, tmdbId),
     episodes: (animeId: number) => ipcRenderer.invoke('tmdb:episodes', animeId),
@@ -116,6 +117,10 @@ contextBridge.exposeInMainWorld('api', {
     clean: () => ipcRenderer.invoke('server:clean'),
     setClean: (settings: unknown) => ipcRenderer.invoke('server:setClean', settings),
     queue: (fresh?: boolean) => ipcRenderer.invoke('server:queue', fresh),
+    recent: () => ipcRenderer.invoke('server:recent'),
+    tracked: () => ipcRenderer.invoke('server:tracked'),
+    dismiss: (service: string, ref: number, notInterested?: boolean) => ipcRenderer.invoke('server:dismiss', service, ref, notInterested),
+    setNotify: (on: boolean) => ipcRenderer.invoke('server:setNotify', on),
     onChanged: (callback: () => void) => {
       const fn = () => callback()
       ipcRenderer.on('server:changed', fn)
@@ -156,6 +161,11 @@ contextBridge.exposeInMainWorld('api', {
       const fn = (_e: unknown, key: 'playpause' | 'next' | 'previous') => callback(key)
       ipcRenderer.on('media-key', fn)
       return () => { ipcRenderer.removeListener('media-key', fn) }
+    },
+    onOpen: (callback: (path: string) => void) => {
+      const fn = (_e: unknown, path: string) => callback(path)
+      ipcRenderer.on('app:open', fn)
+      return () => { ipcRenderer.removeListener('app:open', fn) }
     },
     onOpenPalette: (callback: () => void) => {
       const fn = () => callback()

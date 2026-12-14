@@ -14,6 +14,7 @@ import {
   publicConfig, registerServerHandlers, rootFor, saveService, seriesStatus, tvdbFor, validationMessage, type ServerConfig,
 } from '../electron/home-server'
 import { createTmdb } from '../electron/tmdb'
+import { checkTracked, groupRecent, loadRejected, loadTracked, mapImports, readyNotes, registerWatchHandlers } from '../electron/server-watch'
 import { queueLabel, serverLabel, timeLeft } from '../src/lib/server'
 
 let passed = 0, failed = 0
@@ -406,7 +407,7 @@ async function status() {
     assert.deepEqual([movie.downloading, serverLabel(movie)], [null, 'Requested · needs attention'])
   })
   await test('an anime entry that is one season of the series is counted as that season', () => {
-    assert.deepEqual(seriesStatus(series, queue, 2), { service: 'sonarr', state: 'present', monitored: true, have: 5, total: 23, scope: 'season', season: 2, downloading: 40, attention: true })
+    assert.deepEqual(seriesStatus(series, queue, 2), { service: 'sonarr', state: 'present', monitored: true, have: 5, total: 23, scope: 'season', season: 2, downloading: 40, timeleft: '00:12:34', attention: true })
     assert.deepEqual(seriesStatus(series, queue, 1), { service: 'sonarr', state: 'present', monitored: true, have: 24, total: 24, scope: 'season', season: 1, downloading: null }) // the downloads are season 2's
     assert.equal(seriesStatus(series, [], 0).monitored, false) // the season itself is not monitored
     assert.equal(seriesStatus(series, [], 7).scope, 'series') // a season Sonarr does not list: the whole series, said so
@@ -414,7 +415,7 @@ async function status() {
   await test('a movie: downloaded, missing, downloading', () => {
     const rq = mapQueue(RADARR_QUEUE, 'radarr')
     assert.deepEqual(movieStatus(mapMovieItem(MOVIE)!, rq), { service: 'radarr', state: 'present', monitored: true, have: 1, total: 1, scope: 'movie', downloading: null })
-    assert.deepEqual(movieStatus(mapMovieItem(MOVIE2)!, rq), { service: 'radarr', state: 'present', monitored: true, have: 0, total: 1, scope: 'movie', downloading: 75 })
+    assert.deepEqual(movieStatus(mapMovieItem(MOVIE2)!, rq), { service: 'radarr', state: 'present', monitored: true, have: 0, total: 1, scope: 'movie', downloading: 75, timeleft: '1.02:03:04' })
     assert.deepEqual(movieStatus(undefined, rq), { service: 'radarr', state: 'absent' })
   })
   await test('badge wording', () => {
@@ -581,7 +582,7 @@ async function database() {
   const stub = stubFetch(routes)
   const sent: unknown[] = []
   const h: Record<string, (...a: any[]) => any> = {}
-  registerServerHandlers({ tvdbId: async () => 371980 }, undefined, { handle: (c, fn) => { h[c] = fn }, fetch: stub.fetch })
+  const ctx = registerServerHandlers({ tvdbId: async () => 371980 }, undefined, { handle: (c, fn) => { h[c] = fn }, fetch: stub.fetch })
   const ipc = async (name: string, ...args: any[]) => { const r = await h[name](null, ...args); sent.push(r); return r }
 
   await test('settings: connect, pick folders and quality', async () => {
@@ -609,7 +610,7 @@ async function database() {
   })
   await test('one title: an anime season is counted by its own episodes, with a tick per downloaded episode; a TV show by the series', async () => {
     const s2 = await ipc('server:status', 1)
-    assert.deepEqual(s2, { service: 'sonarr', state: 'present', monitored: true, have: 5, total: 23, scope: 'entry', season: 2, downloading: 40, attention: true, episodes: [1, 2, 3, 4, 5] })
+    assert.deepEqual(s2, { service: 'sonarr', state: 'present', monitored: true, have: 5, total: 23, scope: 'entry', season: 2, downloading: 40, timeleft: '00:12:34', attention: true, episodes: [1, 2, 3, 4, 5] })
     const s1 = await ipc('server:status', 2)
     assert.deepEqual([s1.have, s1.total, s1.scope, s1.downloading, s1.episodes.length], [24, 24, 'entry', null, 24])
     call('db:setAppState', 'tmdb_tv_95396', JSON.stringify({ at: 1, seasons: [{ season: 1, episodes: Array.from({ length: 9 }, (_, i) => ({ episode: i + 1, name: null, air: '2022-02-18', still: null, runtime: 50 })) }] }))
@@ -780,6 +781,70 @@ async function database() {
     routes['GET /api/v3/queue'] = ({ url }: any) => url.port === '7878' ? 401 : SONARR_QUEUE
     const half = await ipc('server:queue', true)
     assert.deepEqual([half.items.length, half.errors], [2, [{ service: 'Radarr', message: 'Radarr did not accept the API key' }]])
+  })
+  await test('requests are remembered; a movie is always added with minimum availability "released"; "Get it when it\'s out" says so', async () => {
+    await ipc('server:setOptions', 'radarr', { root: '/movies', profile: 6, profileName: 'HD' })
+    setAppState('server_requests', '[]')
+    routes['GET /api/v3/movie/lookup/tmdb'] = ({ url }: any) => ({ ...MOVIE_LOOKUP, title: 'Coming Soon', minimumAvailability: 'announced', tmdbId: Number(url.searchParams.get('tmdbId')) })
+    const soon = call('db:upsertAnime', { media_type: 'movie', tmdb_id: 1000003, title: 'Coming Soon', episodes_total: 1, airing_status: 'NOT_YET_RELEASED' })
+    const r = await ipc('server:request', soon, { via: 'upcoming' })
+    assert.equal(r.ok, true); assert.match(r.message, /downloads by itself when it is out/)
+    assert.equal(stub.calls.filter(c => c.method === 'POST').at(-1)!.body.minimumAvailability, 'released')
+    routes['GET /api/v3/series/lookup'] = ({ url }: any) => [{ ...LOOKUP, tvdbId: Number(url.searchParams.get('term').slice(5)), id: 0 }]
+    await ipc('server:request', tv)
+    await ipc('server:request', soon, { via: 'nonsense' }) // asked again: replaces the older one, an unknown "via" is a plain request
+    assert.deepEqual(loadTracked().map(x => [x.service, x.ref, x.animeId, x.via]), [['radarr', 1000003, soon, 'get'], ['sonarr', 371980, tv, 'get']])
+    assert.deepEqual(loadRejected(), [])
+    assert.equal(checkTracked([{ service: 'plex', ref: 1, animeId: 1, title: 'x', at: '2026-01-01' }, { service: 'radarr', ref: -1, animeId: 1, title: 'x', at: '2026-01-01' }, null]).length, 0)
+  })
+  await test('import history: mapped, grouped per title for "Ready to watch", one note per requested title, never twice', async () => {
+    const SON = [
+      { id: 5001, eventType: 'downloadFolderImported', date: '2026-12-10T10:00:00Z', series: { title: 'Severance', tvdbId: 371980, tmdbId: 95396, images: [{ coverType: 'poster', remoteUrl: 'https://artworks.thetvdb.com/p.jpg' }, { coverType: 'fanart', remoteUrl: 'https://evil.example/x.jpg' }] }, episode: { seasonNumber: 1, episodeNumber: 1 } },
+      { id: 5002, eventType: 'downloadFolderImported', date: '2026-12-10T11:00:00Z', series: { title: 'Severance', tvdbId: 371980 }, episode: { seasonNumber: 1, episodeNumber: 2 } },
+      { id: 5003, eventType: 'grabbed', date: '2026-12-10T11:00:00Z', series: { title: 'Severance', tvdbId: 371980 } },
+      { id: 'x', eventType: 'downloadFolderImported', date: 'never' },
+    ]
+    const RAD = [{ id: 7001, eventType: 'downloadFolderImported', date: '2026-12-11T09:00:00Z', movie: { title: 'Coming Soon', tmdbId: 1000003, images: [{ coverType: 'poster', remoteUrl: 'http://image.tmdb.org/plain-http.jpg' }] } },
+      { id: 7002, eventType: 'downloadFolderImported', date: '2026-12-09T09:00:00Z', movie: { title: 'Fight Club', tmdbId: 550 } }]
+    const son = mapImports(SON, 'sonarr'), rad = mapImports(RAD, 'radarr')
+    assert.deepEqual(son.map(e => [e.key, e.ref, e.season, e.episode, e.poster]), [['sonarr:5001', 371980, 1, 1, 'https://artworks.thetvdb.com/p.jpg'], ['sonarr:5002', 371980, 1, 2, null]])
+    assert.deepEqual([rad[0].poster, mapImports({ records: RAD }, 'radarr'), mapImports(null, 'sonarr')], [null, [], []]) // http poster refused; not a list → nothing
+    const g = groupRecent([...son, ...rad])
+    assert.deepEqual(g.map(x => [x.title, x.episodes, x.detail]), [['Coming Soon', 1, null], ['Severance', 2, 'S01E02'], ['Fight Club', 1, null]])
+    const tracked = checkTracked([{ service: 'sonarr', ref: 371980, animeId: 9, title: 'Severance', at: '2026-12-01T00:00:00Z', via: 'get' }, { service: 'radarr', ref: 1000003, animeId: 8, title: 'Coming Soon', at: '2026-12-01T00:00:00Z', via: 'upcoming' }])
+    const first = readyNotes([...son, ...rad], tracked, new Set())
+    assert.deepEqual(first.notes.map(n => [n.animeId, n.body]), [[9, 'Severance: 2 new episodes are ready to watch'], [8, 'Coming Soon is on your home server — ready to watch']])
+    assert.deepEqual(first.keys.sort(), ['radarr:7001', 'sonarr:5001', 'sonarr:5002']) // Fight Club was not asked for from Home Media: not told
+    assert.deepEqual(readyNotes([...son, ...rad], tracked, new Set(first.keys)).notes, [])
+    assert.equal(readyNotes([son[1]], tracked, new Set(['sonarr:5001'])).notes[0].body, 'Severance S01E02 is ready to watch')
+  })
+  await test('the watcher: notifies once per import (also what arrived while the app was closed), not when switched off; "Ready to watch" lists every import', async () => {
+    const shown: any[] = [], opened: number[] = []
+    let now = Date.parse('2026-12-12T12:00:00Z')
+    const w: Record<string, (...a: any[]) => any> = {}
+    const { checkReady } = registerWatchHandlers(ctx, { handle: (c, fn) => { w[c] = fn }, open: id => opened.push(id), notify: (n, click) => { shown.push(n); click() }, now: () => now })
+    const asked: string[] = []
+    routes['GET /api/v3/history/since'] = ({ url }: any) => {
+      asked.push(`${url.port} ${url.searchParams.get('date')} ${url.searchParams.get('eventType')}`)
+      return url.port === '7878' ? [{ id: 7001, eventType: 'downloadFolderImported', date: '2026-12-11T09:00:00Z', movie: { title: 'Coming Soon', tmdbId: 1000003 } }] : []
+    }
+    setAppState('server_import_cursor', '')
+    assert.equal((await checkReady()).length, 1)
+    assert.deepEqual([shown.map(n => n.body), opened.length], [['Coming Soon is on your home server — ready to watch'], 1])
+    assert.ok(asked.every(a => a.endsWith(' 3')))
+    now += 300_000
+    assert.equal((await checkReady()).length, 0) // the same record again: not told twice
+    assert.equal(getAppState('server_import_cursor'), String(now))
+    await w['server:setNotify'](null, false)
+    const before = stub.calls.length
+    assert.deepEqual([await checkReady(), stub.calls.length], [[], before]) // off: nothing asked
+    await w['server:setNotify'](null, true)
+    const recent = await w['server:recent'](null)
+    assert.deepEqual(recent.items.map((i: any) => [i.title, i.mediaType, i.animeId > 0]), [['Coming Soon', 'movie', true]])
+    assert.equal(await w['server:dismiss'](null, 'radarr', 1000003, true), true)
+    const t = await w['server:tracked'](null)
+    assert.deepEqual([t.requests.length, t.rejected], [1, [1000003]])
+    sent.push(recent, t)
   })
   await test('nothing any handler returned to the renderer contains an API key', () => {
     assert.ok(sent.length > 25)

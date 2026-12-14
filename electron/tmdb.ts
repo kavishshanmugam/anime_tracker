@@ -177,6 +177,15 @@ export function mapListItem(raw: any, type?: TmdbType): TmdbRow | null {
   }
 }
 
+export type BrowseKind = 'trending' | 'popular' | 'new' | 'upcoming' | 'genre'
+export const BROWSE_KINDS: BrowseKind[] = ['trending', 'popular', 'new', 'upcoming', 'genre']
+/** A list entry with what a card and the automatic picks need besides the row (never saved: only shown and scored). */
+export type ListRow = TmdbRow & { release_date: string | null; votes: number | null; genre_ids: number[] }
+export const listExtras = (raw: any) => ({
+  release_date: day(raw?.release_date ?? raw?.first_air_date), votes: int(raw?.vote_count, 0, 100_000_000),
+  genre_ids: (Array.isArray(raw?.genre_ids) ? raw.genre_ids.slice(0, 12) : []).filter((g: unknown) => !!int(g, 1, 100_000)),
+})
+
 /** /tv/{id}/season/{n} → that season's episodes in order (one per episode number). */
 export function mapSeason(raw: any, season: number): SeasonData {
   const byNumber = new Map<number, SeasonEpisode>()
@@ -259,9 +268,10 @@ export function createTmdb(deps: { fetch: FetchLike; key: () => string | null; n
 
   const list = (data: any, type?: TmdbType) => {
     if (!Array.isArray(data.results)) throw new TmdbError('bad-response', 'TMDB sent an answer Home Media does not understand')
-    const items = (data.results as unknown[]).slice(0, 40).map(r => mapListItem(r, type)).filter((r): r is TmdbRow => !!r)
+    const items = (data.results as any[]).slice(0, 40).flatMap((r): ListRow[] => { const row = mapListItem(r, type); return row ? [{ ...row, ...listExtras(r) }] : [] })
     return { items, hasNext: (int(data.page, 1, 500) ?? 1) < Math.min(int(data.total_pages, 0, 1_000_000) ?? 0, 500) }
   }
+  const plus = (today: string, n: number) => { const [y, m, d] = today.split('-').map(Number); return localDay(new Date(y, m - 1, d + n)) }
 
   return {
     /** A cheap request that fails with 'bad-key' when the key is wrong. */
@@ -269,22 +279,36 @@ export function createTmdb(deps: { fetch: FetchLike; key: () => string | null; n
     /** type '' = movies and TV together (/search/multi). */
     search: async (query: string, type: TmdbType | '' = '', page = 1) =>
       list(await get(`/search/${type || 'multi'}`, { query: query.trim().slice(0, 200), include_adult: 'false', page: page1(page) }), type || undefined),
-    /** Trending this week (type '' = movies and TV together), or popular — TMDB has a popular list per type only, so that one needs a type. */
-    browse: async (kind: 'trending' | 'popular', type: TmdbType | '' = '', page = 1) => {
-      if (kind === 'popular' && !type) throw new TmdbError('not-found', 'Popular is listed for movies or for TV, not for both together')
-      return list(await get(kind === 'popular' ? `/${type}/popular` : `/trending/${type || 'all'}/week`, { page: page1(page) }), type || undefined)
+    /**
+     * Trending this week (type '' = movies and TV together), or, for one type: popular, new (movies in cinemas now /
+     * shows with an episode this week), upcoming (movies out in the next six months), or one genre (`genre`: TMDB's id).
+     */
+    browse: async (kind: BrowseKind, type: TmdbType | '' = '', page = 1, genre?: number, today = localDay()) => {
+      if (kind === 'trending') return list(await get(`/trending/${type || 'all'}/week`, { page: page1(page) }), type || undefined)
+      if (!type) throw new TmdbError('not-found', 'That list is for movies or for TV, not for both together')
+      if (kind === 'popular') return list(await get(`/${type}/popular`, { page: page1(page) }), type)
+      if (kind === 'new') return list(await get(type === 'movie' ? '/movie/now_playing' : '/tv/on_the_air', { page: page1(page) }), type)
+      if (kind === 'upcoming') {
+        if (type !== 'movie') throw new TmdbError('not-found', 'Upcoming is listed for movies')
+        return list(await get('/discover/movie', { 'primary_release_date.gte': plus(today, 1), 'primary_release_date.lte': plus(today, 180), sort_by: 'popularity.desc', include_adult: 'false', page: page1(page) }), 'movie')
+      }
+      const g = int(genre, 1, 100_000)
+      if (!g) throw new TmdbError('not-found', 'No such genre')
+      return list(await get(`/discover/${type}`, { with_genres: g, sort_by: 'popularity.desc', 'vote_count.gte': 50, include_adult: 'false', page: page1(page) }), type)
     },
+    /** TMDB's recommendations for a title (or its "similar" titles): what automatic picks and "Because you liked" start from. */
+    related: async (type: TmdbType, id: number, which: 'recommendations' | 'similar') => list(await get(`/${type}/${id}/${which}`, { page: 1 }), type),
     /**
      * Tamil lists (original language 'ta', TMDB's /discover). Dated in India (`region=IN`, which makes the release_date
      * filters use India's dates): new = cinema or digital release in the last 60 days, upcoming = cinema release in the
      * next 180 days. All by popularity.
      */
     tamil: async (kind: TamilList, page = 1, today = localDay()) => {
-      const plus = (n: number) => { const [y, m, d] = today.split('-').map(Number); return localDay(new Date(y, m - 1, d + n)) }
+      const p = (n: number) => plus(today, n)
       const common = { with_original_language: 'ta', sort_by: 'popularity.desc', include_adult: 'false', page: page1(page) }
       if (kind === 'tv') return list(await get('/discover/tv', common), 'tv')
-      const dated: Record<string, string> = kind === 'new' ? { region: 'IN', with_release_type: '3|2|4', 'release_date.gte': plus(-60), 'release_date.lte': today }
-        : kind === 'upcoming' ? { region: 'IN', with_release_type: '3|2', 'release_date.gte': plus(1), 'release_date.lte': plus(180) } : {}
+      const dated: Record<string, string> = kind === 'new' ? { region: 'IN', with_release_type: '3|2|4', 'release_date.gte': p(-60), 'release_date.lte': today }
+        : kind === 'upcoming' ? { region: 'IN', with_release_type: '3|2', 'release_date.gte': p(1), 'release_date.lte': p(180) } : {}
       return list(await get('/discover/movie', { ...common, ...dated }), 'movie')
     },
     movie: async (id: number) => {
@@ -442,8 +466,13 @@ export function registerTmdbHandlers() {
     if (typeof query !== 'string' || !query.trim()) return { ok: true as const, items: [], hasNext: false }
     try { const r = await api.search(query, typeOf(type), page as number); return { ok: true as const, items: r.items.map(item), hasNext: r.hasNext } } catch (e) { return fail(e) }
   })
-  ipcMain.handle('tmdb:browse', async (_e, kind: unknown, type: unknown, page: unknown) => {
-    try { const r = await api.browse(kind === 'popular' ? 'popular' : 'trending', typeOf(type), page as number); return { ok: true as const, items: r.items.map(item), hasNext: r.hasNext } } catch (e) { return fail(e) }
+  ipcMain.handle('tmdb:browse', async (_e, kind: unknown, type: unknown, page: unknown, genre: unknown) => {
+    try { const r = await api.browse(BROWSE_KINDS.includes(kind as BrowseKind) ? kind as BrowseKind : 'trending', typeOf(type), page as number, genre as number); return { ok: true as const, items: r.items.map(item), hasNext: r.hasNext } } catch (e) { return fail(e) }
+  })
+  ipcMain.handle('tmdb:related', async (_e, type: unknown, id: unknown, which: unknown) => {
+    const t = typeOf(type), n = int(id, 1, MAX_ID)
+    if (!t || !n) return { ok: false as const, reason: 'not-found' as TmdbFailure, message: 'Not a TMDB title' }
+    try { const r = await api.related(t, n, which === 'similar' ? 'similar' : 'recommendations'); return { ok: true as const, items: r.items.map(item), hasNext: false } } catch (e) { return fail(e) }
   })
   ipcMain.handle('tmdb:tamil', async (_e, kind: unknown, page: unknown) => {
     if (!TAMIL_LISTS.includes(kind as TamilList)) return { ok: false as const, reason: 'not-found' as TmdbFailure, message: 'No such list' }

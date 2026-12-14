@@ -9,6 +9,7 @@ import { registerTmdbHandlers } from './tmdb'
 import { loadConfig, registerServerHandlers } from './home-server'
 import { registerPlayHandlers, streamHeaders } from './jellyfin-play'
 import { registerSpaceHandlers } from './server-space'
+import { registerWatchHandlers } from './server-watch'
 import { pickUserData, oldLibraryChanged, writeMarker, LEGACY_DIR_NAME, DIR_NAME, type Picked } from './user-data'
 
 const isDev = !app.isPackaged
@@ -238,6 +239,21 @@ app.whenReady().then(async () => {
   const clean = () => { runClean().then(list => { if (list.length) mainWindow?.webContents.send('server:cleaned', list) }).catch(() => {}) }
   setTimeout(clean, 2 * 60_000)
   setInterval(clean, 3_600_000)
+  // "Ready to watch" notifications for what was asked of the server: a catch-up shortly after start (what arrived while
+  // the app was closed), then every five minutes. Windows shows an app's toasts only under its AppUserModelID (the
+  // installer's shortcuts carry the appId).
+  if (process.platform === 'win32') app.setAppUserModelId('com.senpai.anime-tracker')
+  const { checkReady } = registerWatchHandlers(servers, {
+    handle: (channel, fn) => ipcMain.handle(channel, fn),
+    open: animeId => {
+      if (!mainWindow || mainWindow.isDestroyed()) return
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show(); mainWindow.focus()
+      mainWindow.webContents.send('app:open', `/anime/${animeId}`)
+    },
+  })
+  setTimeout(checkReady, 30_000)
+  setInterval(checkReady, 5 * 60_000)
   // Playing from Jellyfin: the app window's <video> asks for key-less stream addresses, and the key is added here, as a
   // header, only to a media request of that window for a video stream on exactly the saved Jellyfin address
   // (streamHeaders: the whole rule, with its tests). The player webviews live in their own session and never pass through this.

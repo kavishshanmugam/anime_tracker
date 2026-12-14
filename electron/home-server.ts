@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto'
 import { dec, enc } from './accounts'
 import { DEVICE_STATE, SERVER_STATE, getAnimeRow, getAppState, getServerRows, setAppState, setTvdbId } from './database'
 import { absoluteOf, flattenSeasons, loadSeasons, type Tmdb } from './tmdb'
+import { recordRequest } from './server-watch'
 
 export type Service = 'sonarr' | 'radarr' | 'jellyfin'
 const SERVICES: Service[] = ['sonarr', 'radarr', 'jellyfin']
@@ -221,6 +222,8 @@ export interface TitleStatus {
   seasons?: number[]
   /** Percent done (by size) of what is being downloaded for it, waiting or paused included; null = nothing is. */
   downloading?: number | null
+  /** The longest time left of those downloads, as Sonarr / Radarr send it ("1.02:03:04"); null = not told. */
+  timeleft?: string | null
   /** A download of it is stuck: failed, could not be imported, or marked with a warning by the server. */
   attention?: boolean
   /** Home Media episode numbers whose file is on the server (title page only). */
@@ -230,11 +233,15 @@ export interface TitleStatus {
 const ACTIVE = ['downloading', 'queued', 'paused', 'delay']
 const STUCK = ['importBlocked', 'failed', 'failedPending', 'warning', 'downloadClientUnavailable']
 /** The title's part of the queue: downloads still on their way (finished, failed and ignored ones are not "downloading"), and whether one is stuck. */
-const queued = (queue: QueueItem[], refId: number, season: number | null): Pick<TitleStatus, 'downloading' | 'attention'> => {
+/** "1.02:03:04" → seconds (0 = not a time). */
+const seconds = (t: string | null) => { const m = t ? /^(?:(\d+)\.)?(\d+):(\d\d):(\d\d)$/.exec(t) : null; return m ? Number(m[1] ?? 0) * 86400 + Number(m[2]) * 3600 + Number(m[3]) * 60 + Number(m[4]) : 0 }
+const queued = (queue: QueueItem[], refId: number, season: number | null): Pick<TitleStatus, 'downloading' | 'attention' | 'timeleft'> => {
   const mine = queue.filter(q => q.refId === refId && (season === null || q.season === null || q.season === season))
   const active = mine.filter(q => ACTIVE.includes(q.status)), size = active.reduce((n, q) => n + q.size, 0)
+  const longest = active.reduce<string | null>((t, q) => seconds(q.timeleft) > seconds(t) ? q.timeleft : t, null)
   return {
     downloading: active.length ? size > 0 ? Math.round((size - active.reduce((n, q) => n + q.sizeleft, 0)) / size * 100) : 0 : null,
+    ...(longest ? { timeleft: longest } : {}),
     ...(mine.some(q => q.warning || STUCK.includes(q.status)) ? { attention: true } : {}),
   }
 }
@@ -510,12 +517,15 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
       } }).finally(() => fresh('sonarr'))
       return { title: text(added.title, 300) ?? text(found.title, 300)! }
     },
-    /** Add a movie to Radarr and start a search for it. */
+    /**
+     * Add a movie to Radarr and start a search for it. Minimum availability is always "released": a movie that is not
+     * out yet is watched for and downloaded when it is (Radarr's RSS sync), never as a cinema recording before that.
+     */
     addMovie: async (tmdbId: number, o: { root: string; profile: number }) => {
       const found = await call('radarr', '/api/v3/movie/lookup/tmdb', { query: { tmdbId } })
       if (found?.tmdbId !== tmdbId || !text(found.title, 300)) throw new ServerError('not-found', 'Radarr could not find that movie on TMDB')
       if (int(found.id, 1, MAX_ID)) throw new ServerError('exists', 'That movie is already in Radarr')
-      const added = await call('radarr', '/api/v3/movie', { body: { ...found, qualityProfileId: o.profile, rootFolderPath: o.root, monitored: true, addOptions: { searchForMovie: true } } }).finally(() => fresh('radarr'))
+      const added = await call('radarr', '/api/v3/movie', { body: { ...found, qualityProfileId: o.profile, rootFolderPath: o.root, monitored: true, minimumAvailability: 'released', addOptions: { searchForMovie: true } } }).finally(() => fresh('radarr'))
       return { title: text(added.title, 300) ?? text(found.title, 300)! }
     },
     /** Jellyfin's libraries and how much is in them (all this phase does with Jellyfin). */
@@ -793,9 +803,14 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
       const root = rootFor(c, row)
       if (!root || !c.profile) throw new ServerError('not-set', `Pick a root folder and a quality profile for ${NAME[svc]} in Settings → Home server first`)
       let title: string, what = 'it'
+      // Remembered for "Ready to watch" notifications and the Server page (electron/server-watch.ts).
+      const via = o?.via === 'upcoming' || o?.via === 'pick' ? o.via : 'get'
+      const track = (ref: number) => recordRequest({ service: svc, ref, animeId: row.id, title, at: new Date().toISOString(), via })
       if (movie) {
         if (!row.tmdb_id) throw new ServerError('not-found', 'This movie has no TMDB id')
         title = (await api.addMovie(row.tmdb_id, { root, profile: c.profile })).title
+        track(row.tmdb_id)
+        if (via === 'upcoming') return { ok: true as const, message: `${title} was added to Radarr — it downloads by itself when it is out, and you get a notification` }
       } else {
         if (anime && row.format === 'MOVIE') throw new ServerError('not-found', ANIME_MOVIE)
         const { tvdb, map } = await tvdbFor(row, src)
@@ -804,6 +819,7 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
         if (int(found.id, 1, MAX_ID)) throw new ServerError('exists', 'That series is already in Sonarr')
         if (!await api.seasonChoice()) { // Sonarr 3: the whole series, whatever was ticked (the confirmation said so)
           title = (await api.addSeries(found, { anime, root, profile: c.profile, seasons: [], future: true, whole: true })).title
+          track(tvdb)
           return { ok: true as const, message: `${title} was added to Sonarr — the whole series (season choice needs Sonarr 4); it is searching for the episodes now` }
         }
         const choices = seasonChoices(found.seasons, anime, map ? map.season : savedSeason(row))
@@ -813,6 +829,7 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
         // "New episodes" includes every later season: asked for by default for a TV show, only when ticked for an anime entry (its later seasons are other entries).
         const future = isReleasing(row, found) && (anime ? o?.future === true : o?.future !== false)
         title = (await api.addSeries(found, { anime, root, profile: c.profile, seasons, future })).title
+        track(tvdb)
         what = `season${seasons.length === 1 ? '' : 's'} ${seasons.sort((a, b) => a - b).map(n => n || 'specials').join(', ')}`
       }
       return { ok: true as const, message: `${title} was added to ${NAME[svc]} — it is searching for ${what} now` }
