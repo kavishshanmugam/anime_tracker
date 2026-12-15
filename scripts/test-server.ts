@@ -817,6 +817,8 @@ async function database() {
     assert.deepEqual(first.keys.sort(), ['radarr:7001', 'sonarr:5001', 'sonarr:5002']) // Fight Club was not asked for from Home Media: not told
     assert.deepEqual(readyNotes([...son, ...rad], tracked, new Set(first.keys)).notes, [])
     assert.equal(readyNotes([son[1]], tracked, new Set(['sonarr:5001'])).notes[0].body, 'Severance S01E02 is ready to watch')
+    // An import from before the request (more than ten minutes) is old news: not told (no flood when switched back on).
+    assert.deepEqual(readyNotes([...son, ...rad], checkTracked([{ service: 'sonarr', ref: 371980, animeId: 9, title: 'Severance', at: '2026-12-10T10:30:00Z', via: 'get' }]), new Set()).notes.map(n => n.body), ['Severance S01E02 is ready to watch'])
   })
   await test('the watcher: notifies once per import (also what arrived while the app was closed), not when switched off; "Ready to watch" lists every import', async () => {
     const shown: any[] = [], opened: number[] = []
@@ -829,6 +831,8 @@ async function database() {
       return url.port === '7878' ? [{ id: 7001, eventType: 'downloadFolderImported', date: '2026-12-11T09:00:00Z', movie: { title: 'Coming Soon', tmdbId: 1000003 } }] : []
     }
     setAppState('server_import_cursor', '')
+    // The requests were recorded at the real time; this test's clock is 12 December: dated back to before the imports.
+    setAppState('server_requests', JSON.stringify(loadTracked().map(t => ({ ...t, at: '2026-12-01T00:00:00Z' }))))
     assert.equal((await checkReady()).length, 1)
     assert.deepEqual([shown.map(n => n.body), opened.length], [['Coming Soon is on your home server — ready to watch'], 1])
     assert.ok(asked.every(a => a.endsWith(' 3')))
@@ -838,7 +842,9 @@ async function database() {
     await w['server:setNotify'](null, false)
     const before = stub.calls.length
     assert.deepEqual([await checkReady(), stub.calls.length], [[], before]) // off: nothing asked
+    now += 60_000
     await w['server:setNotify'](null, true)
+    assert.equal(getAppState('server_import_cursor'), String(now)) // back on: from now, not what arrived while off
     const recent = await w['server:recent'](null)
     assert.deepEqual(recent.items.map((i: any) => [i.title, i.mediaType, i.animeId > 0]), [['Coming Soon', 'movie', true]])
     assert.equal(await w['server:dismiss'](null, 'radarr', 1000003, true), true)

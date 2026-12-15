@@ -252,19 +252,23 @@ const queued = (queue: QueueItem[], refId: number, season: number | null): Pick<
  * every regular season the scope is 'seasons' (with their numbers); when none is, every regular season is counted.
  * Specials are not counted in either.
  */
-export function seriesStatus(series: SeriesInfo | undefined, queue: QueueItem[], season: number | null = null): TitleStatus {
+// `followed` (My List rolls it): its season flags are never set (episodes are monitored one by one), so the series' own flag says it.
+export function seriesStatus(series: SeriesInfo | undefined, queue: QueueItem[], season: number | null = null, followed = false): TitleStatus {
   if (!series) return { service: 'sonarr', state: 'absent' }
   const one = season !== null ? series.seasons.find(s => s.season === season) : undefined
   const regular = series.seasons.filter(s => s.season > 0), wanted = regular.filter(s => s.monitored || s.have > 0)
   const part = !one && wanted.length > 0 && wanted.length < regular.length
   const counted = one ? [one] : part ? wanted : regular
   return {
-    service: 'sonarr', state: 'present', monitored: one ? series.monitored && one.monitored : series.monitored,
+    service: 'sonarr', state: 'present', monitored: one && !followed ? series.monitored && one.monitored : series.monitored,
     have: counted.reduce((n, s) => n + s.have, 0), total: counted.reduce((n, s) => n + s.total, 0),
     scope: one ? 'season' : part ? 'seasons' : 'series', ...(one ? { season: one.season } : {}), ...(part ? { seasons: wanted.map(s => s.season) } : {}),
     ...queued(queue, series.id, one ? one.season : null),
   }
 }
+
+/** My List's followed rows (electron/server-list.ts FOLLOW; read here directly, server-list imports this file). */
+const followedIds = (): Set<number> => { try { const v = JSON.parse(getAppState('server_follow') ?? '[]'); return new Set(Array.isArray(v) ? v : []) } catch { return new Set() } }
 
 export function movieStatus(movie: MovieInfo | undefined, queue: QueueItem[]): TitleStatus {
   if (!movie) return { service: 'radarr', state: 'absent' }
@@ -743,7 +747,7 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'> & Partial<Pick
     // Could not ask is not the same as "there is no match": said so, and asked again next time.
     if (!tvdb) return failed ? { service: 'sonarr', state: 'error', note: anime ? 'Could not look this anime up just now (ani.zip is not answering) — try again in a moment' : 'Could not ask TMDB which TheTVDB series this is (no TMDB key, or TMDB is not answering)' } : unmatched(row)
     const [all, queue] = await Promise.all([api.series(), api.queue('sonarr').catch(() => [])])
-    const series = all.get(tvdb), status = seriesStatus(series, queue, map ? map.season : savedSeason(row))
+    const series = all.get(tvdb), status = seriesStatus(series, queue, map ? map.season : savedSeason(row), followedIds().has(row.id))
     if (!series) return status
     const eps = await api.episodes(series.id)
     if (anime && map?.eps.size) {
@@ -829,7 +833,7 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'> & Partial<Pick
       sonarr ? api.series().catch(() => null) : null, radarr ? api.movies().catch(() => null) : null,
       sonarr ? api.queue('sonarr').catch((): QueueItem[] => []) : [], radarr ? api.queue('radarr').catch((): QueueItem[] => []) : [],
     ])
-    const unknown: any[] = [], am = animeMovieIds()
+    const unknown: any[] = [], am = animeMovieIds(), follow = followedIds()
     for (const raw of getServerRows(ids.slice(0, 20_000).filter(id => int(id, 1, Number.MAX_SAFE_INTEGER)))) {
       const row = asMovie(raw, am)
       let st: TitleStatus | null = null
@@ -838,7 +842,7 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'> & Partial<Pick
         // To look up: no TVDB id yet, or an anime whose season was never saved (matched before the season was kept).
         if (!row.tvdb_id || (row.media_type !== 'tv' && row.tvdb_season == null)) { if (row.media_type === 'tv' ? row.tmdb_id : row.anilist_id) unknown.push(row) }
         if (!row.tvdb_id) continue
-        st = seriesStatus(series.get(row.tvdb_id), sq, savedSeason(row))
+        st = seriesStatus(series.get(row.tvdb_id), sq, savedSeason(row), follow.has(row.id))
       }
       if (st?.state === 'present') out[row.id] = st
     }

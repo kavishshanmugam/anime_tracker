@@ -93,14 +93,16 @@ export function groupRecent(events: ImportEvent[], limit = 40) {
 
 export interface ReadyNote { service: 'sonarr' | 'radarr'; ref: number; animeId: number; title: string; body: string }
 /**
- * Which imports to tell about: those of a remembered request that were not told before, one note per title.
+ * Which imports to tell about: those of a remembered request that were not told before, one note per title. An import
+ * from before the request (ten minutes of leeway) is old news, never told.
  * Returns the notes and every event key now told (to remember).
  */
 export function readyNotes(events: ImportEvent[], tracked: Tracked[], told: Set<string>): { notes: ReadyNote[]; keys: string[] } {
   const fresh = events.filter(e => !told.has(e.key))
   const notes: ReadyNote[] = [], keys: string[] = []
   for (const t of tracked) {
-    const mine = fresh.filter(e => e.service === t.service && e.ref === t.ref).sort((a, b) => a.at.localeCompare(b.at))
+    const from = Date.parse(t.at) - 10 * 60_000
+    const mine = fresh.filter(e => e.service === t.service && e.ref === t.ref && Date.parse(e.at) >= from).sort((a, b) => a.at.localeCompare(b.at))
     if (!mine.length) continue
     keys.push(...mine.map(e => e.key))
     const last = mine[mine.length - 1]
@@ -179,7 +181,12 @@ export function registerWatchHandlers(ctx: ServerContext, deps: {
     if (notInterested === true && service === 'radarr') setAppState(REJECTED, JSON.stringify([id, ...loadRejected().filter(n => n !== id)].slice(0, 5000)))
     return true
   })
-  deps.handle('server:setNotify', (_e, on: unknown) => { setAppState(NOTIFY, on === false ? 'off' : 'on'); return notifyOn() })
+  deps.handle('server:setNotify', (_e, on: unknown) => {
+    // Switched back on: told from now on, not about everything that arrived while it was off.
+    if (on !== false && !notifyOn()) setAppState(CURSOR, String(now()))
+    setAppState(NOTIFY, on === false ? 'off' : 'on')
+    return notifyOn()
+  })
 
   return { checkReady }
 }

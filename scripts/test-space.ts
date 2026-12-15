@@ -290,7 +290,7 @@ async function handlers() {
 
   // The stubbed servers' state.
   let seriesList: any[] = [], movieList: any[] = [FIGHT()], fileList = [...files(13, [[0, 1], [1, 9], [2, 4]]), ...files(12, [[1, 24], [2, 23]])]
-  let sonarrQueue: any[] = [], sonarrVersion = '4.0.9.2244'
+  let sonarrQueue: any[] = [], sonarrVersion = '4.0.9.2244', episodeList: any[] = []
   const ENDED = () => ({ ...SEV(), id: 20, title: 'Ended show', status: 'ended', tvdbId: 1399000, seasons: [season(1, true, 2, 2), season(2, true, 2, 2)], statistics: stats(4, 4) })
   const byQuery = (list: () => any[], name: string) => ({ url }: any) => { const id = url.searchParams.get(name); return id ? list().filter(x => String(x[name]) === id) : list() }
   const routes: Record<string, Route> = {
@@ -303,6 +303,7 @@ async function handlers() {
     'POST /api/v3/series': ({ body }: any) => ({ ...body, id: 99 }),
     'GET /api/v3/queue': ({ url }: any) => ({ records: url.port === '7878' ? [] : sonarrQueue }),
     'GET /api/v3/episodefile': byQuery(() => fileList, 'seriesId'),
+    'GET /api/v3/episode': byQuery(() => episodeList, 'seriesId'), 'PUT /api/v3/episode/monitor': '',
     'PUT /api/v3/series/{id}': ({ body }: any) => body, 'POST /api/v3/command': ({ body }: any) => ({ id: 5, name: body.name, status: 'queued' }),
     'DELETE /api/v3/episodefile/bulk': {}, 'DELETE /api/v3/series/{id}': '', 'DELETE /api/v3/movie/{id}': '',
     'GET /mappings': ({ url }: any) => {
@@ -584,6 +585,12 @@ async function handlers() {
     const m = stub.calls.length
     assert.equal((await ipc('server:remove', tv, 'season', 0)).message, 'Specials of Severance was removed from the server (1 file)')
     assert.deepEqual([writes(m), since(m).at(-1)!.body], [['DELETE /api/v3/episodefile/bulk'], { episodeFileIds: [13001] }])
+    // … but its episodes monitored one by one (My List's rolling) are switched off first, or Sonarr fetches them again.
+    episodeList = [{ id: 501, seriesId: 13, seasonNumber: 0, episodeNumber: 1, monitored: true }, { id: 502, seriesId: 13, seasonNumber: 1, episodeNumber: 1, monitored: true }]
+    const e = stub.calls.length
+    await ipc('server:remove', tv, 'season', 0)
+    assert.deepEqual([writes(e), since(e).find(c => c.key === 'PUT /api/v3/episode/monitor')!.body], [['PUT /api/v3/episode/monitor', 'DELETE /api/v3/episodefile/bulk'], { episodeIds: [501], monitored: false }])
+    episodeList = []
     const k = stub.calls.length
     assert.deepEqual([(await ipc('server:remove', tv, 'season', 3)).reason, writes(k)], ['rejected', []])
     // The series says the season has files but none are listed any more: nothing to remove — said so, nothing changed.

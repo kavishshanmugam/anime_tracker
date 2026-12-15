@@ -348,6 +348,13 @@ export function registerSpaceHandlers(ctx: ServerContext, deps: { handle: (chann
           if (!files.length) throw new ServerError('rejected', `There are no files of ${removed.what.toLowerCase()} of ${r.title} on the server`)
           if (info.seasons.find(x => x.season === season)!.monitored)
             await api.arr('sonarr', `/api/v3/series/${info.id}`, { method: 'PUT', body: { ...raw, seasons: raw.seasons.map((x: any) => x?.seasonNumber === season ? { ...x, monitored: false } : x) } })
+          else {
+            // Switching a season off switches its episodes off with it; a season that is off already can still have
+            // episodes monitored one by one (My List's rolling, electron/server-list.ts): those are switched off here.
+            const on = list(await api.arr('sonarr', '/api/v3/episode', { query: { seriesId: info.id } }))
+              .filter(e => e?.seasonNumber === season && e.monitored === true && int(e.id, 1, 2e9)).map(e => e.id)
+            if (on.length) await api.arr('sonarr', '/api/v3/episode/monitor', { method: 'PUT', body: { episodeIds: on, monitored: false }, empty: true })
+          }
           try {
             await api.arr('sonarr', '/api/v3/episodefile/bulk', { method: 'DELETE', body: { episodeFileIds: files.map(f => f.id) }, empty: true })
             removed.files = files.length

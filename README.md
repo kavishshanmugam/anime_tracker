@@ -237,7 +237,10 @@ Tracking, so the anime tracking works as before). **+ My List** / **✓ My List*
 - **rolling downloads**: as you watch — in Home Media (the player, *mark watched*, +1) or on the TV through Jellyfin
   (its *played* flags) — the next ones follow, so 2 unwatched episodes are always downloaded ahead, across seasons.
   It stops at the last aired episode and picks up new ones when they air (checked every 5 minutes while Home Media is
-  open, and at start). Specials never count. Watched episodes are deleted only by *Remove watched titles automatically* (see *Disk space*; still off by default);
+  open, and at start). Specials never count. It only moves forward: lowering your progress, or an episode deleted
+  from the server, does not fetch earlier episodes again (a **Rewatch** starts from the first episode). An anime stops
+  at its entry's own last episode (the next season is its own entry), and an anime that ani.zip cannot place in the
+  TheTVDB series is not rolled at all (nothing is guessed). Watched episodes are deleted only by *Remove watched titles automatically* (see *Disk space*; still off by default);
 - **removing** from My List stops further downloads and asks: keep what is downloaded, or delete it from the server
   (with the usual confirmations). If the server cannot be reached the stop is retried until it goes through.
 
@@ -253,7 +256,7 @@ takes the mark off the same way.
 - They **stay** on franchise pages, search (Ctrl K) and Browse, studio / staff pages and the Server tab, with a **✓ Seen** mark
   (the poster dimmed).
 - **My List → Watched**: everything seen — movies, TV and anime — the last finished first, with *All / Anime / Movies /
-  TV* chips and counts. **↻ Rewatch** puts it back on My List as Watching from the start (one more rewatch counted) and,
+  TV* chips and counts. **↻ Rewatch** (or **+ My List** on a seen title) puts it back on My List as Watching from the start (one more rewatch counted) and,
   like any add to My List, asks the home server for it again: a movie whose file is gone is switched on in Radarr again
   and searched for; a series gets its first 2 episodes. **Undo seen** takes the mark off (back to what it was before it
   was marked; a title that was only marked seen leaves the library; one completed some other way goes back to Plan to

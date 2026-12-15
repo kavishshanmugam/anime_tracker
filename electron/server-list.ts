@@ -51,15 +51,15 @@ export const later = (a: Pos, b: Pos): Pos => !a ? b : !b ? a : after(b, a) ? b 
 /**
  * Which episodes to monitor (and search for) so that the `ahead` episodes after `from` are downloaded or on their way.
  * Specials (season 0) never count. Counting goes across seasons and stops at the first episode that has not aired (or
- * has no air date): nothing past it is fetched; once it airs, the next check picks it up. An episode missing from the
+ * has no air date), or past `until` (an anime entry's last mapped episode: a sequel not on the list): nothing past it is fetched; once it airs, the next check picks it up. An episode missing from the
  * list (a gap in the numbering) is simply not there. One that already has a file, or is already monitored, counts and
  * is left as it is.
  */
-export function nextEpisodes(eps: ListEp[], from: Pos, now: number, ahead = AHEAD): { window: ListEp[]; monitor: number[] } {
+export function nextEpisodes(eps: ListEp[], from: Pos, now: number, ahead = AHEAD, until: Pos = null): { window: ListEp[]; monitor: number[] } {
   const window: ListEp[] = []
   for (const e of eps.filter(x => x.season > 0).sort((a, b) => a.season - b.season || a.episode - b.episode)) {
     if (!after(e, from)) continue
-    if (e.air === null || e.air > now) break
+    if (e.air === null || e.air > now || (until && after(e, until))) break
     window.push(e)
     if (window.length >= ahead) break
   }
@@ -71,17 +71,14 @@ export function nextEpisodes(eps: ListEp[], from: Pos, now: number, ahead = AHEA
  * be told (a TV show whose seasons are not loaded yet, an anime without a mapping): nothing is fetched rather than the
  * wrong episodes.
  *  - a TV show: progress counts episodes across seasons (TMDB's, which TheTVDB usually numbers the same);
- *  - an anime entry: through ani.zip's mapping of its episodes; without one, its saved season (episode = progress).
+ *  - an anime entry: through ani.zip's mapping of its episodes only (as jellyfin-play.ts, nothing is guessed without one).
  */
-export function appPosition(row: any, progress: number, flat: FlatEpisode[], map: AnimeMap | null, season: number | null): Pos | undefined {
+export function appPosition(row: any, progress: number, flat: FlatEpisode[], map: AnimeMap | null): Pos | undefined {
   if (row.media_type === 'tv') return progress > 0 ? seasonEpisodeOf(flat, progress) ?? undefined : null
-  if (map?.eps.size) {
-    if (progress > 0) return map.eps.get(progress) ?? undefined
-    const first = map.eps.get(1)
-    return first ? { season: first.season, episode: first.episode - 1 } : undefined
-  }
-  // ponytail: a saved season only (no live mapping): assumes the entry starts at episode 1 of that season.
-  return season !== null && season > 0 ? { season, episode: progress } : undefined
+  if (!map?.eps.size) return undefined
+  if (progress > 0) return map.eps.get(progress) ?? undefined
+  const first = map.eps.get(1)
+  return first ? { season: first.season, episode: first.episode - 1 } : undefined
 }
 
 /** The last episode played in Jellyfin (its played flag), specials left out. */
@@ -91,19 +88,33 @@ export function playedPosition(eps: Pick<JfEpisode, 'season' | 'episode' | 'end'
 
 // ---------------------------------------------------------------- storage
 
-export const loadFollowed = (): number[] => {
-  try { const v = JSON.parse(getAppState(FOLLOW) ?? '[]'); return Array.isArray(v) ? v.filter(n => !!int(n, 1, Number.MAX_SAFE_INTEGER)).slice(0, 2000) : [] } catch { return [] }
+const loadIds = (key: string): number[] => {
+  try { const v = JSON.parse(getAppState(key) ?? '[]'); return Array.isArray(v) ? v.filter(n => !!int(n, 1, Number.MAX_SAFE_INTEGER)).slice(0, 2000) : [] } catch { return [] }
 }
-const saveFollowed = (ids: number[]) => setAppState(FOLLOW, JSON.stringify([...new Set(ids)].slice(0, 2000)))
+const saveIds = (key: string, ids: number[]) => setAppState(key, JSON.stringify([...new Set(ids)].slice(0, 2000)))
+export const loadFollowed = () => loadIds(FOLLOW)
+const saveFollowed = (ids: number[]) => saveIds(FOLLOW, ids)
 /**
  * Titles removed from My List whose server could not yet be told to stop (unmonitor failed): retried by every rollAll
  * until it goes through. They are no longer followed, so nothing new is asked for them meanwhile.
  */
 const STOPPING = 'server_follow_stopping'
-export const loadStopping = (): number[] => {
-  try { const v = JSON.parse(getAppState(STOPPING) ?? '[]'); return Array.isArray(v) ? v.filter(n => !!int(n, 1, Number.MAX_SAFE_INTEGER)).slice(0, 2000) : [] } catch { return [] }
+export const loadStopping = () => loadIds(STOPPING)
+const saveStopping = (ids: number[]) => saveIds(STOPPING, ids)
+/** Followed series that Sonarr already monitored before My List followed them: removing them only unfollows (never unmonitors). */
+const ADOPTED = 'server_follow_adopted'
+export const loadAdopted = () => loadIds(ADOPTED)
+/**
+ * The furthest place each followed row has rolled from (`rw` = its rewatch count then): rolling only moves forward, so
+ * an episode deleted from the server (or one whose played flag is gone) is not fetched again. A rewatch starts afresh.
+ */
+const POS = 'server_follow_pos'
+type Kept = { season: number; episode: number; rw: number }
+const loadPos = (): Record<string, Kept> => {
+  try { const v = JSON.parse(getAppState(POS) ?? '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {} } catch { return {} }
 }
-const saveStopping = (ids: number[]) => setAppState(STOPPING, JSON.stringify([...new Set(ids)].slice(0, 2000)))
+const savePos = (id: number, p: Kept | null) => { const all = loadPos(); if (p) all[id] = p; else delete all[id]; setAppState(POS, JSON.stringify(all)) }
+export const keptPosition = (id: number): Kept | null => loadPos()[id] ?? null
 
 // ---------------------------------------------------------------- IPC + timer
 
@@ -135,19 +146,36 @@ export function registerListHandlers(ctx: ServerContext, deps: {
    * One rolling step for a followed row: monitor and search for what nextEpisodes says. null = nothing to do (not
    * followed / not in My List / not a series / not on the server / place unknown).
    */
+  // One step per row at a time: rollAll, an entry change and the retries after an add never send the same request twice.
+  const inFlight = new Set<number>()
   async function roll(id: number): Promise<{ monitor: ListEp[]; window: ListEp[] } | null> {
+    if (inFlight.has(id)) return null
+    inFlight.add(id)
+    try { return await rollOnce(id) } finally { inFlight.delete(id) }
+  }
+  async function rollOnce(id: number): Promise<{ monitor: ListEp[]; window: ListEp[] } | null> {
     const row = ctx.rowOf(id), entry = getEntryRow(id)
     if (!row || row.media_type === 'movie' || !entry || !LISTED.includes(entry.my_status) || !loadConfig().sonarr || !loadFollowed().includes(id)) return null
+    const anime = row.media_type !== 'tv'
     const { tvdb, map } = await tvdbFor(row, src)
-    if (!tvdb) return null
+    // An anime without ani.zip's mapping: where its episodes sit in the TheTVDB series is not known, so nothing is guessed.
+    if (!tvdb || (anime && !map?.eps.size)) return null
     const series = await findSeries(tvdb)
     if (!series) return null
     const eps = mapListEpisodes(await api.arr('sonarr', '/api/v3/episode', { query: { seriesId: series.info.id } }))
-    const flat = row.media_type === 'tv' && row.tmdb_id ? flattenSeasons(loadSeasons(row.tmdb_id)) : []
-    const mine = appPosition(row, int(entry.progress, 0, 1e7) ?? 0, flat, map, int(row.tvdb_season, 0, 10_000))
-    const played = playedPosition(await deps.jellyfin?.(tvdb).catch(() => null) ?? [])
-    if (mine === undefined && !played) return null
-    const { window, monitor } = nextEpisodes(eps, later(mine ?? null, played), now())
+    const flat = !anime && row.tmdb_id ? flattenSeasons(loadSeasons(row.tmdb_id)) : []
+    const mine = appPosition(row, int(entry.progress, 0, 1e7) ?? 0, flat, map)
+    // A rewatch (Watching again, progress back to 0): Jellyfin's played flags are from the first time round.
+    const rw = int(entry.rewatch_count, 0, 1e7) ?? 0, rewatching = rw > 0 && entry.my_status === 'watching'
+    const played = rewatching ? null : playedPosition(await deps.jellyfin?.(tvdb).catch(() => null) ?? [])
+    const k = keptPosition(id), season = int(k?.season, 0, 10_000), episode = int(k?.episode, 0, 100_000)
+    const kept: Pos = k && k.rw === rw && season !== null && episode !== null ? { season, episode } : null
+    if (mine === undefined && !played && !kept) return null
+    const from = later(later(mine ?? null, played), kept)
+    if (from && after(from, kept)) savePos(id, { ...from, rw })
+    // An anime entry stops at its own last episode (a sequel is its own entry on the list).
+    const until = anime ? [...map!.eps.values()].reduce<Pos>((p, e) => later(p, e), null) : null
+    const { window, monitor } = nextEpisodes(eps, from, now(), AHEAD, until)
     if (monitor.length) {
       try {
         await api.arr('sonarr', '/api/v3/episode/monitor', { method: 'PUT', body: { episodeIds: monitor, monitored: true }, empty: true })
@@ -198,11 +226,16 @@ export function registerListHandlers(ctx: ServerContext, deps: {
     if (!root || !c.profile) return { ok: true as const, server: false, message: `Added to My List. Pick a folder and a quality for ${name} in Settings → Home server to have it downloaded.` }
     try {
       if (movie) {
+        const mine = loadFollowed().includes(row.id) || loadStopping().includes(row.id)
         saveStopping(loadStopping().filter(n => n !== row.id))
         const have = await findMovie(row.tmdb_id)
         if (have) {
           // Already wanted on the server before (not by My List): left alone, and removing it later leaves it alone too.
-          if (have.info.monitored) return { ok: true as const, server: true, message: `Added to My List — it is already on ${name}'s list` }
+          // Still on from My List (its stop had not gone through yet): followed again.
+          if (have.info.monitored) {
+            if (mine) saveFollowed([...loadFollowed(), row.id])
+            return { ok: true as const, server: true, message: `Added to My List — it is already on ${name}'s list` }
+          }
           saveFollowed([...loadFollowed(), row.id])
           // Switched off before (removed from My List): on again, as it is, and searched for unless its file is there.
           try {
@@ -221,6 +254,9 @@ export function registerListHandlers(ctx: ServerContext, deps: {
       const { tvdb } = await tvdbFor(row, src)
       if (!tvdb) throw new ServerError('not-found', ctx.unmatched(row).note!)
       const had = await findSeries(tvdb)
+      // Monitored on Sonarr already, and not by My List: removing it from My List later leaves it as it is.
+      if (!loadFollowed().includes(row.id) && !loadStopping().includes(row.id))
+        saveIds(ADOPTED, had?.raw.monitored ? [...loadAdopted(), row.id] : loadAdopted().filter(n => n !== row.id))
       let title = had?.info.title
       if (!had) {
         title = (await api.addSeries(await api.lookupSeries(tvdb), { anime, root, profile: c.profile, seasons: [], future: false, none: true })).title
@@ -251,6 +287,11 @@ export function registerListHandlers(ctx: ServerContext, deps: {
     // left as it is — removing an old library entry never switches off the owner's downloads.
     if (!loadFollowed().includes(id) && !loadStopping().includes(id)) return { ok: true as const, onServer: false, message: 'Removed from My List' }
     saveFollowed(loadFollowed().filter(n => n !== id))
+    savePos(id, null)
+    if (loadAdopted().includes(id)) {
+      saveIds(ADOPTED, loadAdopted().filter(n => n !== id))
+      return { ok: true as const, onServer: false, message: 'Removed from My List — it was on your server before, so it is left as it is' }
+    }
     saveStopping([...loadStopping(), id])
     return stop(id)
   })

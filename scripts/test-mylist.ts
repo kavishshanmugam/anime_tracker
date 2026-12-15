@@ -5,10 +5,10 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { getAppState, initDatabase, registerAllHandlers, setAppState } from '../electron/database'
+import { getAppState, initDatabase, registerAllHandlers, setAppState, setTvdbId } from '../electron/database'
 import { loadConfig, patchService, pickAnimeMovie, registerServerHandlers, saveService } from '../electron/home-server'
 import { listRow, statusChanged, upcomingByMonth } from '../src/lib/mylist'
-import { appPosition, later, loadFollowed, loadStopping, mapListEpisodes, nextEpisodes, playedPosition, registerListHandlers, type ListEp } from '../electron/server-list'
+import { appPosition, keptPosition, later, loadAdopted, loadFollowed, loadStopping, mapListEpisodes, nextEpisodes, playedPosition, registerListHandlers, type ListEp } from '../electron/server-list'
 
 let passed = 0, failed = 0
 async function test(name: string, fn: () => void | Promise<void>) {
@@ -55,6 +55,10 @@ async function pure() {
   await test('unsorted input, and a third ahead only with ahead = 3', () => {
     assert.deepEqual(ids(nextEpisodes([...show].reverse(), null, NOW, 3)), [101, 102, 103])
   })
+  await test('an anime entry stops at its own last episode (`until`): the sequel season is not fetched', () => {
+    assert.deepEqual(ids(nextEpisodes(show, { season: 1, episode: 2 }, NOW, 2, { season: 1, episode: 3 })), [103])
+    assert.deepEqual(ids(nextEpisodes(show, { season: 1, episode: 3 }, NOW, 2, { season: 1, episode: 3 })), [])
+  })
   await test('Sonarr\'s episode list is read field by field; broken entries are left out', () => {
     assert.deepEqual(mapListEpisodes([
       { id: 5, seasonNumber: 1, episodeNumber: 2, hasFile: true, monitored: true, airDateUtc: '2026-01-01T00:00:00Z' },
@@ -66,18 +70,17 @@ async function pure() {
   console.log('\n[Where you are]')
   const flat = [[1, 1], [1, 2], [2, 1], [2, 2]].map(([season, episode], i) => ({ season, episode, number: i + 1 })) as any
   await test('a TV show: progress counts across seasons; 0 = from the start; seasons not loaded = unknown (nothing fetched)', () => {
-    assert.deepEqual(appPosition({ media_type: 'tv' }, 3, flat, null, null), { season: 2, episode: 1 })
-    assert.equal(appPosition({ media_type: 'tv' }, 0, flat, null, null), null)
-    assert.equal(appPosition({ media_type: 'tv' }, 3, [], null, null), undefined)
+    assert.deepEqual(appPosition({ media_type: 'tv' }, 3, flat, null), { season: 2, episode: 1 })
+    assert.equal(appPosition({ media_type: 'tv' }, 0, flat, null), null)
+    assert.equal(appPosition({ media_type: 'tv' }, 3, [], null), undefined)
   })
   await test('an anime entry through its mapping: at E40 the place is the mapped episode; not started = just before its first', () => {
     const map = { tvdb: 1, season: null, eps: new Map(Array.from({ length: 50 }, (_, i) => [i + 1, i < 24 ? { season: 1, episode: i + 1 } : { season: 2, episode: i - 23 }])) }
-    assert.deepEqual(appPosition({ media_type: 'anime' }, 40, [], map, null), { season: 2, episode: 16 })
+    assert.deepEqual(appPosition({ media_type: 'anime' }, 40, [], map), { season: 2, episode: 16 })
     const part2 = { tvdb: 1, season: 4, eps: new Map([[1, { season: 4, episode: 17 }], [2, { season: 4, episode: 18 }]]) }
-    assert.deepEqual(appPosition({ media_type: 'anime' }, 0, [], part2, 4), { season: 4, episode: 16 })
-    assert.equal(appPosition({ media_type: 'anime' }, 9, [], part2, 4), undefined) // past the entry's mapped episodes
-    assert.deepEqual(appPosition({ media_type: 'anime' }, 7, [], null, 2), { season: 2, episode: 7 }) // saved season only
-    assert.equal(appPosition({ media_type: 'anime' }, 7, [], null, null), undefined)
+    assert.deepEqual(appPosition({ media_type: 'anime' }, 0, [], part2), { season: 4, episode: 16 })
+    assert.equal(appPosition({ media_type: 'anime' }, 9, [], part2), undefined) // past the entry's mapped episodes
+    assert.equal(appPosition({ media_type: 'anime' }, 7, [], null), undefined) // no mapping: nothing guessed
   })
   await test('Jellyfin: the last played episode (a two-episode file counts to its end); the later of the two places wins', () => {
     const jf = [{ season: 1, episode: 1, end: 1, played: true }, { season: 1, episode: 2, end: 3, played: true }, { season: 1, episode: 4, end: 4, played: false }, { season: 0, episode: 9, end: 9, played: true }]
@@ -168,6 +171,7 @@ async function handlers() {
 
   const tv = call('db:upsertAnime', { media_type: 'tv', tmdb_id: 95396, title: 'Severance', episodes_total: 6, airing_status: 'RELEASING' })
   setAppState('tmdb_tv_95396', JSON.stringify({ seasons: [[1, 3], [2, 3]].map(([s, n]) => ({ season: s, episodes: Array.from({ length: n }, (_, i) => ({ episode: i + 1 })) })) }))
+  setAppState('tmdb_tv_1399', JSON.stringify({ seasons: [{ season: 1, episodes: [1, 2, 3].map(episode => ({ episode })) }] }))
   const anime = call('db:upsertAnime', { anilist_id: 21, title: 'One Piece', episodes_total: null, format: 'TV', airing_status: 'RELEASING' })
   const movie = call('db:upsertAnime', { media_type: 'movie', tmdb_id: 550, title: 'Fight Club', episodes_total: 1, airing_status: 'FINISHED' })
   const soon = call('db:upsertAnime', { media_type: 'movie', tmdb_id: 1100, title: 'Not out yet', episodes_total: 1, airing_status: 'NOT_YET_RELEASED' })
@@ -186,6 +190,7 @@ async function handlers() {
   const epList: Record<number, [number, number, string][]> = {
     371980: [[0, 1, AIRED], [1, 1, AIRED], [1, 2, AIRED], [1, 3, AIRED], [2, 1, AIRED], [2, 2, AIRED], [2, 3, NEXT_WEEK]],
     81797: Array.from({ length: 45 }, (_, i): [number, number, string] => i < 24 ? [1, i + 1, AIRED] : [2, i - 23, AIRED]),
+    121361: [[1, 1, AIRED], [1, 2, AIRED], [1, 3, AIRED]],
   }
   const routes: Record<string, Route> = {
     'GET /api/v3/series': ({ url }: any) => series.filter(s => String(s.tvdbId) === url.searchParams.get('tvdbId')),
@@ -213,10 +218,10 @@ async function handlers() {
   const h: Record<string, (...a: any[]) => any> = {}
   const handle = (c: string, fn: any) => { h[c] = fn }
   const search = async (q: string) => ({ items: /your name|kimi/i.test(q) ? [{ media_type: 'movie', tmdb_id: 372058, title: 'Your Name.', title_jp: '君の名は。', season_year: 2016 }] : [], hasNext: false })
-  const ctx = registerServerHandlers({ tvdbId: async (id: number) => id === 95396 ? 371980 : null, search: search as any }, () => {}, { handle, fetch: stub.fetch })
+  const ctx = registerServerHandlers({ tvdbId: async (id: number) => id === 95396 ? 371980 : id === 1399 ? 121361 : null, search: search as any }, () => {}, { handle, fetch: stub.fetch })
   let played: { season: number; episode: number; end: number; played: boolean }[] = []
   const pending: (() => unknown)[] = []
-  const { rollAll } = registerListHandlers(ctx, { handle, now: () => NOW, later: fn => { pending.push(fn) }, jellyfin: async () => played.length ? played as any : null })
+  const { roll, rollAll } = registerListHandlers(ctx, { handle, now: () => NOW, later: fn => { pending.push(fn) }, jellyfin: async () => played.length ? played as any : null })
   const flush = async () => { while (pending.length) await pending.shift()!() }
   const ipc = (name: string, ...args: any[]) => h[name](null, ...args)
   const mark = () => stub.calls.length
@@ -376,6 +381,57 @@ async function handlers() {
     const n = mark(), r = await ipc('list:add', tv)
     assert.equal(r.ok, true, r.message)
     assert.deepEqual(writes(n), ['PUT /api/v3/series/1', 'PUT /api/v3/episode/monitor on [1103,1201]', 'POST /api/v3/command EpisodeSearch [1103,1201]'])
+  })
+
+  console.log('\n[Fixes 0.11.1]')
+  await test('rolling only moves forward: progress lowered (or an episode gone from Jellyfin) does not fetch earlier episodes again', async () => {
+    assert.deepEqual(keptPosition(tv), { season: 1, episode: 2, rw: 0 })
+    listed(tv, 3); await flush()
+    assert.deepEqual(keptPosition(tv), { season: 1, episode: 3, rw: 0 })
+    for (const e of episodes.filter(e => e.seriesId === 1)) e.monitored = false
+    const n = mark(); listed(tv, 1); await flush()
+    assert.deepEqual(writes(n), ['PUT /api/v3/episode/monitor on [1201,1202]', 'POST /api/v3/command EpisodeSearch [1201,1202]'])
+  })
+  await test('a rewatch (Watching again from 0): Jellyfin\'s played flags and the furthest place are from the first time round — fetched from S01E01', async () => {
+    played = [1, 2, 3].map(e => ({ season: 1, episode: e, end: e, played: true }))
+    const n = mark()
+    call('db:upsertLibraryEntry', { anime_id: tv, my_status: 'watching', progress: 0, rewatch_count: 1 })
+    await flush()
+    assert.deepEqual(writes(n), ['PUT /api/v3/episode/monitor on [1102]', 'POST /api/v3/command EpisodeSearch [1102]']) // S01E01 has its file
+    played = []
+  })
+  await test('one step per title at a time: two at once ask the server once', async () => {
+    const n = mark(), [a, b] = await Promise.all([roll(tv), roll(tv)])
+    assert.deepEqual([[a, b].filter(x => x === null).length, stub.calls.slice(n).filter(c => c.path === '/api/v3/episode').length], [1, 1])
+  })
+  await test('a series Sonarr already monitored before My List: rolled while listed, but removing it switches nothing off', async () => {
+    const got = call('db:upsertAnime', { media_type: 'tv', tmdb_id: 1399, title: 'Game of Thrones', episodes_total: 3, airing_status: 'FINISHED' })
+    ;(routes['POST /api/v3/series'] as any)({ body: { title: 'Game of Thrones', tvdbId: 121361, monitored: true, seasons: [{ seasonNumber: 1, monitored: true }] } })
+    listed(got)
+    assert.equal((await ipc('list:add', got)).ok, true)
+    assert.deepEqual([loadFollowed().includes(got), loadAdopted()], [true, [got]])
+    const n = mark(), r = await ipc('list:remove', got)
+    assert.deepEqual([r.onServer, writes(n), series.find(s => s.tvdbId === 121361).monitored, loadFollowed().includes(got), loadAdopted()], [false, [], true, false, []])
+  })
+  await test('a movie added again while its stop is still pending: followed again even though Radarr still monitors it', async () => {
+    const m = call('db:upsertAnime', { media_type: 'movie', tmdb_id: 604, title: 'Matrix Reloaded', episodes_total: 1, airing_status: 'FINISHED' })
+    listed(m)
+    await ipc('list:add', m)
+    const put = routes['PUT /api/v3/movie/{id}']
+    routes['PUT /api/v3/movie/{id}'] = 500
+    assert.equal((await ipc('list:remove', m)).ok, false)
+    routes['PUT /api/v3/movie/{id}'] = put
+    listed(m)
+    await ipc('list:add', m)
+    assert.deepEqual([loadFollowed().includes(m), loadStopping().includes(m)], [true, false])
+  })
+  await test('an anime without ani.zip\'s mapping (only a saved TheTVDB season): nothing is guessed, no episode is monitored', async () => {
+    const odd = call('db:upsertAnime', { anilist_id: 99002, title: 'Unmapped', episodes_total: 12, format: 'TV', airing_status: 'FINISHED' })
+    setTvdbId(odd, 81797, 2)
+    listed(odd, 3)
+    const n = mark()
+    await ipc('list:add', odd); await flush()
+    assert.deepEqual(writes(n).filter(w => w.includes('episode/monitor')), [])
   })
 }
 
