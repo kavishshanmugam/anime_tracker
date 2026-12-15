@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { previewOf } from '@/components/CardPreview'
 import { Link, useNavigate } from 'react-router-dom'
 import PosterCard from '@/components/PosterCard'
 import TmdbSetup from '@/components/TmdbSetup'
@@ -64,7 +65,7 @@ export default function ComingSoon() {
             <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
               {list.map(m => (
                 <div key={m.tmdb_id}>
-                  <PosterCard title={m.title} cover={m.cover_url} synopsis={m.synopsis}
+                  <PosterCard title={m.title} cover={m.cover_url} backdrop={m.banner_url} synopsis={m.synopsis} preview={previewOf(m)}
                     meta={[m.original_language === 'ta' ? 'Tamil' : 'English', m.release_date ?? '']}
                     subtitle={`Out ${new Date(`${m.release_date}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} · ${m.original_language === 'ta' ? 'Tamil' : 'English'}`}
                     onClick={() => openTmdb(navigate, m)}

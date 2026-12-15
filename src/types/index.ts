@@ -499,6 +499,8 @@ export interface ElectronAPI {
     starring: (titles: { type: 'movie' | 'tv'; id: number }[]) => Promise<(TmdbList & { person: { id: number; name: string } | null }) | TmdbFail>
     /** Local row id for a TMDB title: the saved row, or fetched and saved now. */
     ensure: (type: 'movie' | 'tv', tmdbId: number) => Promise<{ ok: true; id: number } | TmdbFail>
+    /** The pop-out card's extras (electron/trailer.ts); null without a key or when TMDB cannot answer. */
+    preview: (type: 'movie' | 'tv', tmdbId: number) => Promise<{ year: string | null; rating: string | null; length: string | null; genres: string[]; trailer: string | null } | null>
     /** Episodes of a saved TV show (local row id) in watch order; [] for anything else. */
     episodes: (animeId: number) => Promise<TmdbEpisode[]>
     /** Refresh the library's unfinished movies / shows (air and release dates). Does nothing without a key. */

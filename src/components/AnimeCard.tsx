@@ -1,4 +1,5 @@
 import type { Anime, LibraryEntry } from '@/types'
+import { previewOf } from '@/components/CardPreview'
 import PosterCard from './PosterCard'
 import StatusBadge from './StatusBadge'
 import { useDubs } from '@/hooks/useDubs'
@@ -24,6 +25,8 @@ export default function AnimeCard({ anime, entry, onClick, showStatus }: AnimeCa
       cover={anime.cover_url}
       accent={anime.cover_accent}
       synopsis={anime.synopsis}
+      backdrop={anime.banner_url}
+      preview={previewOf(anime)}
       meta={[anime.format ?? '', anime.season_year ? String(anime.season_year) : '', anime.episodes_total && !movie ? `${anime.episodes_total} eps` : '']}
       progress={progress}
       dub={dubOf(anime.mal_id, anime.airing_status)}

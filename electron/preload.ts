@@ -100,6 +100,7 @@ contextBridge.exposeInMainWorld('api', {
     collection: (sources: unknown, page?: number, sort?: string, only?: string) => ipcRenderer.invoke('tmdb:collection', sources, page, sort, only),
     starring: (titles: { type: string; id: number }[]) => ipcRenderer.invoke('tmdb:starring', titles),
     ensure: (type: string, tmdbId: number) => ipcRenderer.invoke('tmdb:ensure', type, tmdbId),
+    preview: (type: string, tmdbId: number) => ipcRenderer.invoke('tmdb:preview', type, tmdbId),
     episodes: (animeId: number) => ipcRenderer.invoke('tmdb:episodes', animeId),
     sync: () => ipcRenderer.invoke('tmdb:sync'),
   },

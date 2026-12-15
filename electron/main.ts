@@ -1,3 +1,4 @@
+import { isTrailerFrame } from './trailer'
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, session, shell } from 'electron'
 import path from 'path'
 import fs from 'fs'
@@ -266,6 +267,9 @@ app.whenReady().then(async () => {
   session.defaultSession.webRequest.onBeforeSendHeaders((details, done) => {
     let headers: Record<string, string> | null = null
     try { headers = streamHeaders(details, mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.id : null, loadConfig) } catch { /* sent as it is */ }
+    // The poster cards' trailer preview (a youtube-nocookie embed frame of this window): YouTube refuses an embed that
+    // arrives without a Referer, and the app's file:// page sends none. Only that frame's own request gets one.
+    if (!headers && isTrailerFrame(details) && details.webContentsId === mainWindow?.webContents.id) headers = { ...details.requestHeaders, Referer: 'https://www.youtube-nocookie.com/' }
     done({ requestHeaders: headers ?? details.requestHeaders })
   })
   ipcMain.handle('app:setFullscreen', (_e, on: boolean) => { mainWindow?.setFullScreen(!!on) })

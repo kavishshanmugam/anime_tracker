@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+
 import { useNavigate } from 'react-router-dom'
 import Shelf from './Shelf'
 import PosterCard from './PosterCard'
@@ -68,7 +69,7 @@ export default function ReadyShelf({ title = 'Ready on your server', only }: { t
     <Shelf title={title} subtitle="Downloaded in the last two weeks" viewAll="/server">
       {shown.map(r => (
         <PosterCard key={`${r.service}-${r.ref}`} width="w-[170px] lg:w-[190px]"
-          title={r.title} cover={r.cover}
+          title={r.title} cover={r.cover} preview={r.tmdbId ? { type: r.service === 'radarr' ? 'movie' : 'tv', tmdbId: r.tmdbId } : undefined}
           meta={[readyText(r), new Date(r.at).toLocaleDateString()]}
           subtitle={<span className="text-status-completed">{readyText(r)}</span>}
           onClick={() => open(r)} onPlay={() => play(r)}

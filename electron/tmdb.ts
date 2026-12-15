@@ -5,6 +5,7 @@
 //
 // Three parts: pure mapping (TMDB json → `anime` row, seasons → absolute episode numbers), a small client that takes its
 // fetch as a parameter (tests stub it), and the IPC handlers.
+import { previewFacts, videoLanguages } from './trailer'
 import { ipcMain, net } from 'electron'
 import { dec, enc } from './accounts'
 import { batch, findTmdbRow, getAnimeRow, getAppState, getTmdbLibrary, replaceAiring, setAppState, upsertAnimeRow } from './database'
@@ -301,6 +302,15 @@ export function createTmdb(deps: { fetch: FetchLike; key: () => string | null; n
   const plus = (today: string, n: number) => { const [y, m, d] = today.split('-').map(Number); return localDay(new Date(y, m - 1, d + n)) }
 
   return {
+    /**
+     * The pop-out card's extras for one title: runtime / seasons, genres and the trailer to play (electron/trailer.ts).
+     * Asked on hover only; cached like every answer here. Videos in English, untagged and the title's own language.
+     */
+    preview: async (type: TmdbType, id: number) => {
+      const raw = await get(`/${type}/${id}`)
+      const videos = await get(`/${type}/${id}/videos`, { include_video_language: videoLanguages(raw.original_language) }).catch(() => null)
+      return previewFacts({ ...raw, videos }, type)
+    },
     /** A cheap request that fails with 'bad-key' when the key is wrong. */
     check: () => get('/configuration').then(() => true),
     /** type '' = movies and TV together (/search/multi). */
@@ -595,6 +605,11 @@ export function registerTmdbHandlers() {
   ipcMain.handle('tmdb:starring', async (_e, titles: unknown) => {
     const t = (Array.isArray(titles) ? titles.slice(0, 20) : []).flatMap((x: any) => { const type = typeOf(x?.type), id = int(x?.id, 1, MAX_ID); return type && id ? [{ type, id }] : [] })
     try { const r = t.length ? await api.starring(t) : null; return r ? { ok: true as const, person: r.person, items: r.items.map(item), hasNext: false } : { ok: true as const, person: null, items: [], hasNext: false } } catch (e) { return fail(e) }
+  })
+  ipcMain.handle('tmdb:preview', async (_e, type: unknown, id: unknown) => {
+    const t = typeOf(type), n = int(id, 1, MAX_ID)
+    if (!t || !n || !loadKey()) return null
+    try { return await api.preview(t, n) } catch { return null }
   })
   ipcMain.handle('tmdb:ensure', async (_e, type: unknown, id: unknown) => {
     const t = typeOf(type), n = int(id, 1, MAX_ID)

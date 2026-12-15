@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { setTrailersOn, trailersOn } from '@/components/CardPreview'
 import ProfileSettings from '@/components/ProfileSettings'
 import { useSearchParams } from 'react-router-dom'
 import { useToast } from '@/hooks/useToast'
@@ -465,6 +466,7 @@ function PlaybackDefaults() {
   const [subsOn, setSubsOn] = useState(true)
   const [autoplay, setAutoplay] = useState(true)
   const [autoSkip, setAutoSkip] = useState(false)
+  const [trailers, setTrailers] = useState(trailersOn)
   useEffect(() => {
     window.api?.db.getAppState('audio_pref').then(v => setAudio(v === 'dub' ? 'dub' : 'sub')).catch(() => {})
     window.api?.db.getAppState('player_prefs').then(v => {
@@ -473,6 +475,7 @@ function PlaybackDefaults() {
         if (p.subs?.on === false) setSubsOn(false)
         if (p.autoplay === false) setAutoplay(false)
         if (p.autoSkip === true) setAutoSkip(true)
+        if (p.trailers === false) setTrailers(false)
       } catch { /* */ }
     }).catch(() => {})
   }, [])
@@ -509,6 +512,16 @@ function PlaybackDefaults() {
         <div className="flex overflow-hidden rounded-[4px] border border-border">
           <button className={seg(subsOn)} onClick={() => saveSubs(true)}>English</button>
           <button className={seg(!subsOn)} onClick={() => saveSubs(false)}>Off</button>
+        </div>
+      </div>
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <p className="text-sm text-text-1">Play trailer previews</p>
+          <p className="text-xs text-text-3">When a poster's pop-out card has been open a moment, its trailer plays in it, muted (from YouTube; nothing is downloaded or kept). Off = the picture only.</p>
+        </div>
+        <div className="flex overflow-hidden rounded-[4px] border border-border">
+          <button className={seg(trailers)} onClick={() => { setTrailers(true); setTrailersOn(true); saveFlag({ trailers: true }) }}>On</button>
+          <button className={seg(!trailers)} onClick={() => { setTrailers(false); setTrailersOn(false); saveFlag({ trailers: false }) }}>Off</button>
         </div>
       </div>
       <div className="flex items-center justify-between gap-4">

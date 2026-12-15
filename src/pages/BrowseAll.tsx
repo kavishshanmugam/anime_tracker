@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { previewOf } from '@/components/CardPreview'
 import { notInLibrary } from '@/lib/recommend'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import PosterCard from '@/components/PosterCard'
@@ -112,7 +113,7 @@ function TmdbBrowse({ type, q, compact, tamil, heading }: { type: 'movie' | 'tv'
             <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
               {shown.map(m => (
                 <PosterCard key={keyOf(m)}
-                  title={m.title} cover={m.cover_url} synopsis={m.synopsis}
+                  title={m.title} cover={m.cover_url} backdrop={m.banner_url} synopsis={m.synopsis} preview={previewOf(m)}
                   meta={[MEDIA_LABEL[mediaTypeOf(m)], m.season_year ? String(m.season_year) : '', m.mean_score ? `★ ${m.mean_score}%` : '']}
                   subtitle={mine.has(keyOf(m)) ? <span className="text-accent">In your lists</span> : [MEDIA_LABEL[mediaTypeOf(m)], m.season_year].filter(Boolean).join(' · ')}
                   onClick={() => open(m)}

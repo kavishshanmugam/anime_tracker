@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { previewOf } from '@/components/CardPreview'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import Shelf from '@/components/Shelf'
 import PosterCard from '@/components/PosterCard'
@@ -72,7 +73,7 @@ function Watched() {
       <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
         {shown.map(a => (
           <div key={a.id}>
-            <PosterCard title={displayTitle(a)} cover={a.cover_url} synopsis={a.synopsis}
+            <PosterCard title={displayTitle(a)} cover={a.cover_url} backdrop={a.banner_url} synopsis={a.synopsis} preview={previewOf(a)}
               meta={[MEDIA_LABEL[mediaTypeOf(a)], a.season_year ? String(a.season_year) : '']}
               subtitle={[MEDIA_LABEL[mediaTypeOf(a)], a.entry?.finished_at ? `Seen ${a.entry.finished_at}` : 'Seen', a.entry?.rewatch_count ? `rewatched ${a.entry.rewatch_count}×` : ''].filter(Boolean).join(' · ')}
               onClick={() => navigate(`/anime/${a.id}`)}
@@ -148,7 +149,7 @@ function MyList() {
               return (
                 <div key={a.id} className="w-[170px] shrink-0 lg:w-[190px]">
                   <PosterCard
-                    title={displayTitle(a)} cover={a.cover_url} synopsis={a.synopsis}
+                    title={displayTitle(a)} cover={a.cover_url} backdrop={a.banner_url} synopsis={a.synopsis} preview={previewOf(a)}
                     meta={[MEDIA_LABEL[mediaTypeOf(a)], a.season_year ? String(a.season_year) : '']}
                     subtitle={<>
                       <span className="block">{[MEDIA_LABEL[mediaTypeOf(a)], ep ? `E${ep}${total ? `/${total}` : ''}` : ''].filter(Boolean).join(' · ')}</span>

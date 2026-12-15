@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { previewOf } from '@/components/CardPreview'
 import { useNavigate } from 'react-router-dom'
 import Shelf from './Shelf'
 import PosterCard from './PosterCard'
@@ -97,7 +98,7 @@ export function TmdbCard({ m, onServer, upcoming, width = CARD_W }: { m: TmdbIte
   return (
     <div className={width}>
       <PosterCard
-        title={m.title} cover={m.cover_url} backdrop={m.banner_url} synopsis={m.synopsis} onServer={onServer} meta={metaOf(m)}
+        title={m.title} cover={m.cover_url} backdrop={m.banner_url} synopsis={m.synopsis} onServer={onServer} meta={metaOf(m)} preview={previewOf(m)}
         subtitle={upcoming && m.release_date ? `Out ${when(m.release_date)}` : myList.seen(tmdbMatch(m)) ? <span className="text-status-completed">Seen</span> : myList.listed(tmdbMatch(m)) ? <span className="text-accent">In My List</span> : row ? <span className="text-accent">In your lists</span> : m.season_year ?? undefined}
         onClick={() => openTmdb(navigate, m)} onPlay={onServer && canPlay ? () => { playTmdb(navigate, m, row) } : undefined}
         {...myList.cardProps(tmdbMatch(m), () => saveTmdb(m))}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { previewOf } from '@/components/CardPreview'
 import { useNavigate } from 'react-router-dom'
 import { useLibrary } from '@/hooks/useLibrary'
 import HeroCarousel, { type HeroSlide } from '@/components/HeroCarousel'
@@ -120,7 +121,7 @@ export default function Home() {
 
   const card = ({ anime: e, nextEp, isNew }: (typeof upNext.ready)[number]) => (
     <PosterCard key={e.id} width={W} title={displayTitle(e)} cover={e.cover_url} backdrop={e.banner_url} synopsis={e.synopsis} accent={e.cover_accent}
-      onServer={onServer(e.media_type, e.tmdb_id)}
+      onServer={onServer(e.media_type, e.tmdb_id)} preview={previewOf(e)}
       meta={[MEDIA_LABEL[mediaTypeOf(e)], mediaTypeOf(e) === 'movie' ? '' : `E${nextEp}`]}
       progress={resumeOf(e, nextEp) ?? (e.episodes_total ? (e.entry?.progress ?? 0) / e.episodes_total : undefined)}
       badge={isNew ? <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">New</span> : undefined}
