@@ -9,6 +9,22 @@ Version numbers are `MAJOR.MINOR.PATCH`:
 
 Each version has a git tag `vX.Y.Z`. Newest first.
 
+## 0.11.0 — 2026-12-15
+Mark what you've seen, and Netflix-style previews.
+
+- **✓ Seen** on every card and title page (and in the pop-out). Seen titles leave Home, Top 10, the Movies / TV /
+  Anime rows, recommendations, Coming soon and automatic picks (rows refill with the next ones). Collection pages,
+  search and the Server page keep them, with a ✓ Seen mark. **Undo** puts back exactly what was there, and never
+  starts a download. Seen on a My List title stops its downloads (files kept).
+- **My List → Watched**: everything you've seen, newest first, All / Movies / TV / Anime. **Rewatch** puts it back on
+  My List from the start and, if the file is gone, has your home server get it again; **Undo seen** too.
+- **Pop-out cards**: point at a poster for half a second (or rest on it with the remote) and a bigger card opens with
+  the backdrop, year · rating · length · genres, a short synopsis, Play, + My List, ✓ Seen and More info. After 1.5 s
+  the trailer plays in it, muted (YouTube — streamed, nothing downloaded; 🔇 for sound; Tamil films get their own-
+  language trailer where TMDB has one; anime from AniList). Turn off in Settings → Playback → Play trailer previews.
+
+Not yet verified: a trailer actually playing (YouTube was blocked where this was tested — the backdrop shows instead).
+
 ## 0.10.0 — 2026-12-15
 A new look: the best of the big streaming services, in Home Media's own style.
 
