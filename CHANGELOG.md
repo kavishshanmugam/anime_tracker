@@ -9,6 +9,23 @@ Version numbers are `MAJOR.MINOR.PATCH`:
 
 Each version has a git tag `vX.Y.Z`. Newest first.
 
+## 0.9.0 — 2026-12-15
+**My List**: add it, and your home server gets it.
+
+- New **My List** tab (Home · Movies · TV · Anime · My List · Server), and **+ My List** on every title and card.
+  My List is what you're watching or plan to watch — movies, TV and anime together — with rows for continue
+  watching, ready to watch, downloading, coming soon and not on the server yet. (The anime tracker's own list is now
+  Anime → Tracking.)
+- **Adding downloads it:** a movie straight away (or on release, with a notification); a TV show or anime gets its
+  next 2 unwatched episodes, and as you watch — in Home Media or Jellyfin's TV app — the next ones follow, always 2
+  ahead, across seasons. Anime goes to the server too; anime movies go to Radarr when they can be matched on TMDB.
+- **Removing** stops further downloads and asks whether to keep or delete what's already there. Removing many at
+  once stops downloads only (files kept). Marking something Completed stops it quietly.
+- Upgrading starts nothing: titles already in your library show "Not on the server · Get it".
+- **Coming soon** page (Movies → Coming soon): upcoming Tamil and English movies by month, All / Tamil / English.
+
+Not yet verified on the real server: rolling episodes from Jellyfin's played state, TV-mode use of + My List.
+
 ## 0.8.0 — 2026-12-14
 A Netflix-style layout, and the home server does more by itself.
 
