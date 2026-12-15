@@ -396,7 +396,7 @@ export interface ElectronAPI {
     addNotInterested: (animeId: number, reason?: string) => Promise<void>
     getNotInterested: () => Promise<number[]>
     exportData: () => Promise<string>
-    importData: (json: string) => Promise<{ imported: number }>
+    importData: (json: string) => Promise<{ imported: number; skipped?: number; error?: string }>
     getStats: () => Promise<{
       /** Titles in the library per media type. */
       byType: Partial<Record<MediaType, number>>
@@ -457,10 +457,10 @@ export interface ElectronAPI {
     onChanged: (callback: () => void) => () => void
   }
   fs: {
-    selectFile: (filters?: { name: string; extensions: string[] }[]) => Promise<string | null>
-    readFile: (path: string) => Promise<string>
-    selectSavePath: (defaultName?: string, filters?: { name: string; extensions: string[] }[]) => Promise<string | null>
-    writeFile: (path: string, content: string) => Promise<void>
+    /** Asks for a file (the main process shows the dialog) and returns its text (a .gz unzipped); null = cancelled. */
+    openText: (filters?: { name: string; extensions: string[] }[]) => Promise<string | null>
+    /** Asks where to save (the main process shows the dialog) and writes `content` there; false = cancelled. */
+    saveText: (defaultName: string, content: string, filters?: { name: string; extensions: string[] }[]) => Promise<boolean>
   }
   accounts: {
     status: () => Promise<AccountsStatus>

@@ -80,9 +80,7 @@ export default function Settings() {
       <update_on_import>1</update_on_import>
     </anime>`)
       const xml = `<?xml version="1.0" encoding="UTF-8" ?>\n<myanimelist>\n  <myinfo>\n    <user_export_type>1</user_export_type>\n  </myinfo>${entries.join('')}\n</myanimelist>`
-      const path = await window.api.fs.selectSavePath('animelist_export.xml')
-      if (!path) return
-      await window.api.fs.writeFile(path, xml)
+      if (!await window.api.fs.saveText('animelist_export.xml', xml)) return
       toast(`Exported ${entries.length} entries as MAL XML`)
     } catch { toast('MAL export failed') }
   }
@@ -90,20 +88,19 @@ export default function Settings() {
   const handleImportBackup = async () => {
     if (!window.api) return
     try {
-      const path = await window.api.fs.selectFile([{ name: 'JSON Files', extensions: ['json'] }])
-      if (!path) return
-      const content = await window.api.fs.readFile(path)
+      const content = await window.api.fs.openText([{ name: 'JSON Files', extensions: ['json'] }])
+      if (content === null) return
       const result = await window.api.db.importData(content)
-      toast(`Imported ${result.imported} entries`)
+      toast(result.error ? `Import failed: ${result.error}` : `Imported ${result.imported} entries${result.skipped ? ` (${result.skipped} skipped)` : ''}`)
     } catch { toast('Import failed') }
   }
 
   const handleMALSelect = async () => {
     if (!window.api) return
-    const path = await window.api.fs.selectFile([{ name: 'MyAnimeList export (.xml, .xml.gz)', extensions: ['xml', 'gz'] }, { name: 'All Files', extensions: ['*'] }])
-    if (!path) return
     try {
-      const result = parseMALExport(await window.api.fs.readFile(path))
+      const text = await window.api.fs.openText([{ name: 'MyAnimeList export (.xml, .xml.gz)', extensions: ['xml', 'gz'] }, { name: 'All Files', extensions: ['*'] }])
+      if (text === null) return
+      const result = parseMALExport(text)
       if (!result.total) { toast("No anime found in that file — pick the animelist_….xml (or .xml.gz) file MyAnimeList gave you"); return }
       setMalResult(result)
     } catch { toast('Could not read that file') }

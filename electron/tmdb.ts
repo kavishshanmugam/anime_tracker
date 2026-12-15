@@ -528,6 +528,11 @@ export async function ensureTitle(api: Tmdb, type: TmdbType, tmdbId: number): Pr
 export async function syncLibrary(api: Tmdb, today = localDay()): Promise<{ synced: number; notifications: { title: string; body: string; animeId: number }[] }> {
   let synced = 0
   const notifications: { title: string; body: string; animeId: number }[] = []
+  // "Is out" is told once per episode across syncs and restarts (key → the day told; a week kept).
+  let told: Record<string, string> = {}
+  try { const v = JSON.parse(getAppState('tmdb_episode_alerts') ?? '{}'); if (v && typeof v === 'object' && !Array.isArray(v)) told = v } catch { /* */ }
+  const weekAgo = localDay(new Date(Date.now() - 7 * 86_400_000))
+  for (const k of Object.keys(told)) if (!(String(told[k]) >= weekAgo)) delete told[k]
   let langChecks = 0
   for (const r of getTmdbLibrary()) {
     // Rows saved before the original language was kept learn it once, finished or not (Tamil folders, Tamil audio);
@@ -543,21 +548,32 @@ export async function syncLibrary(api: Tmdb, today = localDay()): Promise<{ sync
         // ponytail: the release date is read back from nowhere — a movie only notifies on the sync that sees it turn Released.
         if (r.airing_status === 'NOT_YET_RELEASED' && getAnimeRow(r.id)?.airing_status === 'FINISHED') notifications.push({ title: 'Now released', body: `${r.title} is out`, animeId: r.id })
       } else for (const e of flattenSeasons(loadSeasons(r.tmdb_id))) {
-        if (e.air && outDay(e.air) === today && e.number > (r.progress ?? 0)) notifications.push({ title: 'New Episode', body: `${r.title} S${String(e.season).padStart(2, '0')}E${String(e.episode).padStart(2, '0')} is out`, animeId: r.id })
+        const k = `${r.id}-${e.number}`
+        if (!e.air || outDay(e.air) !== today || e.number <= (r.progress ?? 0) || k in told) continue
+        told[k] = today
+        notifications.push({ title: 'New Episode', body: `${r.title} S${String(e.season).padStart(2, '0')}E${String(e.episode).padStart(2, '0')} is out`, animeId: r.id })
       }
     } catch (e) {
       // No key, a rejected key, rate limiting, no connection: the rest would fail the same way. Only a problem with this one title goes on to the next.
       if (!(e instanceof TmdbError) || (e.reason !== 'not-found' && e.reason !== 'bad-response')) break
     }
   }
+  setAppState('tmdb_episode_alerts', JSON.stringify(told))
   return { synced, notifications }
 }
 
 // ---------------------------------------------------------------- IPC
 
 const KEY = 'tmdb'
+// The decrypted key is kept for as long as the stored row is the same text (saving a key changes it).
+let keyCache: { raw: string | null; key: string | null } | null = null
 function loadKey(): string | null {
-  try { return dec(JSON.parse(getAppState(KEY) ?? '{}').key) || null } catch { return null }
+  const raw = getAppState(KEY)
+  if (keyCache?.raw === raw) return keyCache.key
+  let key: string | null = null
+  try { key = dec(JSON.parse(raw ?? '{}').key) || null } catch { /* none */ }
+  keyCache = { raw, key }
+  return key
 }
 
 export function registerTmdbHandlers() {

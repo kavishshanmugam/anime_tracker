@@ -30,10 +30,8 @@ contextBridge.exposeInMainWorld('api', {
     setAppState: (key: string, value: string) => ipcRenderer.invoke('db:setAppState', key, value),
   },
   fs: {
-    selectFile: (filters?: any[]) => ipcRenderer.invoke('fs:selectFile', filters),
-    readFile: (filePath: string) => ipcRenderer.invoke('fs:readFile', filePath),
-    selectSavePath: (defaultName?: string, filters?: any[]) => ipcRenderer.invoke('fs:selectSavePath', defaultName, filters),
-    writeFile: (filePath: string, content: string) => ipcRenderer.invoke('fs:writeFile', filePath, content),
+    openText: (filters?: any[]) => ipcRenderer.invoke('fs:openText', filters),
+    saveText: (defaultName: string, content: string, filters?: any[]) => ipcRenderer.invoke('fs:saveText', defaultName, content, filters),
   },
   stream: {
     resolveEpisode: (title: string, ep: number, opts?: { titleEn?: string; providerId?: string; excludeOrigins?: string[]; audio?: 'sub' | 'dub'; anilistId?: number }) =>

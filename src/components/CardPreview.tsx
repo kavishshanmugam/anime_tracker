@@ -126,6 +126,7 @@ export default function CardPreview({ anchor, by, onClose, title, image, meta, s
         {trailer && (
           // Muted, looping, no controls; not clickable (the card's buttons stay the way in). Removed when the card closes.
           <iframe ref={frame} src={trailerEmbed(trailer)} title={`${title} trailer`} allow="autoplay; encrypted-media"
+            sandbox="allow-scripts allow-same-origin allow-presentation"
             // The iframe API speaks once told someone is listening; its first message reveals the video.
             onLoad={() => frame.current?.contentWindow?.postMessage(JSON.stringify({ event: 'listening' }), YT)}
             className={`pointer-events-none absolute inset-0 h-full w-full scale-[1.35] transition-opacity duration-700 ${live ? '' : 'opacity-0'}`} />

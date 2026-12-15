@@ -31,7 +31,11 @@ export async function syncAiringSchedules(
   let synced = 0
   const notifications: SyncNotification[] = []
   const now = new Date()
-  const notifiedEpisodes = new Set<string>()
+  // "Airs today" is told once per episode, across syncs and restarts (key → when told, ms; a week kept).
+  let told: Record<string, number> = {}
+  try { const v = JSON.parse((await window.api.db.getAppState('episode_alerts')) ?? '{}'); if (v && typeof v === 'object' && !Array.isArray(v)) told = v } catch { /* */ }
+  for (const k of Object.keys(told)) if (!(Number(told[k]) > now.getTime() - 7 * 86_400_000)) delete told[k]
+  const notifiedEpisodes = { has: (k: string) => k in told, add: (k: string) => { told[k] = now.getTime() } }
 
   for (const anime of airing) {
     if (!anime.anilist_id) continue
@@ -108,6 +112,7 @@ export async function syncAiringSchedules(
     onProgress?.(synced, airing.length)
   }
   window.api.db.setAppState('ptw_alerts', JSON.stringify(ptwSent)).catch(() => {})
+  window.api.db.setAppState('episode_alerts', JSON.stringify(told)).catch(() => {})
   window.dispatchEvent(new CustomEvent('senpai:synced'))
   return { synced, notifications }
 }

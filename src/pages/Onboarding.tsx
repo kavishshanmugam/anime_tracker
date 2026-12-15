@@ -26,10 +26,10 @@ export default function Onboarding({ onSkip }: { onSkip?: () => void }) {
 
   const handleSelectFile = async () => {
     if (!window.api) return
-    const path = await window.api.fs.selectFile([{ name: 'MyAnimeList export (.xml, .xml.gz)', extensions: ['xml', 'gz'] }, { name: 'All Files', extensions: ['*'] }])
-    if (!path) return
     try {
-      const result = parseMALExport(await window.api.fs.readFile(path))
+      const text = await window.api.fs.openText([{ name: 'MyAnimeList export (.xml, .xml.gz)', extensions: ['xml', 'gz'] }, { name: 'All Files', extensions: ['*'] }])
+      if (text === null) return
+      const result = parseMALExport(text)
       if (!result.total) { setFileError("No anime found in that file — pick the animelist_….xml (or .xml.gz) file MyAnimeList gave you."); return }
       setFileError(null)
       setMalResult(result)

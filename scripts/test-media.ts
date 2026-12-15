@@ -7,7 +7,7 @@ import path from 'node:path'
 import initSqlJs from 'sql.js'
 import { secondaryTitle } from '../src/lib/title'
 import { autoStatus } from '../electron/auto-status'
-import { getAllEntryAnimeIds, getSyncEntries, initDatabase, registerAllHandlers } from '../electron/database'
+import { getAllEntryAnimeIds, getAppState, getSyncEntries, initDatabase, registerAllHandlers, setAppState } from '../electron/database'
 import { mergePlan, type RemoteEntry } from '../electron/sync-merge'
 import { completionTotal, isAnime, mediaTypeOf, parseMediaFilter, seasonEpisode } from '../src/lib/media'
 import { animeLookupOrder, parseAnimeParam, tmdbPath, watchPath } from '../src/lib/watch'
@@ -91,9 +91,10 @@ async function main() {
     assert.equal(anime(movie).title, 'The Matrix (1999)')
     assert.equal(call('db:getAllAnime').filter((r: any) => r.tmdb_id === 603).length, 2)
   })
-  test('import keeps one row per (type, TMDB id): a title that is already here is updated under its own id', () => {
+  test('import keeps one row per (type, TMDB id): a title that is already here is updated under its own id (file ids are never kept)', () => {
     call('db:importData', JSON.stringify({ anime: [{ id: 9001, media_type: 'movie', tmdb_id: 777, title: 'A' }, { id: 9002, media_type: 'movie', tmdb_id: 777, title: 'B' }] }))
-    assert.deepEqual(call('db:getAllAnime').filter((r: any) => r.tmdb_id === 777).map((r: any) => [r.id, r.title]), [[9001, 'B']])
+    const rows = call('db:getAllAnime').filter((r: any) => r.tmdb_id === 777)
+    assert.deepEqual([rows.length, rows[0].title, rows[0].id !== 9001 && rows[0].id !== 9002], [1, 'B', true])
   })
   test('import: a title saved here under another id keeps its row, entry, events and schedule; the imported ones follow it', () => {
     const local = call('db:upsertAnime', { media_type: 'tv', tmdb_id: 4242, title: 'Local copy', episodes_total: 8 })
@@ -145,10 +146,10 @@ async function main() {
     call('db:setAppState', 'accounts', '{}'); call('db:setAppState', 'tmdb', '{}')
   })
   test('import leaves this machine\'s sign-in tokens and TMDB key alone', () => {
-    call('db:setAppState', 'accounts', 'local-accounts'); call('db:setAppState', 'tmdb', 'local-key')
+    setAppState('accounts', 'local-accounts'); setAppState('tmdb', 'local-key') // the renderer cannot write these (main-process handlers only)
     call('db:importData', JSON.stringify({ app_state: [{ key: 'accounts', value: 'theirs' }, { key: 'tmdb', value: 'theirs' }, { key: 'profile_test', value: 'kept' }, null, 'junk'] }))
-    assert.deepEqual([call('db:getAppState', 'accounts'), call('db:getAppState', 'tmdb'), call('db:getAppState', 'profile_test')], ['local-accounts', 'local-key', 'kept'])
-    call('db:setAppState', 'accounts', '{}'); call('db:setAppState', 'tmdb', '{}')
+    assert.deepEqual([getAppState('accounts'), getAppState('tmdb'), call('db:getAppState', 'profile_test')], ['local-accounts', 'local-key', 'kept'])
+    setAppState('accounts', '{}'); setAppState('tmdb', '{}')
   })
   test('an AniList / MAL id equal to a TMDB id is a different show', () => {
     const a = call('db:upsertAnime', { anilist_id: 603, mal_id: 603, title: 'Anime 603' })
@@ -276,8 +277,9 @@ async function main() {
   })
   test('a backup from before media types imports as anime; an unknown type becomes anime', () => {
     call('db:importData', JSON.stringify({ anime: [{ id: 9100, anilist_id: 9100, title: 'Old backup row' }, { id: 9101, title: 'Odd', media_type: 'hologram' }] }))
-    assert.equal(anime(9100).media_type, 'anime')
-    assert.equal(anime(9101).media_type, 'anime')
+    const byTitle = (t: string) => call('db:getAllAnime').find((r: any) => r.title === t)
+    assert.equal(byTitle('Old backup row').media_type, 'anime')
+    assert.equal(byTitle('Odd').media_type, 'anime')
   })
 
   await Promise.all(pending)

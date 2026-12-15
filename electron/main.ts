@@ -2,9 +2,9 @@ import { isTrailerFrame } from './trailer'
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, session, shell } from 'electron'
 import path from 'path'
 import fs from 'fs'
-import { initDatabase, registerAllHandlers, getAppState, setAppState } from './database'
+import { initDatabase, registerAllHandlers, getAppState, setAppState, backupDatabase, flushSave, recoveryNote } from './database'
 import { registerStreamHandlers, guardWebview, getEngine, flushStreamState, STREAM_PARTITION } from './stream-resolver'
-import { registerAccountHandlers } from './accounts'
+import { registerAccountHandlers, flushPendingPushes } from './accounts'
 import { initUpdater } from './updater'
 import { registerTmdbHandlers } from './tmdb'
 import { loadConfig, registerServerHandlers } from './home-server'
@@ -77,11 +77,10 @@ async function migrationQuestions(): Promise<'quit' | void> {
   writeMarker(picked.dir, { ...marker, keptMtimeMs: st!.mtimeMs })
 }
 
-// Single instance lock
+// Single instance lock: a second start only brings the first window forward ('second-instance' there) and leaves
+// before any of its own start-up (whenReady below) runs — it must never open, back up or write the library.
 const gotLock = app.requestSingleInstanceLock()
-if (!gotLock) {
-  app.quit()
-}
+if (!gotLock) app.exit(0)
 
 let mainWindow: BrowserWindow | null = null
 
@@ -96,25 +95,6 @@ function getDbPath(): string {
   return path.join(app.getPath('userData'), 'senpai.db')
 }
 
-function backupDb(): void {
-  const dbPath = getDbPath()
-  if (!fs.existsSync(dbPath)) return
-
-  const backupDir = path.join(app.getPath('userData'), 'backups')
-  if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true })
-
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
-  const backupPath = path.join(backupDir, `senpai-${timestamp}.db`)
-  fs.copyFileSync(dbPath, backupPath)
-
-  // Keep last 5 backups
-  const backups = fs.readdirSync(backupDir)
-    .filter(f => f.startsWith('senpai-') && f.endsWith('.db'))
-    .sort()
-  while (backups.length > 5) {
-    fs.unlinkSync(path.join(backupDir, backups.shift()!))
-  }
-}
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -163,9 +143,10 @@ function createWindow(): void {
     // is injected into subframes by the main process instead (stream-resolver inVideoFrame).
     webPreferences.nodeIntegrationInSubFrames = false
     params.partition = STREAM_PARTITION
+    // Fails closed: no safety engine (not started, or failed to) → no webview at all.
     const engine = getEngine()
-    if (params.src && engine && !engine.isAllowedNavigation(params.src)) {
-      console.warn(`[security] refused webview for unvetted URL ${params.src}`)
+    if (!engine || (params.src && !engine.isAllowedNavigation(params.src))) {
+      console.warn(`[security] refused webview for unvetted URL ${params.src}${engine ? '' : ' (no safety engine)'}`)
       event.preventDefault()
     }
   })
@@ -214,13 +195,11 @@ app.on('web-contents-created', (_event, contents) => {
 })
 
 app.whenReady().then(async () => {
+  if (!gotLock) return
   // A question that fails (a broken marker, a dialog error) must not stop the app: it just is not asked this time.
   if (await migrationQuestions().catch(e => { console.error('[user-data]', e) }) === 'quit') return
-  try {
-    backupDb()
-  } catch (e) {
-    console.error('Backup failed:', e)
-  }
+  // Opening the library also backs it up (a usable file only, not twice the same: database.ts backupDatabase), and an
+  // unusable file is moved aside for the newest good backup (said below, once the window is up).
   try {
     await initDatabase(getWasmPath(), getDbPath())
   } catch (e) {
@@ -228,9 +207,12 @@ app.whenReady().then(async () => {
     app.quit()
     return
   }
+  // The app's own window asks for nothing but full screen (the player): every other permission request is refused.
+  // ponytail: no Content-Security-Policy yet — the image / trailer hosts are many; add one with a live test pass.
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'fullscreen'))
   registerAllHandlers(ipcMain)
   registerStreamHandlers(getAppState, setAppState)
-  registerAccountHandlers(backupDb)
+  registerAccountHandlers(backupDatabase)
   const servers = registerServerHandlers(registerTmdbHandlers(), () => mainWindow?.webContents.send('server:changed'))
   const play = registerPlayHandlers(servers, { handle: (channel, fn) => ipcMain.handle(channel, fn), openExternal: url => shell.openExternal(url) })
   // Removing watched titles from the home server by itself: asked a little after start and then every hour while the
@@ -302,12 +284,23 @@ app.whenReady().then(async () => {
   mainWindow?.webContents.on('render-process-gone', dropMediaKeys)
   mainWindow?.webContents.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) dropMediaKeys() }) // a reload; hash routes are in-place
   initUpdater(() => mainWindow)
+  if (recoveryNote) dialog.showMessageBox({ type: 'warning', title: 'Home Media', buttons: ['OK'], message: 'Your library file was damaged', detail: recoveryNote }).catch(() => {})
 })
 
-app.on('before-quit', () => {
+// Quitting: what is still waiting is written first — AniList / MAL pushes (a few seconds at most), then the library file.
+let quitting = false
+app.on('before-quit', event => {
   globalShortcut.unregisterAll()
   flushStreamState()
+  if (!gotLock || quitting) return
+  quitting = true
+  event.preventDefault()
+  flushPendingPushes(3000).catch(() => {}).finally(() => {
+    try { flushSave() } catch (e) { console.error('[db] could not save on quit:', e) }
+    app.quit()
+  })
 })
+app.on('will-quit', () => { if (gotLock) try { flushSave() } catch { /* tried in before-quit already */ } })
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

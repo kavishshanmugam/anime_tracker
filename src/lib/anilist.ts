@@ -36,25 +36,20 @@ function processQueue() {
 }
 
 async function gql<T = any>(query: string, variables: Record<string, any> = {}): Promise<T> {
+  // A request that hangs would hold the whole queue: each one gives up after 15 s.
+  const send = () => fetch(ANILIST_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, variables }),
+    signal: AbortSignal.timeout(15_000),
+  })
   return enqueue(async () => {
-    const res = await fetch(ANILIST_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, variables }),
-    })
-    // ponytail: retry once on 429 with Retry-After header
+    let res = await send()
+    // ponytail: retry once on 429 with Retry-After header (waited at most a minute)
     if (res.status === 429) {
-      const retryAfter = Number(res.headers.get('Retry-After') || '60')
+      const retryAfter = Math.min(Number(res.headers.get('Retry-After')) || 60, 60)
       await new Promise(r => setTimeout(r, retryAfter * 1000))
-      const retry = await fetch(ANILIST_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query, variables }),
-      })
-      if (!retry.ok) throw new Error(`AniList API error: ${retry.status}`)
-      const json = await retry.json()
-      if (json.errors?.length) throw new Error(json.errors[0].message)
-      return json.data
+      res = await send()
     }
     if (!res.ok) throw new Error(`AniList API error: ${res.status}`)
     const json = await res.json()

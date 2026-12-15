@@ -1,7 +1,8 @@
 import type { IpcMain } from 'electron'
 import { app, dialog } from 'electron'
 import fs from 'fs'
-import initSqlJs, { type Database } from 'sql.js'
+import path from 'path'
+import initSqlJs, { type Database, type SqlJsStatic } from 'sql.js'
 import zlib from 'node:zlib'
 import { autoStatus } from './auto-status'
 import { idsToFill, parseLocalTime, placeAddition, type IdFill } from './sync-merge'
@@ -116,36 +117,151 @@ CREATE INDEX IF NOT EXISTS idx_anime_anilist ON anime(anilist_id);
 `
 
 let dbPath: string
+let SQL: SqlJsStatic
 
-function save(): void {
+/**
+ * Rename `from` over `to`. On Windows an antivirus or the search indexer holding the old file makes the rename fail
+ * (EPERM / EBUSY / EACCES) for a moment: tried 5 times, 50–100 ms apart, then the error is thrown — the old file is
+ * never copied over (a crash halfway would break it); the caller keeps the changes dirty and tries again later.
+ */
+export function replaceFile(from: string, to: string, rename = fs.renameSync): void {
+  for (let i = 0; ; i++) {
+    try { return rename(from, to) } catch (e: any) {
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes(e?.code)) throw e
+      if (i === 4) throw e
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 + 12 * i) // a short synchronous pause
+    }
+  }
+}
+// ponytail: a seam for the tests (a rename that keeps failing); nothing else sets it.
+export const fileOps = { rename: fs.renameSync as (from: string, to: string) => void }
+
+/** Write the whole database now: a temp file written and synced to the disk, then renamed over the old one (a crash leaves one or the other, never half). */
+function writeNow(): void {
   const data = db.export()
-  // ponytail: atomic write via temp file + rename to prevent corruption on crash
   const tmpPath = dbPath + '.tmp'
   try {
-    fs.writeFileSync(tmpPath, Buffer.from(data))
-    fs.renameSync(tmpPath, dbPath)
+    const fd = fs.openSync(tmpPath, 'w')
+    try { fs.writeSync(fd, data); fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
+    replaceFile(tmpPath, dbPath, fileOps.rename)
   } catch (e) {
     try { fs.unlinkSync(tmpPath) } catch { /* cleanup best-effort */ }
     throw e
   }
 }
 
-export async function initDatabase(wasmPath: string, path: string): Promise<void> {
-  dbPath = path
-  const SQL = await initSqlJs({
+// Writes are coalesced: a change marks the database dirty and the file is written about a second later (one write
+// for a burst of changes). flushSave() writes at once: on quit, before a backup or an export, before another file is opened.
+let dirty = false, timer: ReturnType<typeof setTimeout> | null = null
+function save(): void {
+  dirty = true
+  if (timer) return
+  timer = setTimeout(() => {
+    timer = null
+    // A failed write (disk full, file locked by a virus scanner) keeps the changes in memory, marked dirty: tried again.
+    try { flushSave() } catch (e) { console.warn('[db] save failed, retrying:', e); save() }
+  }, 1000)
+  timer.unref?.()
+}
+/** Changes not yet in the file. */
+export const isDirty = () => dirty
+/** Write pending changes now. Throws when the file cannot be written (the changes stay in memory, still dirty). */
+export function flushSave(): void {
+  if (timer) { clearTimeout(timer); timer = null }
+  if (!dirty || !db) return
+  writeNow()
+  dirty = false
+}
+
+const DAY = 86_400_000
+const HEADER = Buffer.from('SQLite format 3\0', 'latin1')
+/** A database file that SQLite can use — its header, it opens, its quick check passes — opened; else null. */
+function openUsable(buf: Buffer): Database | null {
+  if (buf.length < 100 || !buf.subarray(0, 16).equals(HEADER)) return null
+  let d: Database | null = null
+  try { d = new SQL.Database(buf); if (d.exec('PRAGMA quick_check')[0]?.values[0]?.[0] === 'ok') return d } catch { /* not usable */ }
+  d?.close()
+  return null
+}
+const usable = (buf: Buffer): boolean => { const d = openUsable(buf); d?.close(); return !!d }
+const backupDir = () => path.join(path.dirname(dbPath), 'backups')
+/** The backups, newest first (senpai-<ISO time>.db sorts by time). */
+const backups = (): string[] => { try { return fs.readdirSync(backupDir()).filter(f => /^senpai-.*\.db$/.test(f)).sort().reverse() } catch { return [] } }
+
+/**
+ * Copy the database file to backups/ — only a usable file, and only when it differs from the newest backup. Kept: the
+ * last 5, plus the newest of each of the last 7 days (so a bad day cannot push every good copy out).
+ */
+export function backupDatabase(now = Date.now()): void {
+  if (!dbPath) return
+  if (db) flushSave()
+  if (!fs.existsSync(dbPath)) return
+  const buf = fs.readFileSync(dbPath)
+  if (!usable(buf)) { console.warn('[db] not backed up: the database file is not a usable SQLite file'); return }
+  const dir = backupDir(), list = backups()
+  if (list[0] && fs.readFileSync(path.join(dir, list[0])).equals(buf)) return
+  fs.mkdirSync(dir, { recursive: true })
+  const name = `senpai-${new Date(now).toISOString().replace(/[:.]/g, '-')}.db`
+  fs.writeFileSync(path.join(dir, name), buf)
+  const all = [name, ...list.filter(f => f !== name)], keep = new Set(all.slice(0, 5)), days = new Set<string>()
+  const since = new Date(now - 7 * DAY).toISOString().slice(0, 10)
+  for (const f of all) { const d = f.slice(7, 17); if (d >= since && !days.has(d)) { days.add(d); keep.add(f) } }
+  for (const f of all) if (!keep.has(f)) { try { fs.unlinkSync(path.join(dir, f)) } catch { /* next time */ } }
+}
+
+/** Set when the database file was unusable at start and was replaced: what to tell the user (main.ts shows it). */
+export let recoveryNote: string | null = null
+
+export async function initDatabase(wasmPath: string, file: string): Promise<void> {
+  if (db && dbPath) flushSave() // another file was open (tests reopen): its changes first
+  dbPath = file
+  recoveryNote = null
+  SQL ??= await initSqlJs({
     locateFile: () => wasmPath,
   })
 
   if (fs.existsSync(dbPath)) {
-    const buffer = fs.readFileSync(dbPath)
-    db = new SQL.Database(buffer)
+    const opened = openUsable(fs.readFileSync(dbPath))
+    if (opened) {
+      db = opened
+      // ponytail: the backup reads and checks the file once more (a second parse at start); fine at library sizes.
+      try { backupDatabase() } catch (e) { console.error('[db] backup failed:', e) }
+    } else {
+      // An empty or damaged file must never open as an empty library (the next save would make that permanent): it
+      // is moved aside, and the newest usable backup is opened instead.
+      const aside = `${dbPath}.broken-${Date.now()}`
+      fs.renameSync(dbPath, aside)
+      const good = backups().map(f => path.join(backupDir(), f)).find(f => { try { return usable(fs.readFileSync(f)) } catch { return false } })
+      db = good ? new SQL.Database(fs.readFileSync(good)) : new SQL.Database()
+      recoveryNote = `The library file could not be read, so it was moved aside (${path.basename(aside)}). ` +
+        (good ? `Your library was restored from the backup ${path.basename(good)}; changes made after that backup are missing.` : 'No usable backup was found, so Home Media starts with an empty library.')
+      console.warn(`[db] ${recoveryNote}`)
+    }
   } else {
     db = new SQL.Database()
   }
 
   db.run(SCHEMA)
   migrate()
+  pruneCaches()
   save()
+}
+
+/**
+ * Old cache entries in app_state (the renderer's AniList / Jikan caches, `{ at, … }`): dropped at start once well past
+ * their expiry (a month; they live 1 h – 7 days), so the table does not grow with every title ever opened. Prefixes of
+ * older versions that nothing reads any more go whatever their age.
+ */
+const CACHES = ['recs_src_', 'episodes3_', 'episode_flags1_', 'franchise_'], OLD_CACHES = ['episodes2_']
+function pruneCaches(now = Date.now()): void {
+  const all = [...CACHES, ...OLD_CACHES]
+  for (const { key, value } of query(`SELECT key, value FROM app_state WHERE ${all.map(() => 'key GLOB ?').join(' OR ')}`, all.map(p => `${p}*`))) {
+    if (OLD_CACHES.some(p => key.startsWith(p))) { db.run('DELETE FROM app_state WHERE key = ?', [key]); continue }
+    if (!CACHES.some(p => key.startsWith(p))) continue
+    let at = NaN
+    try { at = Number(JSON.parse(value)?.at) } catch { /* unreadable: dropped */ }
+    if (!(at > now - 30 * DAY)) db.run('DELETE FROM app_state WHERE key = ?', [key])
+  }
 }
 
 export const MEDIA_TYPES = ['anime', 'tv', 'movie'] as const
@@ -162,9 +278,13 @@ export const CLEAN_STATE = 'server_clean'
 export const CLEAN_LOG_STATE = 'server_clean_log'
 /** When the automatic clean-up last ran (ms), so that it runs at most once a day across restarts. */
 export const CLEAN_RAN_STATE = 'server_clean_ran'
-const SECRET_STATE = ['accounts', 'tmdb', SERVER_STATE, DEVICE_STATE, CLEAN_STATE, CLEAN_LOG_STATE, CLEAN_RAN_STATE]
+/** The sources' state: the Safe Browsing key and the approved domains (electron/sources/engine.ts). Machine-local too. */
+const STREAM_STATE = 'stream_state'
+const SECRET_STATE = ['accounts', 'tmdb', STREAM_STATE, SERVER_STATE, DEVICE_STATE, CLEAN_STATE, CLEAN_LOG_STATE, CLEAN_RAN_STATE]
 /** Keys the renderer can neither read nor write through db:getAppState / db:setAppState. */
 const MAIN_ONLY_STATE = [SERVER_STATE, DEVICE_STATE, CLEAN_STATE, CLEAN_LOG_STATE, CLEAN_RAN_STATE]
+/** Keys the renderer may read (as before) but never write: sign-in tokens, the TMDB key, the sources' state — each has its own main-process handler. */
+const NO_RENDERER_WRITE = ['accounts', 'tmdb', STREAM_STATE]
 /**
  * A settings key that may come from outside the main process (the renderer, a backup file): a plain, non-empty string
  * without control characters. SQLite gets a bound string as a C string, so "home_server\0" would pass a === check
@@ -466,9 +586,89 @@ export function applySync(
     }
   } finally {
     deferSave = false
-    try { save() } catch (e: any) { saveError = String(e?.message ?? e) }
+    try { save(); flushSave() } catch (e: any) { saveError = String(e?.message ?? e) }
   }
   return { updated, added, linked, failed, failedUpdates, ...(saveError ? { saveError } : {}) }
+}
+
+const IMPORT_TABLES = ['anime', 'library_entry', 'airing_schedule', 'franchise_watch', 'not_interested', 'pending_review', 'watch_event', 'app_state']
+/** Child tables with a natural key: a row of the file replaces the local row with that key. The others are only added when no identical row is there (a backup imported twice does not double the watch history). */
+const KEYED = ['library_entry', 'airing_schedule', 'franchise_watch', 'not_interested', 'app_state']
+const ANIME_REFS = ['anime_id', 'root_anime_id', 'related_anime_id']
+
+/**
+ * Import a JSON backup (db:exportData's format) into this library. A backup of the file is taken first. Each title of
+ * the file is matched to the local row that is the same title (MAL id, AniList id, or TMDB type + id) and updated,
+ * else added with a new id; the rows of the other tables get new ids and follow their title to its local id — the ids
+ * in the file never overwrite unrelated local rows. Rows that cannot be written are skipped (counted in `skipped`).
+ */
+export function importBackup(json: string): { imported: number; skipped?: number; error?: string } {
+  let data: any
+  try { data = JSON.parse(json) } catch { return { imported: 0, error: 'That file is not a Home Media backup (not JSON)' } }
+  if (!data || typeof data !== 'object' || Array.isArray(data) || !IMPORT_TABLES.some(t => Array.isArray(data[t]))) return { imported: 0, error: 'That file is not a Home Media backup' }
+  try { backupDatabase() } catch (e: any) { return { imported: 0, error: `Could not back up your library first, so nothing was imported (${e?.message ?? e})` } }
+
+  // ponytail: whitelist valid column names per table to prevent SQL injection via crafted keys
+  const columns: Record<string, Set<string>> = {}
+  for (const t of IMPORT_TABLES) columns[t] = new Set(query(`PRAGMA table_info(${t})`).map((r: any) => r.name))
+  /** File title id → local id. */
+  const idMap = new Map<unknown, number>()
+  const localOf = (r: any): number | null => {
+    for (const c of ['mal_id', 'anilist_id'] as const) if (r[c] != null) { const id = query(`SELECT id FROM anime WHERE ${c} = ?`, [r[c]])[0]?.id; if (id) return id }
+    const type = MEDIA_TYPES.includes(r.media_type) ? r.media_type : 'anime'
+    return r.tmdb_id != null ? query('SELECT id FROM anime WHERE media_type = ? AND tmdb_id = ?', [type, r.tmdb_id])[0]?.id ?? null : null
+  }
+  // A partial backup (only watch events, say) names titles by this library's own ids: those are taken as they are when
+  // the file has no title with that id and the title is here. A title the file does have follows idMap.
+  const fileIds = new Set((Array.isArray(data.anime) ? data.anime : []).map((r: any) => r?.id))
+  const refOf = (v: unknown): number | undefined => idMap.get(v)
+    ?? (!fileIds.has(v) && Number.isInteger(v) && query('SELECT 1 FROM anime WHERE id = ?', [v as number]).length ? v as number : undefined)
+  let count = 0, skipped = 0
+  db.run('BEGIN TRANSACTION')
+  try {
+    for (const table of IMPORT_TABLES) {
+      const rows = Array.isArray(data[table]) ? data[table] : []
+      for (const row of rows) {
+        if (!row || typeof row !== 'object') { skipped++; continue }
+        try {
+          // Sign-in tokens, keys and the sources' state are machine-local: importing them would silently break them.
+          if (table === 'app_state' && (!stateKeyOk(row.key) || SECRET_STATE.includes(row.key))) { skipped++; continue }
+          const cols = Object.keys(row).filter(c => columns[table].has(c) && c !== 'id')
+          const vals = cols.map(c => table === 'anime' ? (c === 'media_type' && !MEDIA_TYPES.includes(row[c]) ? 'anime' : row[c])
+            : ANIME_REFS.includes(c) ? refOf(row[c]) : row[c])
+          // A child row whose title is not in the file (or was skipped): nothing to attach it to.
+          if (table !== 'anime' && cols.some((c, i) => ANIME_REFS.includes(c) && vals[i] === undefined)) { skipped++; continue }
+          if (table === 'anime') {
+            const local = localOf(row)
+            if (local) {
+              // The same title: its details are updated; which title it is (ids, type) stays as it is here.
+              const set = cols.filter(c => !['mal_id', 'anilist_id', 'tmdb_id', 'media_type'].includes(c))
+              if (set.length) db.run(`UPDATE anime SET ${set.map(c => `${c} = ?`).join(', ')} WHERE id = ?`, [...set.map(c => vals[cols.indexOf(c)]), local])
+              idMap.set(row.id, local)
+            } else {
+              db.run(`INSERT INTO anime (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, vals)
+              idMap.set(row.id, (query('SELECT last_insert_rowid() AS id')[0] as any).id)
+            }
+          } else if (KEYED.includes(table)) {
+            db.run(`INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, vals)
+          } else {
+            if (query(`SELECT 1 FROM ${table} WHERE ${cols.map(c => `${c} IS ?`).join(' AND ')} LIMIT 1`, vals).length) { skipped++; continue }
+            db.run(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, vals)
+          }
+          count++
+        } catch { skipped++ }
+      }
+    }
+    db.run('COMMIT')
+  } catch (e) {
+    db.run('ROLLBACK')
+    throw e
+  }
+  // A backup file brings watch history and progress with it, and the automatic clean-up of the home server decides
+  // by those: it stays away for a day after an import (its "last run" is now), so there is time to look at the preview.
+  if (count) db.run('INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)', [CLEAN_RAN_STATE, String(Date.now())])
+  save()
+  return { imported: count, ...(skipped ? { skipped } : {}), ...(!count ? { error: 'Nothing in that file could be imported' } : {}) }
 }
 
 export function registerAllHandlers(ipcMain: IpcMain): void {
@@ -643,6 +843,7 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
   })
 
   ipcMain.handle('db:exportData', () => {
+    try { flushSave() } catch { /* the export reads memory; the file is tried again later */ }
     const tables = ['anime', 'library_entry', 'airing_schedule', 'franchise_watch',
       'not_interested', 'pending_review', 'watch_event', 'app_state']
     const data: Record<string, any[]> = {}
@@ -654,76 +855,7 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
     return JSON.stringify(data, null, 2)
   })
 
-  ipcMain.handle('db:importData', (_e, json: string) => {
-    let data: any
-    try { data = JSON.parse(json) } catch { return { imported: 0, error: 'Invalid JSON' } }
-    let count = 0
-    const tables = ['anime', 'library_entry', 'airing_schedule', 'franchise_watch',
-      'not_interested', 'pending_review', 'watch_event', 'app_state']
-
-    // ponytail: whitelist valid column names per table to prevent SQL injection via crafted keys
-    const tableColumns: Record<string, Set<string>> = {}
-    for (const table of tables) {
-      const info = query(`PRAGMA table_info(${table})`)
-      tableColumns[table] = new Set(info.map((r: any) => r.name))
-    }
-
-    const ANIME_REFS = ['anime_id', 'root_anime_id', 'related_anime_id']
-    /** Imported anime id → the local id that title gets ('anime' is imported first). */
-    const idMap = new Map<number, number>()
-    /** The local movie / TV row an imported row is the same title as (it then keeps the local id), if any. */
-    const localTwin = (row: any) => (row?.media_type === 'tv' || row?.media_type === 'movie') && Number.isInteger(row.tmdb_id) ? findTmdbRow(row.media_type, row.tmdb_id) : null
-    // Local ids that such rows keep. A different imported title with one of those ids would overwrite the kept row
-    // (INSERT OR REPLACE), leaving its library entry pointing at the wrong title: that one gets a new id instead.
-    const animeRows: any[] = Array.isArray(data.anime) ? data.anime.filter((r: any) => r && typeof r === 'object') : []
-    const kept = new Set<number>()
-    for (const r of animeRows) { const have = localTwin(r); if (have && have.id !== r.id) kept.add(have.id) }
-    let freshId = Math.max(query('SELECT COALESCE(MAX(id), 0) AS m FROM anime')[0].m, ...animeRows.map(r => Number.isInteger(r.id) ? r.id : 0))
-
-    db.run('BEGIN TRANSACTION')
-    try {
-      for (const table of tables) {
-        const rows = data[table]
-        if (!Array.isArray(rows) || !rows.length) continue
-        const validCols = tableColumns[table]
-
-        for (let row of rows) {
-          if (!row || typeof row !== 'object') continue
-          // Sign-in tokens and the TMDB key are encrypted for the machine that wrote them: importing them would silently break both.
-          if (table === 'app_state' && (!stateKeyOk(row.key) || SECRET_STATE.includes(row.key))) continue
-          if (table === 'anime') {
-            // A movie / TV title that is already here under another id keeps its local id: replacing it by the unique
-            // (media_type, tmdb_id) index would delete the local row and orphan its entry, events and schedule.
-            const have = localTwin(row)
-            if (have && have.id !== row.id) { if (row.id != null) idMap.set(row.id, have.id); row = { ...row, id: have.id } }
-            else if (!have && kept.has(row.id)) { idMap.set(row.id, ++freshId); row = { ...row, id: freshId } }
-          }
-          const cols = Object.keys(row).filter(c => validCols.has(c))
-          if (!cols.length) continue
-          const placeholders = cols.map(() => '?')
-          const vals = cols.map(c =>
-            // A row's type decides which screens and which sync it belongs to: an unknown value becomes the default.
-            table === 'anime' ? (c === 'media_type' && !MEDIA_TYPES.includes(row[c]) ? 'anime' : row[c])
-            // Rows of the other tables follow their title to its local id.
-            : ANIME_REFS.includes(c) ? idMap.get(row[c]) ?? row[c] : row[c])
-          db.run(
-            `INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${placeholders.join(', ')})`,
-            vals
-          )
-          count++
-        }
-      }
-      db.run('COMMIT')
-    } catch (e) {
-      db.run('ROLLBACK')
-      throw e
-    }
-    // A backup file brings watch history and progress with it, and the automatic clean-up of the home server decides
-    // by those: it stays away for a day after an import (its "last run" is now), so there is time to look at the preview.
-    if (count) run('INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)', [CLEAN_RAN_STATE, String(Date.now())])
-    save()
-    return { imported: count }
-  })
+  ipcMain.handle('db:importData', (_e, json: string) => importBackup(json))
 
   ipcMain.handle('db:getStats', () => {
     const statusRows = query(`SELECT my_status, COUNT(*) as count FROM library_entry GROUP BY my_status`)
@@ -766,7 +898,7 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
     const meanScore = meanRow[0]?.avg ? Math.round(meanRow[0].avg * 10) / 10 : null
 
     // Watch pace: episodes per week over last 30 days
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ') // same format as watched_at
     const recentEvents = query(`SELECT COUNT(*) as count FROM watch_event WHERE watched_at >= ?`, [thirtyDaysAgo])
     const epsLast30 = recentEvents[0]?.count ?? 0
     const epsPerWeek = Math.round((epsLast30 / 30) * 7 * 10) / 10
@@ -822,7 +954,7 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
 
   // The home-server blob (addresses + API keys) is read and written by the main process only: a renderer that could
   // write it could point a saved key at another address.
-  // ponytail: 'accounts' and 'tmdb' stay readable here as before (ciphertext); move them behind the same guard if that matters.
+  // ponytail: 'accounts' and 'tmdb' stay readable here as before (ciphertext), but not writable (NO_RENDERER_WRITE).
   ipcMain.handle('db:getAppState', (_e, key: string) => {
     if (!stateKeyOk(key) || MAIN_ONLY_STATE.includes(key)) return null
     const rows = query('SELECT value FROM app_state WHERE key = ?', [key])
@@ -830,7 +962,7 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
   })
 
   ipcMain.handle('db:setAppState', (_e, key: string, value: string) => {
-    if (!stateKeyOk(key) || MAIN_ONLY_STATE.includes(key)) return false
+    if (!stateKeyOk(key) || MAIN_ONLY_STATE.includes(key) || NO_RENDERER_WRITE.includes(key)) return false
     run('INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)', [key, value])
     return true
   })
@@ -845,41 +977,30 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
   })
 
   // ---- FS handlers ----
-
-  ipcMain.handle('fs:selectFile', async (_e, filters?: any[]) => {
-    const result = await dialog.showOpenDialog({
-      filters: filters ?? [{ name: 'All Files', extensions: ['*'] }],
-      properties: ['openFile'],
-    })
-    return result.canceled ? null : result.filePaths[0]
+  // The renderer never names a path: the main process shows the open / save dialog itself and does the reading or
+  // writing (a compromised page could otherwise read or overwrite any file the user can).
+  const MAX_READ = 50 * 1024 * 1024
+  const filtersOf = (v: unknown) => Array.isArray(v) ? v.slice(0, 10).filter(f => typeof f?.name === 'string' && Array.isArray(f.extensions) && f.extensions.every((x: unknown) => typeof x === 'string'))
+    .map(f => ({ name: String(f.name).slice(0, 100), extensions: f.extensions.slice(0, 10) })) : undefined
+  ipcMain.handle('fs:openText', async (_e, filters?: unknown) => {
+    const result = await dialog.showOpenDialog({ filters: filtersOf(filters) ?? [{ name: 'All Files', extensions: ['*'] }], properties: ['openFile'] })
+    if (result.canceled || !result.filePaths[0]) return null
+    const file = result.filePaths[0]
+    if (fs.statSync(file).size > MAX_READ) throw new Error('That file is too large (over 50 MB)')
+    const buf = fs.readFileSync(file)
+    // MAL exports download as .xml.gz — unzip transparently (gzip magic bytes 1f 8b), never to more than 200 MB.
+    if (buf.length > 2 && buf[0] === 0x1f && buf[1] === 0x8b) return zlib.gunzipSync(buf, { maxOutputLength: 4 * MAX_READ }).toString('utf-8')
+    return buf.toString('utf-8')
   })
-
-  ipcMain.handle('fs:readFile', (_e, filePath: string) => {
-    try {
-      const buf = fs.readFileSync(filePath)
-      // MAL exports download as .xml.gz — unzip transparently (gzip magic bytes 1f 8b).
-      if (buf.length > 2 && buf[0] === 0x1f && buf[1] === 0x8b) return zlib.gunzipSync(buf).toString('utf-8')
-      return buf.toString('utf-8')
-    } catch (e: any) {
-      throw new Error(`Failed to read file: ${e.message}`)
-    }
-  })
-
-  ipcMain.handle('fs:selectSavePath', async (_e, defaultName?: string, filters?: any[]) => {
+  ipcMain.handle('fs:saveText', async (_e, defaultName: unknown, content: unknown, filters?: unknown) => {
+    if (typeof content !== 'string') throw new Error('Nothing to save')
     const result = await dialog.showSaveDialog({
-      defaultPath: defaultName,
-      filters: filters ?? [{ name: 'All Files', extensions: ['*'] }],
+      defaultPath: typeof defaultName === 'string' ? path.basename(defaultName) : undefined,
+      filters: filtersOf(filters) ?? [{ name: 'All Files', extensions: ['*'] }],
     })
-    return result.canceled ? null : result.filePath
-  })
-
-  ipcMain.handle('fs:writeFile', (_e, filePath: string, content: string) => {
-    try {
-      fs.writeFileSync(filePath, content, 'utf-8')
-      return true
-    } catch (e: any) {
-      throw new Error(`Failed to write file: ${e.message}`)
-    }
+    if (result.canceled || !result.filePath) return false
+    fs.writeFileSync(result.filePath, content, 'utf-8')
+    return true
   })
 
   // ---- App handlers ----

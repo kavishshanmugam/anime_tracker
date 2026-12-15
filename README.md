@@ -87,9 +87,15 @@ Senpai's folder, `%LOCALAPPDATA%\Programs\Senpai\`.
 
 Going back to an older version is not supported once you have added movies or TV shows: older versions do not know
 about them and would treat those rows as anime. A JSON backup does not carry your AniList / MyAnimeList sign-in, your
-TMDB key or your home-server addresses and keys (they are encrypted for the PC they were saved on) — sign in and enter them again after importing on another PC. The id this install shows Jellyfin as its device is not carried either: every PC gets its own.
-Importing a backup is meant for an empty library or for the library the backup came from: a title in the backup replaces
-a local title that has the same internal number, even when it is a different title.
+TMDB key or your home-server addresses and keys (they are encrypted for the PC they were saved on) — sign in and enter them again after importing on another PC. The id this install shows Jellyfin as its device is not carried either: every PC gets its own, and neither are the sources' approved sites and Safe Browsing key.
+Importing a backup merges it into your library: the library is backed up first, each title in the file is matched to
+the same title here (by its MyAnimeList, AniList or TMDB id) and updated, other titles are added, and your list
+entries, watch history and schedules follow their title. Importing the same file twice does not double the watch history.
+
+The library file is backed up when Home Media starts and before a sync or an import (`backups` in the app's data
+folder: the 5 newest, plus one for each of the last 7 days; a copy that has not changed is not made again). If the
+library file is ever empty or damaged at start, it is moved aside (`senpai.db.broken-…`) and the newest good backup is
+opened instead — Home Media says so.
 
 Home Media also tells you when there is a new version (Settings → About → Check now): **Get the update** opens the
 release page on GitHub in your browser — download the installer there and run it. For the check to work, the GitHub
@@ -119,7 +125,7 @@ version from `package.json` (e.g. `v0.2.0`). The installer is not code-signed, s
      before connecting.
    - **Site → Home Media happens only when you ask.** **Check for changes from AniList / MyAnimeList** reads your list on
      the site and shows what would change — nothing is written yet. **Apply** reads the list again, backs up the
-     database (`backups` folder in the app's data folder; the 5 newest are kept) and then makes the changes. The rules:
+     database (`backups` folder in the app's data folder; see *Updating* above) and then makes the changes. The rules:
      - Per show, the side that was changed most recently wins. Home Media's "last changed" time moves on *any* edit of
        the entry (notes and tags included), so an old show you re-tagged here counts as newer than the site.
      - An empty value never erases a filled one: a missing score, date or rewatch count is filled in from the other
@@ -459,7 +465,7 @@ Screenshots in `Pictures\Home Media` are not removed.
 ## Data
 
 Your database is stored at `%APPDATA%\Home Media\` (file `senpai.db`, the name from before the rename) and is
-automatically backed up on every launch (keeps last 5).
+automatically backed up on every launch when it changed (the last 5, plus one a day for a week).
 Export anytime from **Settings → Library & Data** as JSON (or MAL XML).
 
 ## Importing from MyAnimeList

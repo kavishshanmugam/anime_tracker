@@ -1,7 +1,7 @@
 // AniList + MyAnimeList sync: log in once, then every library change is pushed (status, progress, score,
 // start/finish dates, rewatches). Changes made on the sites are pulled on request, with a preview (pull() below;
 // the merge rules are in sync-merge.ts). Tokens are encrypted with safeStorage.
-import { BrowserWindow, ipcMain, net, safeStorage, shell } from 'electron'
+import { BrowserWindow, ipcMain, net, safeStorage, session, shell } from 'electron'
 import crypto from 'node:crypto'
 import { applySync, findAnimeIds, getAllEntryAnimeIds, getAnimeRow, getAppState, getEntryRow, getSyncEntries, onEntryChanged, setAppState } from './database'
 import { MAL_STATUS, fuzzy, isRewatching, mergePlan, normalise, placeAddition, summarise, toAniListStatus, toLocalTime, type Service } from './sync-merge'
@@ -99,8 +99,9 @@ async function login(service: Service): Promise<{ ok: boolean; message: string }
       if (q.get('state') !== state || !q.get('code')) return { ok: false, message: 'Sign-in failed (state mismatch)' }
       const t = await malToken({ client_id: acct.clientId, grant_type: 'authorization_code', code: q.get('code')!, redirect_uri: MAL_REDIRECT, code_verifier: verifier })
       acct.token = t.access_token; acct.refresh = t.refresh_token; acct.expiresAt = Date.now() + t.expires_in * 1000
-      const me = await (await net.fetch('https://api.myanimelist.net/v2/users/@me', { headers: { Authorization: `Bearer ${acct.token}` }, signal: timeout() })).json()
-      acct.user = me.name
+      const res = await net.fetch('https://api.myanimelist.net/v2/users/@me', { headers: { Authorization: `Bearer ${acct.token}` }, signal: timeout() })
+      if (!res.ok) throw new Error(`MyAnimeList did not accept the sign-in (HTTP ${res.status})`)
+      acct.user = (await res.json())?.name
     }
     acct.lastError = undefined
     const now = load() // the sign-in window was open for a while: write onto the state as it is now
@@ -191,6 +192,13 @@ function schedule(animeId: number) {
   clearTimeout(pending.get(animeId))
   pending.set(animeId, setTimeout(() => { pending.delete(animeId); push(animeId).catch(() => {}) }, 4000))
 }
+/** Quitting: the pushes still waiting for their debounce are sent now, waited for at most `ms` (best effort). */
+export async function flushPendingPushes(ms: number): Promise<void> {
+  const ids = [...pending.keys()]
+  for (const id of ids) clearTimeout(pending.get(id))
+  pending.clear()
+  if (ids.length) await Promise.race([Promise.allSettled(ids.map(id => push(id))), sleep(ms)])
+}
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
@@ -250,10 +258,12 @@ export function registerAccountHandlers(backupDb: () => void) {
     return status()
   })
   ipcMain.handle('accounts:login', (_e, service: Service) => login(service === 'mal' ? 'mal' : 'anilist'))
-  ipcMain.handle('accounts:logout', (_e, service: Service) => {
+  ipcMain.handle('accounts:logout', async (_e, service: Service) => {
     const s = load()
     if (s[service]) s[service] = { clientId: s[service]!.clientId }
     save(s)
+    // The sign-in window's cookies too: the next sign-in asks again instead of reusing the old session.
+    await session.fromPartition('persist:auth').clearStorageData().catch(() => {})
     return status()
   })
   // One whole-library sync at a time: a second request (palette + Settings, or a double click) joins the one already running

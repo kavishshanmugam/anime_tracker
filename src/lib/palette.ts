@@ -23,9 +23,7 @@ export async function exportBackup(toast: (message: string) => void): Promise<vo
   if (!window.api) return
   try {
     const data = await window.api.db.exportData()
-    const path = await window.api.fs.selectSavePath('home-media-backup.json')
-    if (!path) return
-    await window.api.fs.writeFile(path, data)
+    if (!await window.api.fs.saveText('home-media-backup.json', data)) return
     await window.api.db.setAppState('last_export', new Date().toISOString())
     toast('Library exported')
   } catch { toast('Export failed') }

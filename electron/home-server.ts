@@ -626,10 +626,18 @@ export function asMovie(row: any, ids = isAnimeMovie(row) ? animeMovieIds() : {}
 
 // ---------------------------------------------------------------- config (database)
 
+// Decrypting the keys (safeStorage) on every read is slow, and loadConfig is read a lot: the result is kept for as long
+// as the stored row is the same text (any save changes the text, so nothing stale is ever returned).
+let configCache: { raw: string | null; cfg: ServerConfig } | null = null
 export function loadConfig(): ServerConfig {
+  const raw = getAppState(SERVER_STATE)
+  if (!configCache || configCache.raw !== raw) configCache = { raw, cfg: readConfig(raw) }
+  return structuredClone(configCache.cfg) // callers change their copy (saveService)
+}
+function readConfig(raw: string | null): ServerConfig {
   const out: ServerConfig = {}
   try {
-    const saved = JSON.parse(getAppState(SERVER_STATE) ?? '{}')
+    const saved = JSON.parse(raw ?? '{}')
     for (const svc of SERVICES) {
       // The encrypted value is "address\nkey": a key is only ever used with the address it was saved for, so a row
       // rewritten with another address (and the old ciphertext) gives no key at all.
