@@ -250,14 +250,15 @@ takes the mark off the same way.
 - Seen titles (and anything Completed) **leave the suggestion rows**: Home (banner, Top 10 — which then shows the next
   ones —, Recommended, New movies, Coming soon, genre rows, *Starring …*), the Movies / TV / Anime tabs, For You,
   *Because you watched*, the Coming soon page; automatic picks never pick a title in your library.
-- They **stay** on franchise pages, search and Browse, studio / staff pages and the Server tab, with a **✓ Seen** mark
+- They **stay** on franchise pages, search (Ctrl K) and Browse, studio / staff pages and the Server tab, with a **✓ Seen** mark
   (the poster dimmed).
 - **My List → Watched**: everything seen — movies, TV and anime — the last finished first, with *All / Anime / Movies /
   TV* chips and counts. **↻ Rewatch** puts it back on My List as Watching from the start (one more rewatch counted) and,
   like any add to My List, asks the home server for it again: a movie whose file is gone is switched on in Radarr again
   and searched for; a series gets its first 2 episodes. **Undo seen** takes the mark off (back to what it was before it
   was marked; a title that was only marked seen leaves the library; one completed some other way goes back to Plan to
-  Watch). **Play** when the file is on your server.
+  Watch without asking the server — it shows on My List as *Not on the server yet* with *Get it*). **Play** when the
+  file is on your server.
 
 Safeguards for an existing library: titles already in your library are **never sent by themselves** — My List shows
 them under *Not on the server yet* with a **Get it** button. Only an add or one status change made by hand asks the

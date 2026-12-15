@@ -6,6 +6,8 @@ import { anilistPath, tmdbPath } from '@/lib/watch'
 import { MEDIA_LABEL, isAnime, mediaTypeOf } from '@/lib/media'
 import type { Anime } from '@/types'
 import { useLibrary } from '@/hooks/useLibrary'
+import { rowMatcher } from '@/lib/mylist'
+import { isSeen } from '@/lib/seen'
 import { useToast } from '@/hooks/useToast'
 import type { ScheduleRow } from '@/lib/upnext'
 import { serverConfig } from '@/lib/server'
@@ -34,6 +36,9 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
     [open, entries, schedule, query, hasServer],
   )
   const shown = loading ? [] : results
+  const rowOf = useMemo(() => rowMatcher(entries), [entries])
+  /** Search keeps seen titles, marked ✓ Seen. */
+  const seenOf = (a: (typeof results)[number]) => isSeen(rowOf({ id: a.id || null, anilistId: a.anilist_id, malId: a.mal_id, type: a.media_type, tmdbId: a.tmdb_id })?.entry)
   const count = actions.length + shown.length
 
   useEffect(() => {
@@ -163,7 +168,7 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
                     <div className="h-10 w-7 shrink-0 rounded bg-bg-2" />
                   )}
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium text-text-1">{displayTitle(anime)}</p>
+                    <p className="truncate font-medium text-text-1">{displayTitle(anime)}{seenOf(anime) && <span title="You have seen this" className="ml-2 rounded bg-status-completed/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-status-completed">✓ Seen</span>}</p>
                     <p className="text-xs text-text-3">
                       {[isAnime(anime) ? anime.format : MEDIA_LABEL[mediaTypeOf(anime)], anime.season_year].filter(Boolean).join(' · ')}
                     </p>

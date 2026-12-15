@@ -2,6 +2,7 @@ import type { Anime, LibraryEntry } from '@/types'
 import PosterCard from './PosterCard'
 import StatusBadge from './StatusBadge'
 import { useDubs } from '@/hooks/useDubs'
+import { useMyList } from '@/hooks/useMyList'
 import { displayTitle } from '@/lib/title'
 
 interface AnimeCardProps {
@@ -14,6 +15,7 @@ interface AnimeCardProps {
 
 export default function AnimeCard({ anime, entry, onClick, showStatus }: AnimeCardProps) {
   const dubOf = useDubs()
+  const myList = useMyList()
   const movie = anime.media_type === 'movie'
   const progress = entry && anime.episodes_total ? entry.progress / anime.episodes_total : undefined
   return (
@@ -30,6 +32,7 @@ export default function AnimeCard({ anime, entry, onClick, showStatus }: AnimeCa
       subtitle={movie ? (entry?.progress ? 'Movie · watched' : 'Movie') : entry && entry.progress != null
         ? <span className="font-mono">Ep {entry.progress}{anime.episodes_total ? `/${anime.episodes_total}` : ''}</span>
         : anime.format ?? undefined}
+      {...myList.cardProps({ id: anime.id })}
     />
   )
 }

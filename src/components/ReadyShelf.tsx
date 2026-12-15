@@ -4,6 +4,7 @@ import Shelf from './Shelf'
 import PosterCard from './PosterCard'
 import { useLibrary } from '@/hooks/useLibrary'
 import { useToast } from '@/hooks/useToast'
+import { useMyList } from '@/hooks/useMyList'
 import { serverConfig } from '@/lib/server'
 import type { AnimeWithEntry, ServerRecent } from '@/types'
 
@@ -59,6 +60,8 @@ export const readyText = (r: ServerRecent) =>
 export default function ReadyShelf({ title = 'Ready on your server', only }: { title?: string; only?: 'movie' | 'series' }) {
   const items = useRecent()
   const { open, play } = useReadyActions()
+  const myList = useMyList()
+  const save = (r: ServerRecent) => async () => { const id = await rowOf(r); if (!id) throw new Error('not saved'); return id }
   const shown = (items ?? []).filter(r => !only || (only === 'movie') === (r.service === 'radarr'))
   if (!shown.length) return null
   return (
@@ -68,7 +71,8 @@ export default function ReadyShelf({ title = 'Ready on your server', only }: { t
           title={r.title} cover={r.cover}
           meta={[readyText(r), new Date(r.at).toLocaleDateString()]}
           subtitle={<span className="text-status-completed">{readyText(r)}</span>}
-          onClick={() => open(r)} onPlay={() => play(r)} />
+          onClick={() => open(r)} onPlay={() => play(r)}
+          {...myList.cardProps({ id: r.animeId || null, type: r.service === 'radarr' ? 'movie' : 'tv', tmdbId: r.tmdbId }, save(r))} />
       ))}
     </Shelf>
   )

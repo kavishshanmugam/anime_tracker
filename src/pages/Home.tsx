@@ -125,7 +125,7 @@ export default function Home() {
       progress={resumeOf(e, nextEp) ?? (e.episodes_total ? (e.entry?.progress ?? 0) / e.episodes_total : undefined)}
       badge={isNew ? <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">New</span> : undefined}
       subtitle={`${MEDIA_LABEL[mediaTypeOf(e)]}${mediaTypeOf(e) === 'movie' ? '' : ` · ${getResume(e.id, nextEp) ? 'Resume' : 'Next'} E${nextEp}`}`}
-      onClick={() => navigate(`/anime/${e.id}`)} onPlay={() => navigate(watchPath(e, nextEp))} />
+      onClick={() => navigate(`/anime/${e.id}`)} onPlay={() => navigate(watchPath(e, nextEp))} {...myList.cardProps({ id: e.id })} />
   )
 
   return (

@@ -230,6 +230,7 @@ export default function AnimeHome() {
       subtitle={e.entry?.my_status === 'completed' ? 'Completed' : e.format ?? undefined}
       onClick={() => navigate(`/anime/${e.id}`)}
       onPlay={() => navigate(watchPath(e, e.entry?.my_status === 'completed' ? 1 : (e.entry?.progress ?? 0) + 1))}
+      {...myList.cardProps({ id: e.id })}
     />
   )
 

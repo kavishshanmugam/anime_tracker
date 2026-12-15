@@ -166,6 +166,7 @@ export default function ForYou() {
                 subtitle={<span className="line-clamp-2" title={rec.because.join(', ')}>{reason(rec)}</span>}
                 onClick={() => navigate(anilistPath(rec.anilistId))}
                 onBookmark={() => handleAddToPlan(rec)}
+                seen={myList.seen({ anilistId: rec.anilistId, malId: rec.malId })}
                 onSeen={() => { myList.markSeen({ anilistId: rec.anilistId, malId: rec.malId }, async () => ensureLocal(await getAnimeById(rec.anilistId))) }}
               />
               <button onClick={() => handleNotInterested(rec)} title="Not interested" data-theme="dark"

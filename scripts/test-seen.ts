@@ -122,6 +122,23 @@ const reset = () => { db.clear(); state.clear(); asked.length = 0; events.length
     assert.equal(db.get(31)?.my_status, 'completed')
     assert.deepEqual(asked, ['remove 30', 'remove 31', 'add 30'])
   })
+  await test('two titles marked at once: both states are saved, both Undos put them back', async () => {
+    reset()
+    db.set(40, { my_status: 'watching', progress: 3, finished_at: null, rewatch_count: 0, my_score: null })
+    db.set(41, { my_status: 'on_hold', progress: 5, finished_at: null, rewatch_count: 0, my_score: null })
+    await Promise.all([markSeen(40, { episodes_total: 10, media_type: 'tv' }), markSeen(41, { episodes_total: 12, media_type: 'anime' })])
+    assert.deepEqual(Object.keys(JSON.parse(state.get('seen_before')!)).sort(), ['40', '41'])
+    await Promise.all([undoSeen(40), undoSeen(41)])
+    assert.deepEqual([db.get(40)?.my_status, db.get(40)?.progress, db.get(41)?.my_status, db.get(41)?.progress], ['watching', 3, 'on_hold', 5])
+    assert.equal(state.get('seen_before'), '{}')
+  })
+  await test('Undo seen with nothing saved (completed before 0.11): Plan to Watch from the start, and no download is asked for', async () => {
+    reset()
+    db.set(50, { my_status: 'completed', progress: 1, finished_at: '2025-05-05', rewatch_count: 0, my_score: 6 })
+    await undoSeen(50)
+    assert.deepEqual([db.get(50)?.my_status, db.get(50)?.progress, db.get(50)?.finished_at, db.get(50)?.my_score], ['plan_to_watch', 0, null, 6])
+    assert.deepEqual(asked, [])
+  })
   await test('Undo seen of a title completed some other way (nothing saved): back to unwatched, on My List', async () => {
     assert.deepEqual(undoPatch(undefined), { my_status: 'plan_to_watch', progress: 0, finished_at: null })
     assert.equal(undoPatch(null), 'remove')

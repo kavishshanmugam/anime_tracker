@@ -28,26 +28,30 @@ const KEY = 'seen_before'
 const load = async (): Promise<Record<string, Before>> => {
   try { const v = JSON.parse(await window.api.db.getAppState(KEY) ?? '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {} } catch { return {} }
 }
-// ponytail: a whole-map read-modify-write per click; a stale entry (status changed by hand after Seen) stays until Undo /
-// Rewatch takes it. A column on library_entry if this ever needs to be exact.
-export async function rememberBefore(id: number, entry: Partial<Saved> | null | undefined) {
+// Every read-modify-write of the map runs one after the other (two cards marked at once must not lose one).
+let queue: Promise<unknown> = Promise.resolve()
+const locked = <T>(fn: () => Promise<T>): Promise<T> => { const p = queue.then(fn); queue = p.catch(() => {}); return p }
+// ponytail: one JSON map in app_state; a stale entry (status changed by hand after Seen) stays until Undo / Rewatch
+// takes it. A column on library_entry if this ever needs to be exact.
+export const rememberBefore = (id: number, entry: Partial<Saved> | null | undefined) => locked(async () => {
   const all = await load()
   all[id] = entry ? Object.fromEntries(FIELDS.map(f => [f, entry[f] ?? (f === 'progress' ? 0 : f === 'my_status' ? 'plan_to_watch' : null)])) as Saved : null
   await window.api.db.setAppState(KEY, JSON.stringify(all))
-}
+})
 /** The saved state, removed from the store. undefined = nothing saved (completed some other way, or before 0.11). */
-export async function takeBefore(id: number): Promise<Before | undefined> {
+export const takeBefore = (id: number): Promise<Before | undefined> => locked(async () => {
   const all = await load()
   if (!(id in all)) return undefined
   const b = all[id]
   delete all[id]
   await window.api.db.setAppState(KEY, JSON.stringify(all))
   return b
-}
+})
 
 /**
  * Undo seen: the saved state back exactly; 'remove' = it was only marked seen (not in the library before). Nothing saved:
- * back to unwatched — Plan to Watch from the start, as a movie's "Mark unwatched" does.
+ * back to unwatched — Plan to Watch from the start, as a movie's "Mark unwatched" does (undoSeenById does not ask the
+ * server for it then: it shows on My List as "Not on the server yet" with Get it).
  */
 export function undoPatch(before: Before | undefined): Partial<LibraryEntry> | 'remove' {
   if (before === null) return 'remove'
@@ -71,9 +75,13 @@ export async function markSeenById(id: number, anime: Pick<Anime, 'episodes_tota
  */
 export async function undoSeenById(id: number, toast: (m: string) => void) {
   const now = await window.api.db.getLibraryEntry(id)
-  const p = undoPatch(await takeBefore(id))
+  const before = await takeBefore(id), p = undoPatch(before)
   if (p === 'remove') { await window.api.db.deleteLibraryEntry(id); await statusChanged(id, now?.my_status, null, toast) }
-  else { await window.api.db.upsertLibraryEntry({ anime_id: id, ...p }); await statusChanged(id, now?.my_status, p.my_status, toast) }
+  else {
+    await window.api.db.upsertLibraryEntry({ anime_id: id, ...p })
+    // Nothing saved: never a download from an Undo. A saved My List state is put back as it was (its stopped downloads go on).
+    if (before) await statusChanged(id, now?.my_status, p.my_status, toast)
+  }
 }
 
 /** Rewatch: Watching again from the start, one more rewatch counted (the title page's "Start rewatch" does the same). */
