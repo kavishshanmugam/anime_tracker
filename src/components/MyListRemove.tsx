@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { useLibrary } from '@/hooks/useLibrary'
 import { useToast } from '@/hooks/useToast'
 import { serverChanged } from '@/lib/mylist'
@@ -41,6 +42,8 @@ export default function MyListRemove() {
     return () => window.removeEventListener('mylist:remove', on)
   }, [refresh, toast])
   useEffect(() => { if (open) keep.current?.focus() }, [open])
+  const { pathname } = useLocation()
+  useEffect(() => { setOpen(null) }, [pathname]) // another page: the question is gone (nothing deleted)
 
   if (!open) return null
   const name = open.service === 'radarr' ? 'Radarr' : 'Sonarr'
