@@ -586,15 +586,17 @@ async function tmdbClient() {
   })
   await run('browse: new, upcoming, one genre and related titles; list entries carry release date, votes and genres', async () => {
     const one = { page: 1, total_pages: 1, results: [{ id: 9, title: 'Soon', release_date: '2027-01-02', vote_count: 120, vote_average: 7.1, genre_ids: [28, 'x', 878], original_language: 'en' }] }
-    const s = stubFetch({ '/movie/now_playing': one, '/tv/on_the_air': one, '/discover/movie': one, '/discover/tv': one, '/movie/9/recommendations': one, '/tv/9/similar': one })
+    const s = stubFetch({ '/tv/on_the_air': one, '/discover/movie': one, '/discover/tv': one, '/movie/9/recommendations': one, '/tv/9/similar': one })
     const api = createTmdb({ fetch: s.fetch, key: () => V3_KEY })
-    const r = await api.browse('new', 'movie')
+    const r = await api.browse('new', 'movie', 1, undefined, '2026-12-11')
     assert.deepEqual([r.items[0].release_date, r.items[0].votes, r.items[0].genre_ids, r.items[0].mean_score], ['2027-01-02', 120, [28, 878], 71])
     await api.browse('new', 'tv'); await api.browse('upcoming', 'movie', 1, undefined, '2026-12-11'); await api.browse('genre', 'tv', 1, 18)
     await api.related('movie', 9, 'recommendations'); await api.related('tv', 9, 'similar')
-    assert.deepEqual(s.calls.map(c => c.path), ['/movie/now_playing', '/tv/on_the_air', '/discover/movie', '/discover/tv', '/movie/9/recommendations', '/tv/9/similar'])
+    assert.deepEqual(s.calls.map(c => c.path), ['/discover/movie', '/tv/on_the_air', '/discover/movie', '/discover/tv', '/movie/9/recommendations', '/tv/9/similar'])
     const q = (i: number, k: string) => new URL(s.calls[i].url).searchParams.get(k)
-    assert.deepEqual([q(2, 'primary_release_date.gte'), q(2, 'primary_release_date.lte'), q(3, 'with_genres')], ['2026-12-12', '2027-06-09', '18'])
+    // new + upcoming movies: Tamil or English only
+    assert.deepEqual([q(0, 'with_original_language'), q(0, 'primary_release_date.gte'), q(0, 'primary_release_date.lte')], ['en|ta', '2026-10-27', '2026-12-11'])
+    assert.deepEqual([q(2, 'with_original_language'), q(2, 'primary_release_date.gte'), q(2, 'primary_release_date.lte'), q(3, 'with_genres')], ['en|ta', '2026-12-12', '2027-06-09', '18'])
     assert.deepEqual(await Promise.all([reason(api.browse('upcoming', 'tv')), reason(api.browse('genre', 'movie')), reason(api.browse('new'))]), ['not-found', 'not-found', 'not-found'])
     assert.equal(s.calls.length, 6)
   })

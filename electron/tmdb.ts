@@ -314,10 +314,12 @@ export function createTmdb(deps: { fetch: FetchLike; key: () => string | null; n
       if (kind === 'trending') return list(await get(`/trending/${type || 'all'}/week`, { page: page1(page) }), type || undefined)
       if (!type) throw new TmdbError('not-found', 'That list is for movies or for TV, not for both together')
       if (kind === 'popular') return list(await get(`/${type}/popular`, { page: page1(page) }), type)
-      if (kind === 'new') return list(await get(type === 'movie' ? '/movie/now_playing' : '/tv/on_the_air', { page: page1(page) }), type)
+      // Owner's languages: new and upcoming movies are Tamil or English only ('|' = either).
+      if (kind === 'new' && type === 'movie') return list(await get('/discover/movie', { with_original_language: 'en|ta', 'primary_release_date.gte': plus(today, -45), 'primary_release_date.lte': today, with_release_type: '3|2', sort_by: 'popularity.desc', include_adult: 'false', page: page1(page) }), 'movie')
+      if (kind === 'new') return list(await get('/tv/on_the_air', { page: page1(page) }), type)
       if (kind === 'upcoming') {
         if (type !== 'movie') throw new TmdbError('not-found', 'Upcoming is listed for movies')
-        return list(await get('/discover/movie', { 'primary_release_date.gte': plus(today, 1), 'primary_release_date.lte': plus(today, 180), sort_by: 'popularity.desc', include_adult: 'false', page: page1(page) }), 'movie')
+        return list(await get('/discover/movie', { with_original_language: 'en|ta', 'primary_release_date.gte': plus(today, 1), 'primary_release_date.lte': plus(today, 180), sort_by: 'popularity.desc', include_adult: 'false', page: page1(page) }), 'movie')
       }
       const g = int(genre, 1, 100_000)
       if (!g) throw new TmdbError('not-found', 'No such genre')
