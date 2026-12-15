@@ -74,7 +74,7 @@ export default function AnimeHome() {
     const load = () => {
       const from = new Date(Date.now() - 400 * 86_400_000).toISOString()
       const to = new Date(Date.now() + 120 * 86_400_000).toISOString()
-      window.api?.db.getAiringSchedule(from, to).then(rows => setSchedule(rows as ScheduleRow[])).catch(() => {})
+      window.api?.db.getAiringSchedule(from, to, true).then(rows => setSchedule(rows as ScheduleRow[])).catch(() => {})
     }
     load()
     refresh().catch(() => {}) // pick up progress made in the player
@@ -239,6 +239,7 @@ export default function AnimeHome() {
 
   return (
     <div className="pb-16">
+      <h1 className="sr-only">Anime</h1>
       <HeroCarousel slides={slides} />
 
       {/* Pulled up over the hero's fade; in the light theme the hero stays dark, so the content starts below it instead. */}

@@ -73,6 +73,10 @@ test('airing show with unknown episode count and no schedule yet → shown (not 
   const { ready } = computeUpNext([show(1, { airing_status: 'RELEASING', episodes_total: null as any, progress: 3 })], [], NOW)
   assert.equal(ready.length, 1)
 })
+test('a running TV show without schedule rows → its known episodes count as out (stays in Continue watching)', () => {
+  const { ready } = computeUpNext([show(1, { airing_status: 'RELEASING', media_type: 'tv', episodes_total: 10, progress: 4 } as any)], [], NOW)
+  assert.deepEqual([ready.length, ready[0]?.nextEp, ready[0]?.aired], [1, 5, 10])
+})
 test('newly aired episodes sort first', () => {
   const rows = weekly(2)
   const later = Date.parse(rows[8].airing_at) + 60_000

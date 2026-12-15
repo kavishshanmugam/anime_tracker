@@ -13,19 +13,26 @@ export const isBackKey = (key: string) => key === 'Escape' || key === 'Backspace
 /**
  * The box to move to from `from` in `dir`, as an index into `boxes` (-1 = none). Only boxes whose centre lies beyond
  * `from` in that direction count. Left / right only move within the row (boxes that overlap `from` vertically).
- * Up / down prefer boxes that overlap `from` horizontally, nearest edge first; otherwise the distance along the
- * direction plus twice the sideways distance decides, so a box straight below beats a nearer one far off to the side.
+ * Up / down go to the nearest row in that direction (boxes starting within one `from` height of the nearest one), so a
+ * row of buttons off to the side (the hero's) is not skipped for something straight ahead further on. In that row,
+ * boxes that overlap `from` horizontally come first, nearest edge first; otherwise the distance along the direction
+ * plus twice the sideways distance decides.
  */
 export function nextFocus(boxes: Box[], from: Box, dir: Dir): number {
   const cx = (b: Box) => (b.left + b.right) / 2, cy = (b: Box) => (b.top + b.bottom) / 2
   const horizontal = dir === 'left' || dir === 'right'
   let best = -1, bestScore = Infinity
+  const alongOf = (b: Box) => Math.max(0, dir === 'right' ? b.left - from.right : dir === 'left' ? from.left - b.right : dir === 'down' ? b.top - from.bottom : from.top - b.bottom)
+  const isAhead = (b: Box) => dir === 'right' ? cx(b) > cx(from) + 1 && b.left >= from.left + 1 : dir === 'left' ? cx(b) < cx(from) - 1 && b.right <= from.right - 1
+    : dir === 'down' ? cy(b) > cy(from) + 1 && b.top >= from.top + 1 : cy(b) < cy(from) - 1 && b.bottom <= from.bottom - 1
+  // Up / down: only the nearest row counts.
+  let rowEnd = Infinity
+  if (!horizontal) for (const b of boxes) if (b !== from && isAhead(b)) rowEnd = Math.min(rowEnd, alongOf(b) + (from.bottom - from.top))
   boxes.forEach((b, i) => {
     if (b === from || (b.left === from.left && b.top === from.top && b.right === from.right && b.bottom === from.bottom)) return
-    const ahead = dir === 'right' ? cx(b) > cx(from) + 1 && b.left >= from.left + 1 : dir === 'left' ? cx(b) < cx(from) - 1 && b.right <= from.right - 1
-      : dir === 'down' ? cy(b) > cy(from) + 1 && b.top >= from.top + 1 : cy(b) < cy(from) - 1 && b.bottom <= from.bottom - 1
-    if (!ahead) return
-    const along = Math.max(0, dir === 'right' ? b.left - from.right : dir === 'left' ? from.left - b.right : dir === 'down' ? b.top - from.bottom : from.top - b.bottom)
+    if (!isAhead(b)) return
+    const along = alongOf(b)
+    if (along > rowEnd) return
     const overlap = horizontal ? Math.min(b.bottom, from.bottom) - Math.max(b.top, from.top) : Math.min(b.right, from.right) - Math.max(b.left, from.left)
     const side = horizontal ? Math.abs(cy(b) - cy(from)) : Math.abs(cx(b) - cx(from))
     if (overlap <= 0 && horizontal) return // left / right stay in the row: the end of a shelf does not jump to the top bar

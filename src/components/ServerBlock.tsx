@@ -11,7 +11,7 @@ const POLL_MS = 15_000
 
 /**
  * What to say about a title that is on the server's list: downloading (with % and time left), ready, or not there yet
- * and why. `asked`: Get this was pressed on this page a moment ago (the server is still searching).
+ * and why. `asked`: Get was pressed on this page a moment ago (the server is still searching).
  */
 export function liveLine(s: ServerStatus, o: { unreleased: boolean; asked: boolean }): { state: 'downloading' | 'ready' | 'waiting'; text: string } {
   if (s.downloading != null) {
@@ -175,10 +175,13 @@ export default function ServerBlock({ anime, onEpisodes, nextEp = 1 }: { anime: 
         </>)}
         {status?.state === 'absent' && (<>
           <span className="text-text-2">{unreleased ? 'Not released yet' : 'Not on your server'}</span>
-          {!panel && <button onClick={() => setPanel('get')} className={`${btn} bg-accent text-white hover:bg-accent-hover`}>{unreleased ? "Get it when it's out" : 'Get this'}</button>}
+          {!panel && <button onClick={() => setPanel('get')} className={`${btn} bg-accent text-white hover:bg-accent-hover`}>{unreleased ? "Get it when it's out" : 'Get'}</button>}
         </>)}
         {status?.state === 'unmatched' && <span className="text-text-2">Not matched — {status.note}</span>}
-        {status?.state === 'error' && <span className="text-status-dropped">{status.note}</span>}
+        {status?.state === 'error' && (<>
+          <span className="text-status-dropped">{status.note}</span>
+          <button onClick={() => load()} className={quiet}>Retry</button>
+        </>)}
       </div>
 
       {/* Get it, then watch it: where the request is now. */}

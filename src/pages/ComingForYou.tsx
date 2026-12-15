@@ -47,9 +47,10 @@ export default function ComingForYou() {
   if (items.length === 0) {
     return (
       <div>
+        <h1 className="font-display text-3xl font-black text-text-1">Sequels &amp; Spin-offs</h1>
         <EmptyState
-          title="No upcoming sequels or spin-offs detected yet"
-          description="Add anime to your library and we'll watch for new seasons."
+          title="No sequels or spin-offs announced for your shows yet."
+          description="Home Media watches the anime you track and lists new seasons here when they are announced."
         />
       </div>
     )

@@ -247,7 +247,7 @@ export default function BrowseAll() {
           </div>
           <input value={searchInput} onChange={e => setSearchInput(e.target.value)} placeholder="Search…"
             className="w-72 rounded-card border border-border bg-bg-1 px-3 py-1.5 text-sm text-text-1 outline-none placeholder:text-text-3 focus:border-accent" />
-          {!tmdbOnly && <span className="ml-auto text-xs text-text-3">{total != null ? `${total.toLocaleString()}${total >= 5000 ? '+' : ''} ${type ? 'results' : 'anime'}` : ''}</span>}
+          {type === 'anime' && <span className="ml-auto text-xs text-text-3">{total != null ? `${total.toLocaleString()}${total >= 5000 ? '+' : ''} anime` : ''}</span>}
         </div>
         {!tmdbOnly && <div className="flex flex-wrap items-center gap-2">
           <select value={f.sort} onChange={e => set('sort', e.target.value)} className={sel}>

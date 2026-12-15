@@ -28,7 +28,7 @@ import ServerBlock from '@/components/ServerBlock'
 import { inMyList } from '@/lib/mylist'
 import { isSeen, markSeenById, undoSeenById } from '@/lib/seen'
 
-const STREAMING_SITES = ['Crunchyroll', 'Funimation', 'Netflix', 'Hulu', 'Amazon', 'Disney Plus', 'HIDIVE', 'VRV', 'Bilibili', 'iQIYI', 'Wakanim', 'AnimeLab']
+const STREAMING_SITES = ['Crunchyroll', 'Netflix', 'Hulu', 'Amazon', 'Disney Plus', 'HIDIVE', 'Bilibili', 'iQIYI']
 const STATUSES: { value: MyStatus; label: string }[] = [
   { value: 'watching', label: 'Watching' },
   { value: 'completed', label: 'Completed' },
@@ -162,7 +162,7 @@ export default function AnimeDetail() {
     if (!anime?.id || !window.api) return
     const from = new Date(Date.now() - 400 * 86_400_000).toISOString()
     const to = new Date(Date.now() + 120 * 86_400_000).toISOString()
-    window.api.db.getAiringSchedule(from, to)
+    window.api.db.getAiringSchedule(from, to, true)
       .then(rows => setSchedule((rows as ScheduleRow[]).filter(r => r.anime_id === anime.id)))
       .catch(() => {})
   }, [anime?.id])
@@ -325,7 +325,7 @@ export default function AnimeDetail() {
 
   const infoPairs = [
     ['Studio', anime.studio],
-    ['Format', anime.format],
+    ['Format', tmdb ? null : anime.format?.replace(/_/g, ' ')], // one type chip for a movie / show (below)
     ['Episodes', movie ? null : anime.episodes_total],
     ['Season', anime.season && anime.season_year ? `${anime.season} ${anime.season_year}` : null],
     ['Year', tmdb ? anime.season_year : null],
@@ -373,7 +373,7 @@ export default function AnimeDetail() {
 
   const tabBtn = (id: typeof tab, label: string) => (
     <button onClick={() => setTab(id)}
-      className={`relative px-1 py-3 text-sm font-bold uppercase tracking-wide transition-colors ${tab === id ? 'text-text-1' : 'text-text-3 hover:text-text-1'}
+      className={`relative px-1 py-3 text-sm font-bold transition-colors ${tab === id ? 'text-text-1' : 'text-text-3 hover:text-text-1'}
         after:absolute after:inset-x-0 after:bottom-0 after:h-[3px] after:rounded-full ${tab === id ? 'after:bg-accent' : 'after:bg-transparent'}`}>
       {label}
     </button>
@@ -418,7 +418,7 @@ export default function AnimeDetail() {
                   ? <Link to={`/studio/${extras.studio.id}`} className="hover:text-accent hover:underline">{value}</Link>
                   : value}</span>
               ))}
-              {anime.airing_status && <span><span className="text-text-3">Status</span> {anime.airing_status === 'RELEASING' ? 'Airing' : anime.airing_status === 'FINISHED' ? 'Finished' : anime.airing_status === 'NOT_YET_RELEASED' ? 'Upcoming' : anime.airing_status}</span>}
+              {anime.airing_status && !(movie && anime.airing_status === 'FINISHED') && <span><span className="text-text-3">Status</span> {anime.airing_status === 'RELEASING' ? 'Airing' : anime.airing_status === 'FINISHED' ? 'Finished' : anime.airing_status === 'NOT_YET_RELEASED' ? 'Upcoming' : anime.airing_status}</span>}
               {dubOf(anime.mal_id, anime.airing_status) !== 'unknown' && (
                 <span className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${dubOf(anime.mal_id, anime.airing_status) === 'complete' ? 'bg-status-completed/20 text-status-completed' : dubOf(anime.mal_id, anime.airing_status) === 'ongoing' ? 'bg-status-onhold/20 text-status-onhold' : 'bg-white/10 text-text-2'}`}>
                   {DUB_LABEL[dubOf(anime.mal_id, anime.airing_status)]}
@@ -443,7 +443,7 @@ export default function AnimeDetail() {
                   {stripHtml(synopsis)}
                 </p>
                 {isLongSynopsis && (
-                  <button onClick={() => setSynopsisExpanded(!synopsisExpanded)} className="mt-1 text-xs font-semibold uppercase text-accent hover:text-accent-hover">
+                  <button onClick={() => setSynopsisExpanded(!synopsisExpanded)} className="mt-1 text-xs font-semibold text-accent hover:text-accent-hover">
                     {synopsisExpanded ? 'Less details' : 'More details'}
                   </button>
                 )}
@@ -451,30 +451,17 @@ export default function AnimeDetail() {
             )}
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
-              {tmdb && local && (
+              {/* A movie / show: Play (Resume) when Jellyfin has the file; marking watched is in the ⋯ menu (and Seen). */}
+              {tmdb ? local && (
                 <button onClick={() => playEp(localNext)}
                   title="Plays the file from your home server"
-                  className="flex items-center gap-2 rounded-[4px] bg-accent px-6 py-3 text-sm font-bold uppercase tracking-wide text-white hover:bg-accent-hover">
+                  className="flex shrink-0 items-center gap-2 rounded-[4px] bg-accent px-6 py-3 text-sm font-bold text-white hover:bg-accent-hover">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>
-                  {movie ? 'Watch' : `Watch ${epLabel(localNext)}`}
-                </button>
-              )}
-              {movie ? (
-                // A movie is one "episode": watched or not.
-                <button onClick={() => setWatchedUpTo(entry?.my_status === 'completed' ? 0 : 1)}
-                  title={entry?.my_status === 'completed' ? 'Click to mark it unwatched' : 'Marks the movie watched and Completed'}
-                  className={`flex items-center gap-2 rounded-[4px] px-6 py-3 text-sm font-bold uppercase tracking-wide ${entry?.my_status === 'completed' ? 'bg-status-completed/15 text-status-completed hover:bg-status-completed/25' : 'bg-accent text-white hover:bg-accent-hover'}`}>
-                  ✓ {entry?.my_status === 'completed' ? `Watched${entry.finished_at ? ` · ${entry.finished_at}` : ''}` : 'Mark watched'}
-                </button>
-              ) : tmdb ? (
-                <button onClick={handleIncrement} disabled={entry?.my_status === 'completed' || progress >= airedCount}
-                  title={progress >= airedCount ? 'You are caught up with the episodes that are out' : `Marks ${epLabel(progress + 1)} watched`}
-                  className="flex items-center gap-2 rounded-[4px] bg-accent px-6 py-3 text-sm font-bold uppercase tracking-wide text-white hover:bg-accent-hover disabled:opacity-50">
-                  {entry?.my_status === 'completed' ? '✓ Completed' : progress >= airedCount ? 'Caught up' : `✓ Watched ${epLabel(progress + 1)}`}
+                  {movie ? 'Play' : `${progress > 0 && entry?.my_status !== 'completed' ? 'Resume' : 'Play'} ${epLabel(localNext)}`}
                 </button>
               ) : (
               <button onClick={() => playEp(entry?.my_status === 'completed' ? 1 : nextEp)}
-                className="flex items-center gap-2 rounded-[4px] bg-accent px-6 py-3 text-sm font-bold uppercase tracking-wide text-white hover:bg-accent-hover">
+                className="flex items-center gap-2 rounded-[4px] bg-accent px-6 py-3 text-sm font-bold text-white hover:bg-accent-hover">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>
                 {primaryLabel}{local ? '' : paidLink ? ` on ${paidLink.site}` : ''}
               </button>
@@ -493,20 +480,28 @@ export default function AnimeDetail() {
                   } finally { setListBusy(false) }
                 }}
                 title={inMyList(entry) ? 'In My List — click to remove (downloads stop)' : 'Add to My List (and download it to your home server)'}
-                className={`flex h-12 items-center gap-2 rounded-[4px] border-2 px-4 text-sm font-bold uppercase tracking-wide disabled:opacity-50 ${inMyList(entry) ? 'border-accent text-accent hover:bg-accent/10' : 'border-border text-text-1 hover:border-accent'}`}>
+                className={`flex h-12 items-center gap-2 rounded-[4px] border-2 px-4 text-sm font-bold disabled:opacity-50 ${inMyList(entry) ? 'border-accent text-accent hover:bg-accent/10' : 'border-border text-text-1 hover:border-accent'}`}>
                 {inMyList(entry) ? '✓ My List' : '+ My List'}
               </button>
               <button aria-pressed={isSeen(entry)} disabled={listBusy} onClick={handleSeen}
                 title={isSeen(entry) ? 'Seen — click to take the mark off' : 'Mark as seen: Completed, off My List (downloads stop, files stay), out of the suggestions'}
-                className={`flex h-12 items-center gap-2 rounded-[4px] border-2 px-4 text-sm font-bold uppercase tracking-wide disabled:opacity-50 ${isSeen(entry) ? 'border-status-completed text-status-completed hover:bg-status-completed/10' : 'border-border text-text-1 hover:border-status-completed'}`}>
-                ✓ Seen
+                className={`flex h-12 shrink-0 items-center gap-2 rounded-[4px] border-2 px-4 text-sm font-bold disabled:opacity-50 ${isSeen(entry) ? 'border-status-completed text-status-completed hover:bg-status-completed/10' : 'border-border text-text-1 hover:border-status-completed'}`}>
+                {isSeen(entry) ? '✓ Seen' : 'Seen'}
               </button>
               <div className="relative">
                 <button onClick={() => setActionsOpen(v => !v)} title="More actions"
                   className="flex h-12 w-12 items-center justify-center rounded-[4px] border-2 border-border text-xl font-bold text-text-2 hover:text-text-1">⋯</button>
                 {actionsOpen && (
                   <div className="absolute left-0 top-14 z-40 w-56 rounded-card border border-border bg-bg-1 p-1 shadow-2xl" onMouseLeave={() => setActionsOpen(false)}>
-                    {entry?.my_status !== 'completed' && (
+                    {movie && (
+                      <button onClick={() => { setActionsOpen(false); setWatchedUpTo(entry?.my_status === 'completed' ? 0 : 1) }} className="w-full rounded px-3 py-2 text-left text-sm text-text-1 hover:bg-bg-2">
+                        {entry?.my_status === 'completed' ? 'Mark unwatched' : '✓ Mark watched'}
+                      </button>
+                    )}
+                    {tmdb && !movie && entry?.my_status !== 'completed' && progress < airedCount && (
+                      <button onClick={() => { setActionsOpen(false); handleIncrement() }} className="w-full rounded px-3 py-2 text-left text-sm text-text-1 hover:bg-bg-2">✓ Mark {epLabel(progress + 1)} watched</button>
+                    )}
+                    {!movie && entry?.my_status !== 'completed' && (
                       <button onClick={() => { setActionsOpen(false); handleMarkCompleted() }} className="w-full rounded px-3 py-2 text-left text-sm text-status-completed hover:bg-bg-2">✓ Mark completed</button>
                     )}
                     {entry?.my_status !== 'on_hold' && (
@@ -525,28 +520,12 @@ export default function AnimeDetail() {
                   </div>
                 )}
               </div>
-              <select value={entry?.my_status ?? ''} onChange={e => handleUpdate({ my_status: e.target.value as MyStatus })}
-                className="h-12 rounded-[4px] border-2 border-border bg-bg-0/60 px-3 text-sm font-semibold text-text-1 backdrop-blur">
-                <option value="">+ Add to list</option>
-                {STATUSES.map(st => <option key={st.value} value={st.value}>{st.label}</option>)}
-              </select>
               {trailer && (
                 <a href={trailer.url} target="_blank" rel="noopener noreferrer" title={`Opens ${trailer.site} in your browser`}
-                  className="flex h-12 items-center gap-2 rounded-[4px] border-2 border-border px-4 text-sm font-bold uppercase tracking-wide text-text-2 hover:text-text-1">
+                  className="flex h-12 items-center gap-2 rounded-[4px] border-2 border-border px-4 text-sm font-bold text-text-2 hover:text-text-1">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>
                   Trailer
                 </a>
-              )}
-              {!movie && entry?.my_status !== 'completed' && anime.airing_status !== 'RELEASING' && anime.airing_status !== 'NOT_YET_RELEASED' && (
-                <button onClick={handleMarkCompleted} title="Watched it elsewhere? Marks every episode watched and the show Completed"
-                  className="flex h-12 items-center gap-2 rounded-[4px] border-2 border-status-completed/60 px-4 text-sm font-bold uppercase tracking-wide text-status-completed hover:bg-status-completed/10">
-                  ✓ Mark completed
-                </button>
-              )}
-              {!movie && entry?.my_status === 'completed' && (
-                <span className="flex h-12 items-center gap-2 rounded-[4px] bg-status-completed/15 px-4 text-sm font-bold uppercase tracking-wide text-status-completed">
-                  ✓ Completed{entry.finished_at ? ` · ${entry.finished_at}` : ''}
-                </span>
               )}
               {!movie && entry && total > 0 && entry.my_status !== 'completed' && (
                 <span className="font-mono text-sm text-text-3">{progress}/{total} watched</span>
@@ -638,7 +617,7 @@ export default function AnimeDetail() {
                   : "Episode count isn't known yet for this show."}
               </p>
               {!tmdb && (
-                <button onClick={() => playEp(nextEp)} className="rounded-[4px] bg-accent px-5 py-2.5 text-sm font-bold uppercase text-white hover:bg-accent-hover">
+                <button onClick={() => playEp(nextEp)} className="rounded-[4px] bg-accent px-5 py-2.5 text-sm font-bold text-white hover:bg-accent-hover">
                   Play episode {nextEp}
                 </button>
               )}
@@ -651,7 +630,7 @@ export default function AnimeDetail() {
         {/* Your tracking */}
         <section className="rounded-card border border-border bg-bg-1 p-5 space-y-4">
           <h2 className="font-display text-base font-semibold text-text-1">Your Tracking</h2>
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+          <div className={`grid grid-cols-2 gap-4 ${movie ? 'md:grid-cols-3' : 'md:grid-cols-4'}`}>
             {/* Status */}
             <div>
               <label className="block text-xs text-text-3 mb-1">Status</label>
@@ -677,7 +656,8 @@ export default function AnimeDetail() {
                 placeholder="-"
               />
             </div>
-            {/* Started */}
+            {/* Started / Finished; a movie has one date: Watched on */}
+            {!movie && (
             <div>
               <label className="block text-xs text-text-3 mb-1">Started</label>
               <input
@@ -686,10 +666,10 @@ export default function AnimeDetail() {
                 onChange={e => handleUpdate({ started_at: e.target.value || null })}
                 className="w-full rounded-card border border-border bg-bg-0 px-2 py-1.5 text-sm text-text-1"
               />
-            </div>
+            </div>)}
             {/* Finished */}
             <div>
-              <label className="block text-xs text-text-3 mb-1">Finished</label>
+              <label className="block text-xs text-text-3 mb-1">{movie ? 'Watched on' : 'Finished'}</label>
               <input
                 type="date"
                 value={entry?.finished_at ?? ''}
@@ -699,8 +679,8 @@ export default function AnimeDetail() {
             </div>
           </div>
 
-          {/* Progress */}
-          <div>
+          {/* Progress (a movie has none) */}
+          {!movie && <div>
             <label className="block text-xs text-text-3 mb-1">Progress</label>
             <div className="flex items-center gap-3">
               <div className="w-48">
@@ -720,7 +700,7 @@ export default function AnimeDetail() {
                 className="w-16 rounded-card border border-border bg-bg-0 px-2 py-1 text-sm text-text-1 font-mono"
               />
             </div>
-          </div>
+          </div>}
 
           {/* Tags */}
           <div>
@@ -749,19 +729,19 @@ export default function AnimeDetail() {
             </p>
           )}
 
-          {/* Action buttons */}
+          {/* Action buttons (a movie: Remove only — watched / unwatched is Seen) */}
           <div className="flex gap-2 flex-wrap">
-            {anime.airing_status !== 'RELEASING' && (
+            {!movie && anime.airing_status !== 'RELEASING' && (
               <button
                 onClick={handleMarkCompleted}
                 className="rounded-card bg-status-completed/20 px-3 py-1.5 text-sm text-status-completed hover:bg-status-completed/30"
               >Mark completed</button>
             )}
-            <button
+            {!movie && <button
               onClick={handleDrop}
               className="rounded-card bg-status-dropped/20 px-3 py-1.5 text-sm text-status-dropped hover:bg-status-dropped/30"
-            >Drop</button>
-            {entry?.my_status === 'completed' && (
+            >Drop</button>}
+            {!movie && entry?.my_status === 'completed' && (
               <button
                 onClick={handleStartRewatch}
                 className="rounded-card bg-accent/20 px-3 py-1.5 text-sm text-accent hover:bg-accent/30"

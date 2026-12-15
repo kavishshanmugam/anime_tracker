@@ -124,7 +124,7 @@ let SQL: SqlJsStatic
  * (EPERM / EBUSY / EACCES) for a moment: tried 5 times, 50–100 ms apart, then the error is thrown — the old file is
  * never copied over (a crash halfway would break it); the caller keeps the changes dirty and tries again later.
  */
-export function replaceFile(from: string, to: string, rename = fs.renameSync): void {
+export function replaceFile(from: string, to: string, rename: (from: string, to: string) => void = fs.renameSync): void {
   for (let i = 0; ; i++) {
     try { return rename(from, to) } catch (e: any) {
       if (!['EPERM', 'EBUSY', 'EACCES'].includes(e?.code)) throw e
@@ -759,15 +759,18 @@ export function registerAllHandlers(ipcMain: IpcMain): void {
     return { done, failed }
   })
 
-  ipcMain.handle('db:getAiringSchedule', (_e, from: string, to: string) => {
+  // `latest`: also each title's last row before `from` (its latest aired episode, however old), so Up Next can tell a
+  // show on a long break (last episode older than the window: nothing new) from one with no schedule data at all.
+  ipcMain.handle('db:getAiringSchedule', (_e, from: string, to: string, latest?: boolean) => {
     const rows = query(`
       SELECT s.id as schedule_id, s.anime_id, s.episode, s.airing_at, s.state,
         a.id as a_id, a.title, a.title_en, a.cover_url, a.cover_accent, a.episodes_total, a.anilist_id, a.mal_id, a.airing_status, a.media_type
       FROM airing_schedule s
       JOIN anime a ON a.id = s.anime_id
       WHERE s.airing_at BETWEEN ? AND ?
+        OR (? = 1 AND s.airing_at = (SELECT MAX(p.airing_at) FROM airing_schedule p WHERE p.anime_id = s.anime_id AND p.airing_at < ?))
       ORDER BY s.airing_at ASC
-    `, [from, to])
+    `, [from, to, latest === true ? 1 : 0, from])
     return rows.map(r => ({
       id: r.schedule_id, anime_id: r.anime_id, episode: r.episode,
       airing_at: r.airing_at, state: r.state,

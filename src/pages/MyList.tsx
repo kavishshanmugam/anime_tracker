@@ -21,6 +21,7 @@ const ROWS: { key: ListRow; title: string; subtitle?: string }[] = [
   { key: 'downloading', title: 'Downloading', subtitle: 'Asked for — on its way to your server' },
   { key: 'soon', title: 'Coming soon', subtitle: 'Not out yet: downloads by itself on release' },
   { key: 'absent', title: 'Not on the server yet' },
+  { key: 'unknown', title: 'On My List', subtitle: 'Your server is not answering right now' },
 ]
 
 const tabClass = (on: boolean) => `rounded-full px-4 py-1.5 text-sm font-semibold transition-colors ${on ? 'bg-accent text-white' : 'bg-bg-1 text-text-2 ring-1 ring-border hover:text-text-1'}`
@@ -75,7 +76,7 @@ function Watched() {
           <div key={a.id}>
             <PosterCard title={displayTitle(a)} cover={a.cover_url} backdrop={a.banner_url} synopsis={a.synopsis} preview={previewOf(a)}
               meta={[MEDIA_LABEL[mediaTypeOf(a)], a.season_year ? String(a.season_year) : '']}
-              subtitle={[MEDIA_LABEL[mediaTypeOf(a)], a.entry?.finished_at ? `Seen ${a.entry.finished_at}` : 'Seen', a.entry?.rewatch_count ? `rewatched ${a.entry.rewatch_count}×` : ''].filter(Boolean).join(' · ')}
+              subtitle={[MEDIA_LABEL[mediaTypeOf(a)], a.entry?.finished_at ? `Seen ${new Date(`${a.entry.finished_at}T12:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}` : 'Seen', a.entry?.rewatch_count ? `rewatched ${a.entry.rewatch_count}×` : ''].filter(Boolean).join(' · ')}
               onClick={() => navigate(`/anime/${a.id}`)}
               onPlay={local.has(a.id) ? () => navigate(watchPath(a, 1, true)) : undefined} />
             <div className="mt-1.5 flex gap-1.5">
@@ -111,7 +112,7 @@ function MyList() {
   useEffect(() => { serverConfig().then(c => setServer(!!(c?.sonarr || c?.radarr))) }, [tick])
   useEffect(() => {
     let live = true
-    serverStatuses(mine.map(e => e.id)).then(s => { if (live) setStatuses(s) })
+    serverStatuses(mine).then(s => { if (live) setStatuses(s) })
     return () => { live = false }
   }, [ids, tick]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -145,7 +146,7 @@ function MyList() {
           <Shelf key={key} title={title} subtitle={subtitle}>
             {items.map(a => {
               const s = statuses[a.id], total = a.episodes_total ?? 0, ep = a.entry?.progress ?? 0
-              const state = serverLabel(s) || (server ? (s?.state === 'unmatched' ? 'Not found on the server' : 'Not on the server') : '')
+              const state = serverLabel(s) || (server ? (s?.state === 'error' ? 'Server unavailable' : s?.state === 'unmatched' ? 'Not found on the server' : 'Not on the server') : '')
               return (
                 <div key={a.id} className="w-[170px] shrink-0 lg:w-[190px]">
                   <PosterCard
@@ -162,7 +163,7 @@ function MyList() {
                   {server && !s && (
                     <button onClick={() => getIt(a.id)} disabled={asking.has(a.id)}
                       className="mt-1.5 w-full rounded-[4px] border border-accent/50 px-2 py-1 text-xs font-semibold text-accent hover:bg-accent/10 disabled:opacity-50">
-                      {asking.has(a.id) ? 'Asking…' : 'Get it'}
+                      {asking.has(a.id) ? 'Asking…' : 'Get'}
                     </button>
                   )}
                 </div>

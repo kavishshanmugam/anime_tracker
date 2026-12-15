@@ -48,17 +48,22 @@ export default function Server() {
   const [releases, setReleases] = useState<Record<number, string>>({})
   const [removing, setRemoving] = useState<string | null>(null)
   const [readyIds, setReadyIds] = useState<Record<string, number>>({})
+  /** Sonarr / Radarr that did not answer just now: one banner for the page, and no "nothing here" text under it. */
+  const [down, setDown] = useState<string[]>([])
   const { seen } = useMyList()
 
   useEffect(() => { serverConfig().then(setConfig) }, [])
   const load = useCallback(async () => {
+    const c = await serverConfig()
+    Promise.all((['sonarr', 'radarr'] as const).filter(s => c?.[s]).map(async s => (await window.api.server.test(s).catch(() => null))?.ok ? null : s === 'sonarr' ? 'Sonarr' : 'Radarr'))
+      .then(l => setDown(l.filter(Boolean) as string[]))
     const t = await window.api.server.tracked().catch(() => null)
     if (!t) return
     setTracked(t.requests)
     const ids = t.requests.map(r => r.animeId)
     const [found, st, sched] = await Promise.all([
       Promise.all(ids.map(id => window.api.db.getAnime(id).catch(() => null))),
-      window.api.server.statuses(ids).catch(() => ({})),
+      window.api.server.statuses(ids).catch((): Record<number, ServerStatus> => Object.fromEntries(t.requests.map(r => [r.animeId, { service: r.service, state: 'error' } as ServerStatus]))),
       window.api.db.getAiringSchedule(new Date(Date.now() - 400 * 86_400_000).toISOString(), new Date(Date.now() + 730 * 86_400_000).toISOString()).catch(() => []),
     ])
     setRows(Object.fromEntries(ids.map((id, i) => [id, found[i]])))
@@ -137,13 +142,20 @@ export default function Server() {
         <div className="flex-1"><h2 className="font-display text-xl font-bold text-text-1">{title}</h2><p className="text-sm text-text-3">{sub}</p></div>
         {extra}
       </div>
-      {items.length ? <ul className="space-y-2">{items}</ul> : <p className="text-sm text-text-3">{empty}</p>}
+      {items.length ? <ul className="space-y-2">{items}</ul> : <p className="text-sm text-text-3">{down.length ? 'Shown once your server answers.' : empty}</p>}
     </section>
   )
 
   return (
     <div className="mx-auto max-w-4xl space-y-10">
       <h1 className="font-display text-3xl font-black text-text-1">Server</h1>
+      {down.length > 0 && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-card border border-status-dropped/40 bg-status-dropped/10 px-4 py-3 text-sm text-text-1">
+          <span className="flex-1">Can't reach {down.join(' and ')} right now.</span>
+          <button onClick={() => { setDown([]); load() }} className={quiet}>Retry</button>
+          <Link to="/settings?tab=server" className={quiet}>Settings</Link>
+        </div>
+      )}
       <Downloads embedded />
       {section('Ready to watch', 'Downloaded in the last two weeks. Play uses your own file from Jellyfin.', recent === null ? [] : ready.map(readyRow),
         recent === null ? 'Asking your home server…' : 'Nothing new arrived in the last two weeks.',
@@ -152,7 +164,7 @@ export default function Server() {
         'Nothing yet — use "Get it when it\'s out" on a movie that is not out yet, or in the Coming soon rows.')}
       {section('Picked for you', 'Asked for automatically (Settings → Home server → Automatic picks). Not interested removes it and it is never picked again.', picks.map(requestRow),
         'No automatic picks yet.')}
-      {section('Asked for', 'Your Get this requests that are not ready yet.', asked.map(requestRow), 'Everything you asked for is ready.')}
+      {section('Asked for', 'What you asked for with Get that is not ready yet.', asked.map(requestRow), 'Everything you asked for is ready.')}
       <section className="space-y-3">
         <h2 className="font-display text-xl font-bold text-text-1">Space</h2>
         <AutoClean />

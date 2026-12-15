@@ -33,11 +33,10 @@ export default function MediaHome({ type }: { type: 'movie' | 'tv' }) {
           {movie && <Link to="/movies/coming-soon" className="pb-1 text-sm font-semibold text-accent hover:underline">Coming soon (Tamil & English) ›</Link>}
         </div>
         {hasKey === false && <TmdbSetup className="px-4 lg:px-10" />}
-        {hasKey && movie && <FranchiseTiles />}
-
         <ReadyShelf title="Ready on your server" only={movie ? 'movie' : 'series'} />
         {hasKey && (<>
           <TmdbShelf title={movie ? 'Top 10 movies this week' : 'Top 10 shows this week'} cacheKey={`${type}-trending`} list={browse('trending')} top10 />
+          {movie && <FranchiseTiles />}
           <TmdbShelf title={movie ? 'New releases' : 'New episodes this week'} subtitle={movie ? 'In cinemas now' : 'Shows with an episode out this week'} cacheKey={`${type}-new`} list={browse('new')} />
           {movie && <TmdbShelf title="Coming soon" subtitle="Ask for it now: it downloads by itself on release" cacheKey="movie-upcoming" list={browse('upcoming')} upcoming viewAll="/movies/coming-soon" />}
           {movie ? (<>

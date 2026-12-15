@@ -87,12 +87,13 @@ export async function statusChanged(animeId: number, before: MyStatus | null | u
   }
 }
 
-export type ListRow = 'continue' | 'ready' | 'downloading' | 'soon' | 'absent'
+export type ListRow = 'continue' | 'ready' | 'downloading' | 'soon' | 'absent' | 'unknown'
 /** Which row of the My List page a title goes in (each title in one row: the first that fits). */
 export function listRow(a: Pick<AnimeWithEntry, 'airing_status' | 'entry'>, s: ServerStatus | undefined): ListRow {
   if (s?.state === 'present' && s.downloading != null) return 'downloading'
   if (a.airing_status === 'NOT_YET_RELEASED') return 'soon'
   if (a.entry?.my_status === 'watching' && (a.entry.progress ?? 0) > 0) return 'continue'
+  if (s?.state === 'error') return 'unknown' // the server did not answer: not "not on the server"
   if (s?.state === 'present' && s.have) return 'ready'
   if (s?.state === 'present') return 'downloading' // on the server's list, nothing there yet
   return 'absent'

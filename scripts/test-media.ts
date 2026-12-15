@@ -788,8 +788,11 @@ async function tmdbDatabase(call: (name: string, ...args: any[]) => any) {
     call('db:upsertLibraryEntry', { anime_id: hiatusId, my_status: 'watching', progress: 2 })
     const row = call('db:getAnime', hiatusId)
     assert.deepEqual([row.airing_status, row.episodes_total], ['RELEASING', 6])
-    const rows = call('db:getAiringSchedule', new Date(now - 400 * 86_400_000).toISOString(), new Date(now + 120 * 86_400_000).toISOString())
-    assert.equal(rows.some((r: any) => r.anime_id === hiatusId), false) // its one row (2011) is outside the window
+    const from = new Date(now - 400 * 86_400_000).toISOString(), to = new Date(now + 120 * 86_400_000).toISOString()
+    assert.equal(call('db:getAiringSchedule', from, to).some((r: any) => r.anime_id === hiatusId), false) // its one row (2011) is outside the window
+    // Up Next asks with `latest`: each title's last aired row comes along, however old.
+    const rows = call('db:getAiringSchedule', from, to, true)
+    assert.deepEqual(rows.filter((r: any) => r.anime_id === hiatusId).map((r: any) => r.episode), [2])
     const lib = call('db:getLibrary')
     const up = computeUpNext(lib, rows, now)
     assert.equal(up.ready.some(r => r.anime.id === hiatusId), false) // before: episode 3 of 6 "ready", none of 3–6 has aired
@@ -801,7 +804,8 @@ async function tmdbDatabase(call: (name: string, ...args: any[]) => any) {
     const a = { id: 1, title: 'A', episodes_total: 12, airing_status: 'RELEASING', media_type: 'anime' } as any
     assert.equal(latestAired(a, [], now), 12)
     assert.equal(latestAired({ ...a, media_type: undefined }, [], now), 12)
-    assert.equal(latestAired({ ...a, media_type: 'tv' }, [], now), 0)
+    // No rows at all (not synced yet; a show on a break still has its last aired row, above): its known episodes count.
+    assert.equal(latestAired({ ...a, media_type: 'tv' }, [], now), 12)
     assert.equal(latestAired({ ...a, media_type: 'tv', airing_status: 'FINISHED' }, [], now), 12)
   })
   await run('marking the last listed episode of a running movie / TV row does not complete it (Home, My List and the title page share the rule)', async () => {

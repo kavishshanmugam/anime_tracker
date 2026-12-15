@@ -143,7 +143,7 @@ export default function Stats() {
         <EmptyState
           title="No stats yet"
           description="Start tracking something to see your watching patterns."
-          action={{ label: 'Go to Library', onClick: () => navigate('/library') }}
+          action={{ label: 'Go to Tracking', onClick: () => navigate('/library') }}
         />
       </div>
     )

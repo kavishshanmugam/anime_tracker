@@ -16,6 +16,9 @@ import { tmdbRecommendations } from '@/lib/picks'
 import { computeUpNext, type ScheduleRow } from '@/lib/upnext'
 import { getResume, loadResume } from '@/lib/resume'
 import { MEDIA_LABEL, mediaTypeOf, tmdbHasKey } from '@/lib/media'
+import { serverConfig } from '@/lib/server'
+import TmdbSetup from '@/components/TmdbSetup'
+import { Link } from 'react-router-dom'
 import { anilistPath, ensureLocal, watchPath } from '@/lib/watch'
 import { displayTitle } from '@/lib/title'
 import type { AnimeWithEntry, TmdbItem } from '@/types'
@@ -46,14 +49,15 @@ export default function Home() {
   const [star, setStar] = useState(starred)
   const onServer = useOnServer()
   const myList = useMyList()
-  useEffect(() => { tmdbHasKey().then(setHasKey) }, [])
+  const [hasServer, setHasServer] = useState<boolean | null>(null)
+  useEffect(() => { tmdbHasKey().then(setHasKey); serverConfig().then(c => setHasServer(!!(c?.sonarr || c?.radarr || c?.jellyfin))) }, [])
 
   useEffect(() => { loadResume().then(() => setResumeReady(v => v + 1)).catch(() => {}) }, [])
   // Airing schedule → which episodes are out (as the Anime home does), re-read after each sync and every minute.
   useEffect(() => {
     const load = () => {
       const from = new Date(Date.now() - 400 * 86_400_000).toISOString(), to = new Date(Date.now() + 120 * 86_400_000).toISOString()
-      window.api?.db.getAiringSchedule(from, to).then(rows => setSchedule(rows as ScheduleRow[])).catch(() => {})
+      window.api?.db.getAiringSchedule(from, to, true).then(rows => setSchedule(rows as ScheduleRow[])).catch(() => {})
     }
     load()
     refresh().catch(() => {})
@@ -131,19 +135,35 @@ export default function Home() {
 
   return (
     <div className="pb-16">
+      <h1 className="sr-only">Home</h1>
       {hasKey !== false || slides.length ? <HeroCarousel slides={slides} /> : <div className="h-[60px]" />}
       <div className={`relative z-10 space-y-10 ${hasKey !== false || slides.length ? '-mt-16 [.tv_&]:mt-0 [[data-theme=light]_&]:mt-8' : 'mt-6'}`}>
-        {hasKey && <FranchiseTiles />}
-        {!loading && entries.length === 0 && (
+        {/* What you are in the middle of and what just arrived come first, right under the hero. */}
+        {continuing.length > 0 && <Shelf title="Continue watching" subtitle="Movies, shows and anime you are in the middle of">{continuing.map(card)}</Shelf>}
+        <ReadyShelf />
+        {fresh.length > 0 && <Shelf title="New episodes" subtitle="Out since you last watched">{fresh.map(card)}</Shelf>}
+        {!loading && entries.length === 0 && hasKey !== false && (
           <div className="mx-4 rounded-card border border-accent/30 bg-accent/10 p-5 lg:mx-10">
             <p className="font-display text-lg font-bold text-text-1">Welcome to Home Media</p>
             <p className="text-sm text-text-2">Find movies and shows on the Movies and TV tabs, anime on the Anime tab — what you add shows up here.</p>
           </div>
         )}
-        {continuing.length > 0 && <Shelf title="Continue watching" subtitle="Movies, shows and anime you are in the middle of">{continuing.map(card)}</Shelf>}
-        {fresh.length > 0 && <Shelf title="New episodes" subtitle="Out since you last watched">{fresh.map(card)}</Shelf>}
-        <ReadyShelf />
+        {hasKey === false && (
+          <div className="mx-4 rounded-card border border-accent/30 bg-accent/10 p-5 lg:mx-10 space-y-2">
+            <p className="font-display text-lg font-bold text-text-1">Add movies and TV shows</p>
+            <TmdbSetup className="!text-text-2" />
+            <Link to="/settings?tab=accounts" className="inline-block rounded-[4px] bg-accent px-5 py-2 text-sm font-semibold text-white hover:bg-accent-hover">Open Settings → Accounts</Link>
+          </div>
+        )}
+        {hasServer === false && (
+          <div className="mx-4 rounded-card border border-accent/30 bg-accent/10 p-5 lg:mx-10 space-y-2">
+            <p className="font-display text-lg font-bold text-text-1">Connect your home server</p>
+            <p className="text-sm text-text-2">Optional: with Sonarr, Radarr and Jellyfin, + My List downloads the title and Play uses your own files.</p>
+            <Link to="/settings?tab=server" className="inline-block rounded-[4px] border border-accent/60 px-5 py-2 text-sm font-semibold text-accent hover:bg-accent/10">Open Settings → Home server</Link>
+          </div>
+        )}
         {recCards.length > 0 && <Shelf title="Recommended for you" subtitle="Movies, shows and anime like the ones you liked">{recCards}</Shelf>}
+        {hasKey && <FranchiseTiles />}
         {hasKey && (<>
           <TmdbShelf title="Top 10 movies this week" cacheKey="movie-trending" list={() => window.api.tmdb.browse('trending', 'movie')} top10 viewAll="/movies" />
           <TmdbShelf title="New movies" subtitle="In cinemas now" cacheKey="movie-new" list={() => window.api.tmdb.browse('new', 'movie')} viewAll="/movies" />

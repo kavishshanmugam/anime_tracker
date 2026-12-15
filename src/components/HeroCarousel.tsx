@@ -34,12 +34,13 @@ export default function HeroCarousel({ slides }: { slides: HeroSlide[] }) {
   }, [i, paused, slides.length])
 
   // Reserve the hero's height while data loads so the page doesn't jump.
-  if (!slides.length) return <div data-theme="dark" className="skeleton-shimmer h-[72vh] min-h-[460px] max-h-[760px] w-full" />
+  if (!slides.length) return <div data-theme="dark" className="skeleton-shimmer h-[72vh] min-h-[29rem] max-h-[760px] w-full [.tv_&]:max-h-none" />
   const s = slides[Math.min(i, slides.length - 1)]
   const btn = 'flex h-12 items-center gap-2 rounded-lg px-6 text-sm font-bold tracking-wide transition-[transform,background-color] duration-150 hover:scale-[1.03] disabled:opacity-50'
 
-  return (
-    <div data-theme="dark" className="relative h-[72vh] min-h-[460px] max-h-[760px] w-full overflow-hidden"
+  return (<>
+    {/* min-h in rem: TV mode's bigger type gets a taller hero, so the title is not pushed up under the top bar. */}
+    <div data-theme="dark" className="relative h-[72vh] min-h-[29rem] max-h-[760px] w-full overflow-hidden [.tv_&]:max-h-none"
       onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
       {/* Art (cross-fade, with a slow push-in on the slide that is showing) */}
       {slides.map((sl, idx) => (
@@ -60,7 +61,7 @@ export default function HeroCarousel({ slides }: { slides: HeroSlide[] }) {
       <div className="absolute inset-x-0 bottom-[16%] px-4 lg:px-10">
         <div key={s.key} className="max-w-xl animate-[fadein_.6s_ease]">
           {s.tag && <div className="mb-3">{s.tag}</div>}
-          <h1 className="font-display text-4xl font-black leading-[1.05] tracking-tight text-white drop-shadow-[0_2px_12px_rgba(0,0,0,.6)] lg:text-6xl line-clamp-2">{s.title}</h1>
+          <h2 className="font-display text-4xl font-black leading-[1.05] tracking-tight text-white drop-shadow-[0_2px_12px_rgba(0,0,0,.6)] lg:text-6xl line-clamp-2">{s.title}</h2>
           {s.meta.some(Boolean) && <p className="mt-3 text-sm font-medium text-white/80">{s.meta.filter(Boolean).join(' · ')}</p>}
           {s.synopsis && <p className="mt-3 text-[15px] leading-relaxed text-white/75 line-clamp-3">{stripHtml(s.synopsis)}</p>}
           <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -92,5 +93,8 @@ export default function HeroCarousel({ slides }: { slides: HeroSlide[] }) {
         </div>
       )}
     </div>
-  )
+    {/* Light theme: the hero stays dark, so its foot fades into the light page instead of ending on a hard edge
+        (outside the dark subtree, so bg-0 is the page colour). */}
+    <div aria-hidden className="pointer-events-none relative -mt-16 hidden h-16 bg-gradient-to-b from-transparent to-bg-0 [[data-theme=light]_&]:block" />
+  </>)
 }

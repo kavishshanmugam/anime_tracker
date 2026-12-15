@@ -607,6 +607,10 @@ async function database() {
   await test('one title: a movie on the server, a movie being downloaded, a title that is not there', async () => {
     assert.deepEqual(await ipc('server:status', movie), { service: 'radarr', state: 'present', monitored: true, have: 1, total: 1, scope: 'movie', downloading: null })
     assert.deepEqual([(await ipc('server:status', movie2)).downloading, (await ipc('server:status', 987654))], [75, null])
+    // A 404 on the movie list is a wrong address, not a missing title: 'error' ("Server unavailable", no Get).
+    const h: Record<string, (...a: any[]) => any> = {} // a fresh handler set: nothing cached from the calls above
+    registerServerHandlers({ tvdbId: async () => null }, undefined, { handle: (c, fn) => { h[c] = fn }, fetch: stubFetch({ ...routes, 'GET /api/v3/movie': 404 }).fetch })
+    assert.deepEqual([(await h['server:status'](null, movie)).state, (await h['server:statuses'](null, [movie]))[movie]?.state], ['error', 'error'])
   })
   await test('one title: an anime season is counted by its own episodes, with a tick per downloaded episode; a TV show by the series', async () => {
     const s2 = await ipc('server:status', 1)

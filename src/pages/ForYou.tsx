@@ -100,7 +100,7 @@ export default function ForYou() {
       <EmptyState
         title="Nothing to go on yet"
         description="Complete or score a few shows (or import your MyAnimeList / AniList history) and recommendations will appear here."
-        action={{ label: 'Go to My Lists', onClick: () => navigate('/library') }}
+        action={{ label: 'Go to Tracking', onClick: () => navigate('/library') }}
       />
     )
   }

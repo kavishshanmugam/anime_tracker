@@ -42,7 +42,7 @@ export default function Settings() {
 
   const ALL_STREAMING_SERVICES = [
     'Crunchyroll', 'Netflix', 'Hulu', 'Amazon Prime Video', 'Disney Plus',
-    'HIDIVE', 'Funimation', 'VRV', 'Bilibili', 'iQIYI', 'Wakanim', 'AnimeLab',
+    'HIDIVE', 'Bilibili', 'iQIYI', // Funimation, VRV, AnimeLab, Wakanim closed (merged into Crunchyroll)
   ]
 
   useEffect(() => {
@@ -193,7 +193,7 @@ export default function Settings() {
 
   const tabBtn = (id: SettingsTab, label: string) => (
     <button key={id} onClick={() => setTab(id)}
-      className={`relative whitespace-nowrap pb-3 text-sm font-bold uppercase tracking-wide transition-colors after:absolute after:inset-x-0 after:bottom-0 after:h-[3px] after:rounded-full ${
+      className={`relative whitespace-nowrap pb-3 text-sm font-bold transition-colors after:absolute after:inset-x-0 after:bottom-0 after:h-[3px] after:rounded-full ${
         tab === id ? 'text-text-1 after:bg-accent' : 'text-text-3 hover:text-text-1 after:bg-transparent'}`}>{label}</button>
   )
 
@@ -237,12 +237,13 @@ export default function Settings() {
                   setStreamingServices(next)
                   await window.api?.db.setAppState('streaming_services', JSON.stringify(next))
                 }}
-                className={`rounded-card border px-3 py-2 text-sm text-left transition-colors ${
+                aria-pressed={active}
+                className={`flex items-center justify-between rounded-card border px-3 py-2 text-left text-sm transition-colors ${
                   active
-                    ? 'border-accent bg-accent/10 text-text-1'
+                    ? 'border-accent bg-accent/15 font-semibold text-text-1'
                     : 'border-border text-text-3 hover:bg-bg-1'
                 }`}
-              >{service}</button>
+              >{service}{active && <span className="text-accent" aria-hidden>✓</span>}</button>
             )
           })}
         </div>
@@ -487,7 +488,7 @@ function PlaybackDefaults() {
     try { prefs = JSON.parse((await window.api?.db.getAppState('player_prefs')) ?? '{}') } catch { /* */ }
     await window.api?.db.setAppState('player_prefs', JSON.stringify({ ...prefs, ...patch }))
   }
-  const seg = (active: boolean) => `px-4 py-1.5 text-sm font-semibold ${active ? 'bg-accent text-white' : 'bg-bg-0 text-text-3 hover:text-text-1'}`
+  const seg = (active: boolean) => `min-w-[3.5rem] px-4 py-1.5 text-center text-sm font-semibold ${active ? 'bg-accent text-white' : 'bg-bg-0 text-text-3 hover:text-text-1'}`
   return (
     <section className="space-y-3">
       <h2 className="font-display text-base font-semibold text-text-1">Playback</h2>
@@ -496,7 +497,7 @@ function PlaybackDefaults() {
           <p className="text-sm text-text-1">Default audio</p>
           <p className="text-xs text-text-3">Used for shows you haven't picked Sub/Dub for. Change it per show from the episode list.</p>
         </div>
-        <div className="flex overflow-hidden rounded-[4px] border border-border">
+        <div className="flex shrink-0 overflow-hidden rounded-[4px] border border-border">
           <button className={seg(audio === 'sub')} onClick={() => { setAudio('sub'); window.api?.db.setAppState('audio_pref', 'sub') }}>Sub</button>
           <button className={seg(audio === 'dub')} onClick={() => { setAudio('dub'); window.api?.db.setAppState('audio_pref', 'dub') }}>Dub</button>
         </div>
@@ -506,7 +507,7 @@ function PlaybackDefaults() {
           <p className="text-sm text-text-1">Subtitles</p>
           <p className="text-xs text-text-3">Turns on English subtitles whenever a video has a subtitle track. Sub episodes usually have them built into the picture anyway.</p>
         </div>
-        <div className="flex overflow-hidden rounded-[4px] border border-border">
+        <div className="flex shrink-0 overflow-hidden rounded-[4px] border border-border">
           <button className={seg(subsOn)} onClick={() => saveSubs(true)}>English</button>
           <button className={seg(!subsOn)} onClick={() => saveSubs(false)}>Off</button>
         </div>
@@ -516,7 +517,7 @@ function PlaybackDefaults() {
           <p className="text-sm text-text-1">Play trailer previews</p>
           <p className="text-xs text-text-3">When a poster's pop-out card has been open a moment, its trailer plays in it, muted (from YouTube; nothing is downloaded or kept). Off = the picture only.</p>
         </div>
-        <div className="flex overflow-hidden rounded-[4px] border border-border">
+        <div className="flex shrink-0 overflow-hidden rounded-[4px] border border-border">
           <button className={seg(trailers)} onClick={() => { setTrailers(true); setTrailersOn(true); saveFlag({ trailers: true }) }}>On</button>
           <button className={seg(!trailers)} onClick={() => { setTrailers(false); setTrailersOn(false); saveFlag({ trailers: false }) }}>Off</button>
         </div>
@@ -526,7 +527,7 @@ function PlaybackDefaults() {
           <p className="text-sm text-text-1">Autoplay next episode</p>
           <p className="text-xs text-text-3">Counts down 10 seconds at the end of an episode, then plays the next one.</p>
         </div>
-        <div className="flex overflow-hidden rounded-[4px] border border-border">
+        <div className="flex shrink-0 overflow-hidden rounded-[4px] border border-border">
           <button className={seg(autoplay)} onClick={() => { setAutoplay(true); saveFlag({ autoplay: true }) }}>On</button>
           <button className={seg(!autoplay)} onClick={() => { setAutoplay(false); saveFlag({ autoplay: false }) }}>Off</button>
         </div>
@@ -536,7 +537,7 @@ function PlaybackDefaults() {
           <p className="text-sm text-text-1">Auto-skip intro &amp; recap</p>
           <p className="text-xs text-text-3">Skips openings and recaps automatically (when skip times are known); with autoplay on, the ending starts the next-episode countdown.</p>
         </div>
-        <div className="flex overflow-hidden rounded-[4px] border border-border">
+        <div className="flex shrink-0 overflow-hidden rounded-[4px] border border-border">
           <button className={seg(autoSkip)} onClick={() => { setAutoSkip(true); saveFlag({ autoSkip: true }) }}>On</button>
           <button className={seg(!autoSkip)} onClick={() => { setAutoSkip(false); saveFlag({ autoSkip: false }) }}>Off</button>
         </div>
@@ -550,7 +551,7 @@ function TvSettings() {
   const [on, setOn] = useState(tvMode())
   const [start, setStart] = useState(tvStart())
   useEffect(() => { const f = () => setOn(tvMode()); window.addEventListener('tvmode', f); return () => window.removeEventListener('tvmode', f) }, [])
-  const seg = (active: boolean) => `px-4 py-1.5 text-sm font-semibold ${active ? 'bg-accent text-white' : 'bg-bg-0 text-text-3 hover:text-text-1'}`
+  const seg = (active: boolean) => `min-w-[3.5rem] px-4 py-1.5 text-center text-sm font-semibold ${active ? 'bg-accent text-white' : 'bg-bg-0 text-text-3 hover:text-text-1'}`
   return (
     <section className="space-y-3">
       <h2 className="font-display text-base font-semibold text-text-1">TV</h2>

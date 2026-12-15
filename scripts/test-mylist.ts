@@ -113,6 +113,8 @@ async function pure() {
     assert.equal(listRow({ airing_status: 'FINISHED', entry: e('plan_to_watch') }, on()), 'downloading')
     // An entry from before 0.9 that the server does not have: "Not on the server yet" (Get it), never asked for by itself.
     assert.equal(listRow({ airing_status: 'FINISHED', entry: e('plan_to_watch') }, undefined), 'absent')
+    // The server did not answer: never "Not on the server yet".
+    assert.equal(listRow({ airing_status: 'FINISHED', entry: e('plan_to_watch') }, { service: 'sonarr', state: 'error' } as any), 'unknown')
   })
   await test('coming soon: Tamil + English merged once, past dates and other languages left out, by date, by month; filter chips', () => {
     const m = (tmdb_id: number, release_date: string | null, original_language: string) => ({ tmdb_id, release_date, original_language, title: String(tmdb_id) }) as any

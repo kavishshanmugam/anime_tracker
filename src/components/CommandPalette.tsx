@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useSearch } from '@/hooks/useSearch'
 import { displayTitle } from '@/lib/title'
 import { anilistPath, tmdbPath } from '@/lib/watch'
-import { MEDIA_LABEL, isAnime, mediaTypeOf } from '@/lib/media'
+import { MEDIA_LABEL, isAnime, mediaTypeOf, tmdbHasKey } from '@/lib/media'
 import type { Anime } from '@/types'
 import { useLibrary } from '@/hooks/useLibrary'
 import { rowMatcher } from '@/lib/mylist'
@@ -25,6 +25,9 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const navigate = useNavigate()
   const { query, setQuery, results, loading, more } = useSearch()
   const [hasServer, setHasServer] = useState(false)
+  const [hasKey, setHasKey] = useState(true)
+  /** What had the focus before the palette opened: it gets it back on close (TV mode keeps its place). */
+  const before = useRef<HTMLElement | null>(null)
   const { entries, refresh } = useLibrary()
   const { toast } = useToast()
   const [schedule, setSchedule] = useState<ScheduleRow[]>([])
@@ -46,12 +49,20 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
       setQuery('')
       setSelectedIndex(0)
       serverConfig().then(c => setHasServer(!!(c?.sonarr || c?.radarr)))
+      tmdbHasKey().then(setHasKey)
+      before.current = document.activeElement as HTMLElement | null
+    } else if (before.current) {
+      const el = before.current
+      before.current = null
+      if (el.isConnected) requestAnimationFrame(() => el.focus({ preventScroll: true }))
+    }
+    if (open) {
       // ponytail: raf to wait for mount
       requestAnimationFrame(() => inputRef.current?.focus())
       // Which episodes have aired, for "Continue watching" (same window as Home's Up Next).
       const from = new Date(Date.now() - 400 * 86_400_000).toISOString()
       const to = new Date(Date.now() + 120 * 86_400_000).toISOString()
-      window.api?.db.getAiringSchedule(from, to).then(rows => setSchedule(rows as ScheduleRow[])).catch(() => {})
+      window.api?.db.getAiringSchedule(from, to, true).then(rows => setSchedule(rows as ScheduleRow[])).catch(() => {})
       // The player writes progress straight to the database, so re-read the library: otherwise "Continue watching"
       // would offer the episode you just finished.
       refresh().catch(() => {})
@@ -177,6 +188,12 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
               </li>
             ))}
         </ul>
+        {!hasKey && (
+          <button onClick={() => { onClose(); navigate('/settings?tab=accounts') }}
+            className="block w-full border-t border-border px-4 py-2.5 text-left text-xs text-text-3 hover:bg-bg-2 hover:text-text-1">
+            Movies and TV shows need a free TMDB API key — <span className="text-accent">Settings → Accounts</span>
+          </button>
+        )}
       </div>
     </div>
   )

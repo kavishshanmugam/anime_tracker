@@ -8,9 +8,11 @@ const queue: (() => void)[] = []
 const timestamps: number[] = []
 let processing = false
 
-function enqueue<T>(fn: () => Promise<T>): Promise<T> {
+/** `first`: ahead of what is waiting (a page someone is looking at, not a background sync). */
+function enqueue<T>(fn: () => Promise<T>, first = false): Promise<T> {
   return new Promise((resolve, reject) => {
-    queue.push(() => fn().then(resolve, reject))
+    const task = () => fn().then(resolve, reject)
+    if (first) queue.unshift(task); else queue.push(task)
     processQueue()
   })
 }
@@ -35,7 +37,7 @@ function processQueue() {
   Promise.resolve().then(task).finally(() => { processing = false; processQueue() })
 }
 
-async function gql<T = any>(query: string, variables: Record<string, any> = {}): Promise<T> {
+async function gql<T = any>(query: string, variables: Record<string, any> = {}, first = false): Promise<T> {
   // A request that hangs would hold the whole queue: each one gives up after 15 s.
   const send = () => fetch(ANILIST_URL, {
     method: 'POST',
@@ -55,7 +57,7 @@ async function gql<T = any>(query: string, variables: Record<string, any> = {}):
     const json = await res.json()
     if (json.errors?.length) throw new Error(json.errors[0].message)
     return json.data
-  })
+  }, first)
 }
 
 /** Raw GraphQL access (rate-limited) for modules with their own queries. */
@@ -157,7 +159,9 @@ export async function getPopularAiring(from: Date, to: Date): Promise<PopularAir
   const key = `${from.toISOString()}|${to.toISOString()}`
   const hit = popularByRange.get(key)
   if (hit) return hit
-  popularIds ??= gql(`query { Page(perPage: 20) { media(status: RELEASING, type: ANIME, isAdult: false, sort: POPULARITY_DESC) { id } } }`)
+  // Asked ahead of the background sync, which the Calendar starts at the same time: one request per show of yours
+  // waited in front of this, so with a big library the popular shows came only after the sync (or not at all).
+  popularIds ??= gql(`query { Page(perPage: 20) { media(status: RELEASING, type: ANIME, isAdult: false, sort: POPULARITY_DESC) { id } } }`, {}, true)
     .then(d => d.Page.media.map((m: { id: number }) => m.id))
   popularIds.catch(() => { popularIds = null }) // offline now → try again next time
   const ids = await popularIds
@@ -172,7 +176,7 @@ export async function getPopularAiring(from: Date, to: Date): Promise<PopularAir
           }
         }
       }
-    `, { ids, from: Math.floor(from.getTime() / 1000), to: Math.floor(to.getTime() / 1000), page })
+    `, { ids, from: Math.floor(from.getTime() / 1000), to: Math.floor(to.getTime() / 1000), page }, true)
     for (const s of data.Page.airingSchedules)
       out.push({ anilistId: s.media.id, title: s.media.title.english ?? s.media.title.romaji, cover: s.media.coverImage?.large ?? null, episode: s.episode, airingAt: new Date(s.airingAt * 1000).toISOString() })
     if (!data.Page.pageInfo.hasNextPage) break

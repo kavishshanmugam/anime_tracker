@@ -386,7 +386,8 @@ export interface ElectronAPI {
     deleteLibraryEntry: (animeId: number) => Promise<void>
     /** Many entries, one disk write. `patch: null` removes the entry. */
     bulkLibrary: (ops: { anime_id: number; patch: Partial<LibraryEntry> | null }[]) => Promise<{ done: number; failed: number }>
-    getAiringSchedule: (from: string, to: string) => Promise<(AiringScheduleItem & { anime: Anime })[]>
+    /** `latest`: also each title's last row before `from` (its latest aired episode), for Up Next. */
+    getAiringSchedule: (from: string, to: string, latest?: boolean) => Promise<(AiringScheduleItem & { anime: Anime })[]>
     upsertAiringSchedule: (item: Omit<AiringScheduleItem, 'id'>) => Promise<void>
     getFranchiseWatches: () => Promise<(FranchiseWatch & { root: Anime; related: Anime })[]>
     upsertFranchiseWatch: (fw: Omit<FranchiseWatch, 'id' | 'surfaced_at'>) => Promise<void>

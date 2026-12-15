@@ -13,8 +13,27 @@ const STATUS_LABELS: Record<MyStatus, string> = {
   dropped: 'Dropped',
 }
 
+const primary = 'w-full rounded-card bg-accent py-3 text-sm font-medium text-white hover:bg-accent-hover transition-colors'
+const secondary = 'w-full rounded-card border border-border py-3 text-sm font-medium text-text-2 transition-colors hover:bg-bg-1 hover:text-text-1'
+
+/** One optional step: a title with Back, its content, and Skip (or `nextLabel`). */
+function Step({ title, back, next, nextLabel = 'Skip', children }: { title: string; back: () => void; next: () => void; nextLabel?: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center gap-3">
+        <button onClick={back} aria-label="Back" className="text-text-3 hover:text-text-1">&larr;</button>
+        <h2 className="font-display text-xl font-bold text-text-1">{title}</h2>
+      </div>
+      {children}
+      <button onClick={next} className="w-full py-2 text-sm text-text-3 hover:text-text-1">{nextLabel}</button>
+    </div>
+  )
+}
+
 export default function Onboarding({ onSkip }: { onSkip?: () => void }) {
   const navigate = useNavigate()
+  /** Leaving onboarding (done, skipped, or off to Settings): it is not shown again (App.tsx keeps that in app_state). */
+  const finish = (to: string) => { onSkip?.(); navigate(to) }
   const [step, setStep] = useState(0)
   const [malResult, setMalResult] = useState<MALImportResult | null>(null)
   const [importing, setImporting] = useState(false)
@@ -86,7 +105,7 @@ export default function Onboarding({ onSkip }: { onSkip?: () => void }) {
     }
 
     setImportedCount(count)
-    setStep(2)
+    setStep(5)
     setImporting(false)
     // ponytail: kick off enrichment in background as promised by the UI text
     enrichBareEntries().catch(() => {})
@@ -95,12 +114,12 @@ export default function Onboarding({ onSkip }: { onSkip?: () => void }) {
   return (
     <div className="flex h-screen items-center justify-center bg-bg-0">
       <div className="w-full max-w-lg px-6">
-        {/* Step indicators */}
-        <div className="mb-8 flex justify-center gap-2">
-          {[0, 1, 2].map(i => (
+        {/* Step indicators: name, TMDB, home server, anime */}
+        <div className="mb-8 flex justify-center gap-2" aria-hidden>
+          {[0, 1, 2, 3].map(i => (
             <div
               key={i}
-              className={`h-2 w-2 rounded-full transition-colors ${i === step ? 'bg-accent' : 'bg-bg-2'}`}
+              className={`h-2 w-2 rounded-full transition-colors ${i === Math.min(step, 3) ? 'bg-accent' : 'bg-bg-2'}`}
             />
           ))}
         </div>
@@ -108,30 +127,45 @@ export default function Onboarding({ onSkip }: { onSkip?: () => void }) {
         {step === 0 && (
           <div className="text-center space-y-6">
             <h1 className="font-display text-3xl font-bold text-text-1">Welcome to Home Media</h1>
-            <p className="text-text-2">Let's set up your anime library.</p>
+            <p className="text-text-2">Movies, TV shows and anime in one place. Three quick, optional steps — skip any of them.</p>
             <div className="space-y-1.5 text-left">
               <label htmlFor="onboarding-name" className="text-xs font-semibold uppercase tracking-wide text-text-3">What should we call you? <span className="font-normal normal-case">(optional)</span></label>
               <input id="onboarding-name" type="text" value={name} maxLength={30} autoFocus placeholder="Your name" onChange={e => setName(e.target.value)}
                 className="w-full rounded-card border border-border bg-bg-1 px-3 py-2.5 text-sm text-text-1 placeholder:text-text-3 focus:border-accent focus:outline-none" />
             </div>
             <div className="space-y-3">
-              <button
-                onClick={() => { saveName(); setStep(1) }}
-                className="w-full rounded-card bg-accent py-3 text-sm font-medium text-text-1 hover:bg-accent-hover transition-colors"
-              >Import from MyAnimeList</button>
-              <button
-                onClick={() => { saveName(); onSkip?.(); navigate('/') }}
-                className="w-full rounded-card border border-border py-3 text-sm font-medium text-text-2 transition-colors hover:bg-bg-1 hover:text-text-1"
-              >Start with an empty list</button>
-              <p className="text-xs text-text-3">You can import later from Settings → Library &amp; Data.</p>
+              <button onClick={() => { saveName(); setStep(1) }} className={primary}>Continue</button>
+              <button onClick={() => { saveName(); finish('/') }} className={secondary}>Start with an empty list</button>
             </div>
           </div>
         )}
 
         {step === 1 && (
+          <Step title="Movies and TV shows" back={() => setStep(0)} next={() => setStep(2)}>
+            <p className="text-sm text-text-2">Movies and TV shows need a free TMDB API key. Paste yours in Settings → Accounts; without one, anime works as usual.</p>
+            <button onClick={() => finish('/settings?tab=accounts')} className={primary}>Open Settings → Accounts</button>
+          </Step>
+        )}
+
+        {step === 2 && (
+          <Step title="Your home server (optional)" back={() => setStep(1)} next={() => setStep(3)}>
+            <p className="text-sm text-text-2">Connect Sonarr, Radarr and Jellyfin to download what you add to My List and play your own files.</p>
+            <button onClick={() => finish('/settings?tab=server')} className={primary}>Open Settings → Home server</button>
+          </Step>
+        )}
+
+        {step === 3 && (
+          <Step title="Bring your anime list" back={() => setStep(2)} next={() => finish('/')} nextLabel="Done">
+            <p className="text-sm text-text-2">Import your MyAnimeList export file here, or your AniList list by username in Settings → Library &amp; Data.</p>
+            <button onClick={() => setStep(4)} className={primary}>Import from MyAnimeList</button>
+            <button onClick={() => finish('/settings?tab=library')} className={secondary}>Import from AniList</button>
+          </Step>
+        )}
+
+        {step === 4 && (
           <div className="space-y-6">
             <div className="flex items-center gap-3">
-              <button onClick={() => setStep(0)} className="text-text-3 hover:text-text-1">&larr;</button>
+              <button onClick={() => setStep(3)} aria-label="Back" className="text-text-3 hover:text-text-1">&larr;</button>
               <h2 className="font-display text-xl font-bold text-text-1">MAL Import</h2>
             </div>
 
@@ -181,16 +215,16 @@ export default function Onboarding({ onSkip }: { onSkip?: () => void }) {
           </div>
         )}
 
-        {step === 2 && (
+        {step === 5 && (
           <div className="text-center space-y-6">
             <h2 className="font-display text-2xl font-bold text-text-1">You're all set!</h2>
             <p className="text-text-2">
               Imported <span className="font-mono text-text-1">{importedCount}</span> entries into your library.
             </p>
             <button
-              onClick={() => { onSkip?.(); navigate('/') }}
-              className="w-full rounded-card bg-accent py-3 text-sm font-medium text-text-1 hover:bg-accent-hover transition-colors"
-            >Go to your library</button>
+              onClick={() => finish('/')}
+              className={primary}
+            >Go to Home</button>
           </div>
         )}
       </div>

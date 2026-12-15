@@ -95,11 +95,12 @@ export function TmdbCard({ m, onServer, upcoming, width = CARD_W }: { m: TmdbIte
   const myList = useMyList()
   const row = myList.rowOf(tmdbMatch(m))
   const canPlay = useOnServer().play // same remembered answer for every card
+  const year = m.season_year ? ` · ${m.season_year}` : '' // kept beside Seen / In My List (a collection's order is by year)
   return (
     <div className={width}>
       <PosterCard
         title={m.title} cover={m.cover_url} backdrop={m.banner_url} synopsis={m.synopsis} onServer={onServer} meta={metaOf(m)} preview={previewOf(m)}
-        subtitle={upcoming && m.release_date ? `Out ${when(m.release_date)}` : myList.seen(tmdbMatch(m)) ? <span className="text-status-completed">Seen</span> : myList.listed(tmdbMatch(m)) ? <span className="text-accent">In My List</span> : row ? <span className="text-accent">In your lists</span> : m.season_year ?? undefined}
+        subtitle={upcoming && m.release_date ? `Out ${when(m.release_date)}` : myList.seen(tmdbMatch(m)) ? <><span className="text-status-completed">Seen</span>{year}</> : myList.listed(tmdbMatch(m)) ? <><span className="text-accent">In My List</span>{year}</> : row ? <><span className="text-accent">In your lists</span>{year}</> : m.season_year ?? undefined}
         onClick={() => openTmdb(navigate, m)} onPlay={onServer && canPlay ? () => { playTmdb(navigate, m, row) } : undefined}
         {...myList.cardProps(tmdbMatch(m), () => saveTmdb(m))}
       />
@@ -140,10 +141,12 @@ export default function TmdbShelf({ title, subtitle, list, cacheKey, viewAll, up
   return (
     <Shelf title={title} subtitle={subtitle} viewAll={viewAll}>
       {shown.map((m, i) => top10 ? (
-        // The rank sits behind the poster's left edge, outlined, as on the big streaming services' charts.
-        <div key={keyOf(m)} className="flex shrink-0 items-end">
-          <span aria-hidden="true" className="-mr-5 select-none font-display text-[8.5rem] font-black leading-[0.8] tracking-tighter text-bg-0 [-webkit-text-stroke:3px_rgb(var(--text-3))] [paint-order:stroke]">{i + 1}</span>
-          <TmdbCard m={m} onServer={onServer(m.media_type, m.tmdb_id)} width="relative w-[140px] shrink-0 lg:w-[155px]" />
+        // The rank sits behind the poster's left edge, outlined, as on the big streaming services' charts. Its column is
+        // the poster's height (2:3 of the card width, in rem so TV mode's bigger type scales both), so the digit ends at
+        // the poster's foot and never runs into the caption under it.
+        <div key={keyOf(m)} className="flex shrink-0 items-start">
+          <span aria-hidden="true" className="-mr-5 flex h-[13.125rem] select-none items-end font-display text-[8.5rem] font-black leading-[0.8] tracking-tighter text-bg-0 [-webkit-text-stroke:3px_rgb(var(--text-3))] [paint-order:stroke] lg:h-[14.5rem]">{i + 1}</span>
+          <TmdbCard m={m} onServer={onServer(m.media_type, m.tmdb_id)} width="relative w-[8.75rem] shrink-0 lg:w-[9.667rem]" />
         </div>
       ) : <TmdbCard key={keyOf(m)} m={m} onServer={onServer(m.media_type, m.tmdb_id)} upcoming={upcoming} />)}
     </Shelf>

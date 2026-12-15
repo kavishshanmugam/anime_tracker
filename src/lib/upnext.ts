@@ -31,10 +31,10 @@ export function latestAired(anime: AnimeWithEntry, rows: ScheduleRow[], now: num
   if (upcoming.length) return Math.min(total, Math.min(...upcoming) - 1)
   if (anime.airing_status === 'NOT_YET_RELEASED') return past.length ? Math.max(...past) : 0
   if (anime.airing_status === 'RELEASING' && past.length) return Math.min(total, Math.max(...past))
-  // A running movie / TV row lists announced episodes too, and its one past schedule row (the latest aired episode) can be
-  // older than the window the caller loaded: with no rows, nothing is known to be out.
-  // ponytail: a show on a break longer than that window (400 days on Home) drops out of Up Next until its next episode is dated; store an aired count on the row if that matters.
-  if (anime.airing_status === 'RELEASING' && anime.media_type && anime.media_type !== 'anime') return 0
+  // A running movie / TV show with no rows at all (not synced yet): its known episode count, like an anime without
+  // schedule data — it stays in Continue watching instead of dropping out. A show on a long break is not this case:
+  // Up Next's callers ask db:getAiringSchedule with `latest`, which brings its last aired row however old.
+  // ponytail: before its first sync, an announced episode TMDB lists without a date counts as out.
   // Finished, or airing with no schedule data yet: assume everything listed is out.
   return total
 }

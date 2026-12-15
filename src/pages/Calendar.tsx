@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { SkeletonText } from '@/components/Skeleton'
 import { syncAiringSchedules, syncTmdbTitles } from '@/lib/sync'
 import type { Anime, AiringScheduleItem } from '@/types'
@@ -53,6 +53,7 @@ export default function Calendar() {
   const [expanded, setExpanded] = useState<string | null>(null)
   const syncedOnce = useRef(false)
   const [popular, setPopular] = useState<PopularAiring[]>([])
+  const [popularLoading, setPopularLoading] = useState(false)
   const [showPopular, setShowPopularState] = useState(() => { try { return localStorage.getItem('calendar_popular') !== 'off' } catch { return true } })
   const setShowPopular = (on: boolean) => { setShowPopularState(on); try { localStorage.setItem('calendar_popular', on ? 'on' : 'off') } catch { /* */ } }
   const [showDub, setShowDubState] = useState(() => { try { return localStorage.getItem('calendar_dub') === 'on' } catch { return false } })
@@ -97,7 +98,9 @@ export default function Calendar() {
   useEffect(() => {
     if (!showPopular) return
     let cancelled = false
+    setPopularLoading(true)
     getPopularAiring(start, addDays(end, 1)).then(p => { if (!cancelled) setPopular(p) }).catch(() => { /* offline: your shows only */ })
+      .finally(() => { if (!cancelled) setPopularLoading(false) })
     return () => { cancelled = true }
   }, [showPopular, start, end])
 
@@ -180,7 +183,13 @@ export default function Calendar() {
           Dub
         </label>
         {!loading && items.length === 0 && <span>· Nothing from your lists is airing this {view}.</span>}
+        {showPopular && popularLoading && <span>· Loading popular shows…</span>}
       </div>
+      {!loading && !popularLoading && byDay.size === 0 && (
+        <div className="mb-3 rounded-card border border-border bg-bg-1 px-4 py-3 text-sm text-text-2">
+          Nothing airing this {view}{syncing ? ' yet — still syncing' : ''}. Add airing shows from <Link to="/seasonal" className="text-accent hover:underline">Seasonal</Link>{!showPopular && <>, or tick <i>Also show the 20 most popular shows</i></>}.
+        </div>
+      )}
 
       <div className="grid grid-cols-7 gap-1.5 text-center">
         {DAY_NAMES.map(d => <div key={d} className="pb-1 text-xs font-semibold uppercase tracking-wide text-text-3">{d}</div>)}

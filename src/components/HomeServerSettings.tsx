@@ -122,7 +122,7 @@ function Notify() {
         <input type="checkbox" checked={on} onChange={e => window.api.server.setNotify(e.target.checked).then(setOn)} className="h-4 w-4 accent-accent" />
         Tell me when something I asked for is ready to watch
       </label>
-      <p className="text-xs text-text-3">A Windows notification when a movie or episode you asked for (Get this, Get it when it's out, Picked for you) has been downloaded. Checked every few minutes while Home Media is open, and once when it starts for what arrived while it was closed.</p>
+      <p className="text-xs text-text-3">A Windows notification when a movie or episode you asked for (Get, Get it when it's out, Picked for you) has been downloaded. Checked every few minutes while Home Media is open, and once when it starts for what arrived while it was closed.</p>
     </section>
   )
 }

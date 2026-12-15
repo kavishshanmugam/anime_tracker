@@ -10,7 +10,8 @@ export function Avatar({ profile, size = 32 }: { profile: Profile; size?: number
   return profile.avatar
     ? <img src={profile.avatar} alt="" style={style} className="shrink-0 rounded-full object-cover" />
     : <span style={{ ...style, backgroundColor: profile.color }} className="flex shrink-0 items-center justify-center rounded-full font-bold uppercase text-white">
-        {profile.name.trim()[0] ?? 'S'}
+        {/* No name yet: a person outline ("S" was Senpai's initial) */}
+        {profile.name.trim()[0] ?? <svg width="60%" height="60%" viewBox="0 0 24 24" fill="currentColor" aria-hidden><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0z" /></svg>}
       </span>
 }
 
@@ -31,7 +32,7 @@ function toAvatar(file: File): Promise<string> {
   })
 }
 
-const seg = (active: boolean) => `px-4 py-1.5 text-sm font-semibold ${active ? 'bg-accent text-white' : 'bg-bg-0 text-text-3 hover:text-text-1'}`
+const seg = (active: boolean) => `min-w-[3.5rem] px-4 py-1.5 text-center text-sm font-semibold ${active ? 'bg-accent text-white' : 'bg-bg-0 text-text-3 hover:text-text-1'}`
 
 function Row({ title, hint, children }: { title: string; hint: string; children: React.ReactNode }) {
   return (

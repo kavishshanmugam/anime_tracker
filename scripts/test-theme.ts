@@ -92,9 +92,12 @@ console.log('\n[TV mode: arrow-key navigation]')
     assert.equal(nextFocus(all, row1[3], 'up'), at(nav[2])) // no overlap: straight-ahead distance with the sideways cost
     assert.equal(nextFocus(all, row2[1], 'down'), -1)
   })
-  test('a box straight ahead beats a nearer one far to the side; the box itself and boxes behind never count', () => {
+  test('the nearest row wins, even off to the side (a shelf card up to the hero buttons, not the top bar); the box itself and boxes behind never count', () => {
     const from = box(0, 0), ahead = box(0, 400), side = box(500, 170)
-    assert.equal(nextFocus([from, side, ahead], from, 'down'), 2)
+    assert.equal(nextFocus([from, side, ahead], from, 'down'), 1)
+    const card = box(800, 600, 155, 230), heroBtn = box(20, 480, 150, 48), heroBtn2 = box(190, 480, 150, 48), topNav = box(820, 10, 80, 30)
+    assert.equal(nextFocus([card, heroBtn, heroBtn2, topNav], card, 'up'), 2) // the hero button nearer sideways
+    assert.equal(nextFocus([heroBtn2, topNav, box(300, 10, 80, 30)], heroBtn2, 'up'), 2) // then up to the bar
     assert.equal(nextFocus([from], from, 'down'), -1)
     assert.equal(nextFocus([box(0, 0), box(0, -200)], box(0, 0), 'down'), -1)
   })

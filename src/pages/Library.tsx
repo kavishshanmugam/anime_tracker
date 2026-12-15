@@ -18,10 +18,9 @@ import { displayTitle } from '@/lib/title'
 import { announceCompleted } from '@/components/FinishedModal'
 import { watchPath } from '@/lib/watch'
 import { progressAfterWatching } from '@/lib/progress'
-import { useProfile } from '@/hooks/useProfile'
 import { hasLocal, onServerChanged, serverLabel, serverScope, serverStatuses } from '@/lib/server'
 import type { ServerStatus } from '@/types'
-import { MEDIA_LABEL, MEDIA_TABS, PLAYBACK_LATER, completionTotal, isAnime, mediaTypeOf, parseMediaFilter, type MediaFilter } from '@/lib/media'
+import { MEDIA_TABS, PLAYBACK_LATER, completionTotal, isAnime, mediaTypeOf, parseMediaFilter, type MediaFilter } from '@/lib/media'
 import FilterPanel, { FilterChips } from '@/components/FilterPanel'
 import TagEditor, { TagManager } from '@/components/TagEditor'
 import { LIBRARY_SORTS, NO_FILTERS, activeFilterCount, matchesFilters, parseFilters, bulkPatch, canonicalTag, cleanTag, parseTags, pruneFilters, sortLibrary, tagCounts,
@@ -74,7 +73,7 @@ export default function Library() {
   const entryIds = allEntries.map(e => e.id).join()
   useEffect(() => {
     let live = true
-    const load = () => { serverStatuses(allEntries.map(e => e.id)).then(s => { if (live) setOnServer(s) }) }
+    const load = () => { serverStatuses(allEntries).then(s => { if (live) setOnServer(s) }) }
     load()
     const off = onServerChanged(load) // titles matched in the background since the answer: ask again
     return () => { live = false; off() }
@@ -83,10 +82,10 @@ export default function Library() {
     const s = onServer[id], label = serverLabel(s)
     return label ? <span title={serverScope(s)} className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${s.downloading != null ? 'bg-accent/15 text-accent' : s.attention ? 'bg-status-onhold/15 text-status-onhold' : s.have ? 'bg-status-completed/15 text-status-completed' : 'bg-bg-2 text-text-2'}`}>{label}</span> : null
   }
-  const { name } = useProfile()
 
   // All / Anime / Movies / TV (remembered). Everything below works on the chosen type's rows.
-  const [media, setMediaState] = useState<MediaFilter>(() => parseMediaFilter(stored('library_type')))
+  // Tracking is under the Anime tab: Anime until another type is picked (then remembered, All included).
+  const [media, setMediaState] = useState<MediaFilter>(() => parseMediaFilter(stored('library_type') ?? 'anime'))
   const setMedia = (m: MediaFilter) => { setMediaState(m); store('library_type', m) }
   const entries = useMemo(() => media ? allEntries.filter(e => mediaTypeOf(e) === media) : allEntries, [allEntries, media])
 
@@ -247,13 +246,13 @@ export default function Library() {
     <div className="flex flex-col h-full">
       {/* Header + tabs */}
       <div className="sticky top-[60px] z-20 -mx-4 space-y-4 bg-bg-0/95 px-4 pt-2 pb-3 backdrop-blur lg:-mx-10 lg:px-10">
-        <h1 className="font-display text-3xl font-black text-text-1">{name.trim() ? `${name.trim()}'s List` : 'My List'}</h1>
+        <h1 className="font-display text-3xl font-black text-text-1">Tracking</h1>
         <div className="flex items-center gap-6 overflow-x-auto border-b border-border">
           {STATUS_TABS.map(tab => (
             <button
               key={tab.value}
               onClick={() => { setStatusFilter(tab.value); navigate(tab.value === 'all' ? '/library' : `/library?status=${tab.value}`, { replace: true }) }}
-              className={`relative whitespace-nowrap pb-3 text-sm font-bold uppercase tracking-wide transition-colors
+              className={`relative whitespace-nowrap pb-3 text-sm font-bold transition-colors
                 after:absolute after:inset-x-0 after:bottom-0 after:h-[3px] after:rounded-full ${
                 statusFilter === tab.value ? 'text-text-1 after:bg-accent' : 'text-text-3 hover:text-text-1 after:bg-transparent'
               }`}
@@ -449,8 +448,10 @@ export default function Library() {
                 </select>
                 <span className="w-16 shrink-0 text-center text-xs text-text-2">{({ TV: 'TV', TV_SHORT: 'Short', MOVIE: 'Movie', SPECIAL: 'Special', OVA: 'OVA', ONA: 'ONA', MUSIC: 'Music' } as Record<string, string>)[item.format ?? ''] ?? '-'}</span>
                 <div className="w-40 shrink-0" onClick={e => e.stopPropagation()}>
+                  {mediaTypeOf(item) === 'movie' ? null /* a movie has no episodes to count ("0 / 1") */ : (
                   <ProgressBar current={item.entry.progress} total={item.episodes_total}
                     onIncrement={item.entry.my_status !== 'completed' && (!item.episodes_total || item.entry.progress < item.episodes_total) ? () => handlePlusOne(item) : undefined} />
+                  )}
                 </div>
                 {isAnime(item) || hasLocal(item.id) /* a movie / TV show whose file is on the home server */ ? (
                 <button
@@ -459,7 +460,8 @@ export default function Library() {
                 >▶ {item.entry.my_status === 'completed' ? 'Rewatch' : item.entry.progress > 0 ? `Ep ${item.entry.progress + 1}` : 'Watch'}</button>
                 ) : (
                   // Movies and TV shows without a file on the home server are tracked, not played: no Watch button.
-                  <span className="w-24 shrink-0 text-center text-xs text-text-3" title={`${PLAYBACK_LATER}`}>{MEDIA_LABEL[mediaTypeOf(item)]}</span>
+                  // (the Type column already says Movie / TV: the cell stays empty)
+                  <span className="w-24 shrink-0" title={PLAYBACK_LATER} />
                 )}
                 {/* list row menu */}
                 <div className="relative">

@@ -47,13 +47,19 @@ let batch: { at: number; ids: string; data: Promise<Record<number, ServerStatus>
  * Server status for many library rows, for My List's badges: one request, remembered for a minute. Without Sonarr or
  * Radarr set up nothing is asked at all. Never rejects.
  */
-export async function serverStatuses(ids: number[]): Promise<Record<number, ServerStatus>> {
+export async function serverStatuses(rows: { id: number; media_type?: string | null; format?: string | null }[]): Promise<Record<number, ServerStatus>> {
+  const ids = rows.map(r => r.id)
   const c = await serverConfig()
   if ((!c?.sonarr && !c?.radarr) || !ids.length) return {}
   const key = ids.join()
-  if (!batch || batch.ids !== key || Date.now() - batch.at > 60_000) batch = { at: Date.now(), ids: key, data: window.api.server.statuses(ids).catch(() => ({})) }
+  // No answer at all: every title 'error' ("Server unavailable"), never "not on the server".
+  if (!batch || batch.ids !== key || Date.now() - batch.at > 60_000) batch = { at: Date.now(), ids: key, data: window.api.server.statuses(ids).catch(() => allError(rows)) }
   return batch.data
 }
+
+/** Every row 'error' ("Server unavailable"): what a batch that got no answer at all means. Movies are Radarr's. */
+export const allError = (rows: { id: number; media_type?: string | null; format?: string | null }[]): Record<number, ServerStatus> =>
+  Object.fromEntries(rows.map(r => [r.id, { service: r.media_type === 'movie' || r.format === 'MOVIE' ? 'radarr' : 'sonarr', state: 'error' } as ServerStatus]))
 
 /** Runs `cb` when the main process has matched more titles with the server; the remembered batch is dropped first. Returns the unsubscribe. */
 export const onServerChanged = (cb: () => void): (() => void) => window.api?.server.onChanged(() => { batch = null; files = null; cb() }) ?? (() => {})

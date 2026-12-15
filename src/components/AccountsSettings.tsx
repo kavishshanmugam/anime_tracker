@@ -155,9 +155,14 @@ function AccountCard({ service, view, redirect, onChange }: {
           </button>
           {help && (
             <ol className="list-decimal space-y-1 pl-5 text-xs text-text-2">
-              {info.steps(redirect).map((t, i) => t === redirect
-                ? <li key={i} className="list-none"><code className="select-all rounded bg-bg-0 px-2 py-1 font-mono text-[11px] text-text-1">{redirect}</code></li>
-                : <li key={i}>{i === 0 ? <>{t} <a href={info.devUrl} target="_blank" rel="noopener noreferrer" className="text-accent underline">Open {info.name}</a></> : t}</li>)}
+              {/* The redirect address goes inside the step before it (its own <li> would take a number: 1, 2, 4). */}
+              {info.steps(redirect).map((t, i, all) => t === redirect ? null : (
+                <li key={i}>{i === 0 ? <>{t} <a href={info.devUrl} target="_blank" rel="noopener noreferrer" className="text-accent underline">Open {info.name}</a></> : t}
+                  {all[i + 1] === redirect && (
+                    <code className="mt-1 block w-fit select-all rounded bg-bg-0 px-2 py-1 font-mono text-[11px] text-text-1">{redirect}</code>
+                  )}
+                </li>
+              ))}
             </ol>
           )}
           <div className="flex gap-2">
@@ -250,9 +255,10 @@ export default function AccountsSettings() {
         Connect your accounts and Home Media keeps them up to date: every episode you watch, status change, rating and finish date is
         sent as you go. Changes made on the sites are brought in when you ask, after showing you what would change. Sign-in happens on the official AniList / MyAnimeList page; your login token is stored encrypted on this PC.
       </p>
+      {/* TMDB first: movies and TV need it; the anime accounts are optional. */}
+      <TmdbCard />
       <AccountCard service="anilist" view={st.anilist} redirect={st.anilistRedirect} onChange={setSt} />
       <AccountCard service="mal" view={st.mal} redirect={st.malRedirect} onChange={setSt} />
-      <TmdbCard />
       {any && (
         <div className="flex items-center gap-3">
           <button disabled={syncing} onClick={async () => {

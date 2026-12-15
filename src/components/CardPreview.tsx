@@ -115,12 +115,13 @@ export default function CardPreview({ anchor, by, onClose, title, image, meta, s
   // year · rating · runtime / seasons · genres, from TMDB for every TMDB title; the card's own line otherwise (anime, or until it arrives).
   const line = info ? [info.year, info.rating, info.length, ...info.genres].filter(Boolean) as string[] : meta.filter(Boolean)
 
+  // Opened by the keyboard / remote it covers its poster, and with it the poster's focus ring: the card carries the ring (ring-4).
   return createPortal(
     <div ref={popRef} data-card-preview role="group" aria-label={`${title} — preview`}
       style={{ left: pos.left, top: pos.top, width: pos.width }}
       onMouseLeave={e => { if (by === 'mouse' && !anchor.current?.contains(e.relatedTarget as Node)) onClose() }}
       onBlur={e => { const to = e.relatedTarget as Node | null; if (!popRef.current?.contains(to) && !anchor.current?.contains(to)) onClose() }}
-      className="fixed z-[60] overflow-hidden rounded-xl bg-bg-1 shadow-[0_18px_50px_rgba(0,0,0,.6)] ring-1 ring-white/10 animate-[preview-in_.18s_ease-out]">
+      className={`fixed z-[60] overflow-hidden rounded-xl bg-bg-1 shadow-[0_18px_50px_rgba(0,0,0,.6)] animate-[preview-in_.18s_ease-out] ${by === 'focus' ? 'ring-4 ring-accent' : 'ring-1 ring-white/10'}`}>
       <div data-theme="dark" className="relative aspect-video w-full overflow-hidden bg-black">
         {image && <img src={image} alt="" className={`h-full w-full object-cover transition-opacity duration-700 ${live ? 'opacity-0' : ''}`} />}
         {trailer && (
@@ -139,7 +140,8 @@ export default function CardPreview({ anchor, by, onClose, title, image, meta, s
           </button>
         )}
       </div>
-      <div className="space-y-2 p-3">
+      {/* min-h: the card keeps its size while TMDB's facts arrive (no jump under the pointer). */}
+      <div className="min-h-[9.5rem] space-y-2 p-3">
         <div data-actions className="flex flex-wrap items-center gap-1.5">{actions}</div>
         <p className="font-display text-base font-bold leading-tight text-text-1">{title}</p>
         {line.length > 0 && <p className="text-xs text-text-3">{line.join(' · ')}</p>}

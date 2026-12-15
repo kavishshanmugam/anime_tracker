@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Navigate, useParams } from 'react-router-dom'
+import { Link, Navigate, useParams } from 'react-router-dom'
 import { TmdbCard, SkeletonRow, useOnServer } from '@/components/TmdbShelf'
 import { useFranchiseArt } from '@/components/FranchiseTiles'
 import { franchiseOf, mergeItems, sortCollection, type CollectionFilter, type CollectionSort, type Franchise } from '@/lib/collections'
 import type { TmdbItem } from '@/types'
+import TmdbSetup from '@/components/TmdbSetup'
+import { tmdbHasKey } from '@/lib/media'
 
 const chip = (on: boolean) => `rounded-full px-4 py-1.5 text-sm font-semibold transition-colors ${on ? 'bg-accent text-white' : 'bg-bg-1 text-text-2 ring-1 ring-border hover:text-text-1'}`
 
@@ -54,6 +56,8 @@ function Collection({ slug }: { slug: string | undefined }) {
   const [sort, setSort] = useState<CollectionSort>(f?.story ? 'story' : 'release')
   const [filter, setFilter] = useState<CollectionFilter>('')
   const { state, more } = useCollection(f, sort, filter)
+  const [hasKey, setHasKey] = useState<boolean | null>(null)
+  useEffect(() => { tmdbHasKey().then(setHasKey) }, [])
   const items = state?.items ?? null
   const shown = useMemo(() => sortCollection(items ?? [], sort, filter, f?.story), [items, sort, filter, f])
   // Infinite scroll: the next page when the end of the grid comes near (the Load more button does the same by hand).
@@ -83,6 +87,13 @@ function Collection({ slug }: { slug: string | undefined }) {
         </div>
       </div>
 
+      {hasKey === false ? (
+        // Without a TMDB key nothing here can load: the setup prompt instead of order chips and an empty grid.
+        <div className="relative z-10 mt-2 space-y-3 px-4 lg:px-10">
+          <TmdbSetup className="!text-text-2" />
+          <Link to="/settings?tab=accounts" className="inline-block rounded-[4px] bg-accent px-5 py-2 text-sm font-semibold text-white hover:bg-accent-hover">Open Settings → Accounts</Link>
+        </div>
+      ) : (
       <div className="relative z-10 mt-2 space-y-6 px-4 lg:px-10">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
           <div className="flex flex-wrap gap-2" role="group" aria-label="Order">
@@ -108,6 +119,7 @@ function Collection({ slug }: { slug: string | undefined }) {
         {state && !state.failed && !items?.length && <p className="text-sm text-text-3">Nothing here{filter ? ` as ${filter === 'tv' ? 'shows' : 'movies'}` : ''}.</p>}
         <p className="text-[11px] text-text-3">Data and pictures from TMDB. Names are used to describe the films; Home Media is not affiliated with their owners.</p>
       </div>
+      )}
     </div>
   )
 }

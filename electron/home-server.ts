@@ -829,10 +829,14 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'> & Partial<Pick
   deps.handle('server:status', async (_e, id: unknown): Promise<TitleStatus | null> => {
     const row = await resolveRow(id)
     if (!row) return null
-    try { return await statusOf(row) } catch (e) { return { service: row.media_type === 'movie' || isAnimeMovie(row) ? 'radarr' : 'sonarr', state: 'error', note: fail(e).message } }
+    const svc = row.media_type === 'movie' || isAnimeMovie(row) ? 'radarr' : 'sonarr'
+    // Any failure, a 404 included, is 'error': statusOf reads whole lists (/series, /movie, queue), so a 404 means a wrong
+    // address, not a missing title. A missing title is 'absent' because it is not in the list statusOf searched.
+    try { return await statusOf(row) } catch (e) { return { service: svc, state: 'error', note: fail(e).message } }
   })
   // My List: every row in one go — one series list, one movie list and the two queues, whatever the number of rows.
-  // Only titles that are on the server are returned. Never asks TMDB / ani.zip itself (see fillTvdb).
+  // Only titles that are on the server are returned — and, when Sonarr / Radarr did not answer, its titles as 'error'
+  // (never as "not on the server"). Never asks TMDB / ani.zip itself (see fillTvdb).
   deps.handle('server:statuses', async (_e, ids: unknown): Promise<Record<number, TitleStatus>> => {
     const out: Record<number, TitleStatus> = {}
     const sonarr = ready('sonarr'), radarr = ready('radarr')
@@ -845,14 +849,15 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'> & Partial<Pick
     for (const raw of getServerRows(ids.slice(0, 20_000).filter(id => int(id, 1, Number.MAX_SAFE_INTEGER)))) {
       const row = asMovie(raw, am)
       let st: TitleStatus | null = null
-      if (row.media_type === 'movie') st = movies ? movieStatus(movies.get(row.tmdb_id), rq) : null
+      if (row.media_type === 'movie') st = movies ? movieStatus(movies.get(row.tmdb_id), rq) : radarr ? { service: 'radarr', state: 'error' } : null
+      else if (sonarr && !series && !(row.media_type !== 'tv' && row.format === 'MOVIE')) st = { service: 'sonarr', state: 'error' }
       else if (series && !(row.media_type !== 'tv' && row.format === 'MOVIE')) {
         // To look up: no TVDB id yet, or an anime whose season was never saved (matched before the season was kept).
         if (!row.tvdb_id || (row.media_type !== 'tv' && row.tvdb_season == null)) { if (row.media_type === 'tv' ? row.tmdb_id : row.anilist_id) unknown.push(row) }
         if (!row.tvdb_id) continue
         st = seriesStatus(series.get(row.tvdb_id), sq, savedSeason(row), follow.has(row.id))
       }
-      if (st?.state === 'present') out[row.id] = st
+      if (st?.state === 'present' || st?.state === 'error') out[row.id] = st
     }
     if (unknown.length) fillTvdb(unknown).catch(() => {})
     return out

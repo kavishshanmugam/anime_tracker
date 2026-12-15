@@ -249,7 +249,7 @@ export default function Play() {
     let on = true
     const meta: Promise<Map<number, EpisodeMeta>> = isAnime(anime) ? getEpisodeMeta(anime.anilist_id)
       : window.api.tmdb.episodes(anime.id).then(list => new Map(list.map(e => [e.number, { number: e.number, title: e.title, thumbnail: e.thumbnail, airAt: e.airAt }])))
-    const rows = window.api.db.getAiringSchedule(new Date(Date.now() - 400 * 86_400_000).toISOString(), new Date(Date.now() + 120 * 86_400_000).toISOString())
+    const rows = window.api.db.getAiringSchedule(new Date(Date.now() - 400 * 86_400_000).toISOString(), new Date(Date.now() + 120 * 86_400_000).toISOString(), true)
     Promise.all([meta.catch(() => new Map<number, EpisodeMeta>()), rows.catch(() => [])]).then(([m, all]) => {
       if (on) setAired(airedKnown(anime, airedFromMeta(m), latestAired(anime as any, (all as ScheduleRow[]).filter(r => r.anime_id === anime.id), Date.now())))
     })

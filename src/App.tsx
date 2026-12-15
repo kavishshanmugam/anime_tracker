@@ -1,6 +1,6 @@
 import { BrowserRouter, HashRouter, Routes, Route, Navigate } from 'react-router-dom'
 import FinishedModal from '@/components/FinishedModal'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ToastProvider } from '@/hooks/useToast'
 import { LibraryProvider, useLibrary } from '@/hooks/useLibrary'
 import { useTvNav } from '@/hooks/useTvNav'
@@ -41,14 +41,18 @@ function LoadingFallback({ hero }: { hero?: boolean }) {
   </div>
 }
 
+const ONBOARDED = 'onboarding_done'
+
 function AppRoutes() {
   const { entries, loading: libLoading } = useLibrary()
-  const [skipped, setSkipped] = useState(false)
+  // Onboarding is shown once: finishing or skipping it is remembered (app_state), so an empty library does not bring it back.
+  const [skipped, setSkipped] = useState<boolean | null>(null)
+  useEffect(() => { (window.api?.db.getAppState(ONBOARDED) ?? Promise.resolve(null)).then(v => setSkipped(v === '1'), () => setSkipped(false)) }, [])
 
-  if (libLoading) return <LoadingFallback />
+  if (libLoading || skipped === null) return <LoadingFallback />
   const needsOnboarding = entries.length === 0 && !skipped
 
-  const skipOnboarding = () => setSkipped(true)
+  const skipOnboarding = () => { setSkipped(true); window.api?.db.setAppState(ONBOARDED, '1').catch(() => {}) }
 
   return (
     <Routes>

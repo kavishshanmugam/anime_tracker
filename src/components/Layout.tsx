@@ -64,7 +64,7 @@ export default function Layout() {
       <main
         ref={mainRef}
         onScroll={e => { const top = (e.target as HTMLElement).scrollTop; setScrolled(top > 40); scrollByKey.set(location.key, top) }}
-        className="h-full overflow-y-auto overflow-x-hidden [overflow-anchor:none]"
+        className="h-full overflow-y-auto overflow-x-hidden [overflow-anchor:none] [scrollbar-gutter:stable]"
       >
         <TopNav overlay={hero && !scrolled} />
         {/* Hero pages pull up under the transparent nav; others get the standard page frame. */}
