@@ -5,7 +5,6 @@ import PosterCard from '@/components/PosterCard'
 import EmptyState from '@/components/EmptyState'
 import { SkeletonGrid } from '@/components/Skeleton'
 import { useLibrary } from '@/hooks/useLibrary'
-import { useToast } from '@/hooks/useToast'
 import { useDubs } from '@/hooks/useDubs'
 import { getAnimeById, gqlRaw } from '@/lib/anilist'
 import { getDubLists } from '@/lib/dubs'
@@ -15,6 +14,8 @@ import { browseYearVars } from '@/lib/library'
 import { MEDIA_LABEL, MEDIA_TABS, mediaTypeOf, parseMediaFilter } from '@/lib/media'
 import { tmdbPath } from '@/lib/watch'
 import TmdbSetup from '@/components/TmdbSetup'
+import { saveTmdb } from '@/components/TmdbShelf'
+import { useMyList } from '@/hooks/useMyList'
 import type { Anime, TmdbFail, TmdbList } from '@/types'
 
 type TamilList = 'popular' | 'new' | 'upcoming' | 'tv'
@@ -59,8 +60,8 @@ const QUERY = `query ($page: Int, $search: String, $genres: [String], $format: M
  */
 function TmdbBrowse({ type, q, compact, tamil, heading }: { type: 'movie' | 'tv' | ''; q: string; compact?: boolean; tamil?: TamilList; heading?: string }) {
   const navigate = useNavigate()
-  const { toast } = useToast()
-  const { entries, refresh } = useLibrary()
+  const myList = useMyList()
+  const { entries } = useLibrary()
   const [kind, setKind] = useState<'trending' | 'popular'>('trending')
   const [items, setItems] = useState<Anime[]>([])
   const [page, setPage] = useState(1)
@@ -90,15 +91,6 @@ function TmdbBrowse({ type, q, compact, tamil, heading }: { type: 'movie' | 'tv'
 
   const mine = useMemo(() => new Set(entries.filter(e => e.tmdb_id).map(keyOf)), [entries])
   const open = (m: Anime) => navigate(m.id ? `/anime/${m.id}` : tmdbPath(m.media_type as 'movie' | 'tv', m.tmdb_id!))
-  const add = async (m: Anime) => {
-    try {
-      const r = await window.api.tmdb.ensure(m.media_type as 'movie' | 'tv', m.tmdb_id!)
-      if (!r.ok) { toast(r.message); return }
-      await window.api.db.upsertLibraryEntry({ anime_id: r.id, my_status: 'plan_to_watch', progress: 0, source: 'browse' })
-      await refresh()
-      toast(`Added "${m.title}" to your watchlist`)
-    } catch { toast('Failed to add') }
-  }
 
   const shown = compact ? items.slice(0, 14) : items
   return (
@@ -124,8 +116,7 @@ function TmdbBrowse({ type, q, compact, tamil, heading }: { type: 'movie' | 'tv'
                   meta={[MEDIA_LABEL[mediaTypeOf(m)], m.season_year ? String(m.season_year) : '', m.mean_score ? `★ ${m.mean_score}%` : '']}
                   subtitle={mine.has(keyOf(m)) ? <span className="text-accent">In your lists</span> : [MEDIA_LABEL[mediaTypeOf(m)], m.season_year].filter(Boolean).join(' · ')}
                   onClick={() => open(m)}
-                  onBookmark={mine.has(keyOf(m)) ? undefined : () => add(m)}
-                  bookmarked={mine.has(keyOf(m))}
+                  {...myList.cardProps({ id: m.id || null, type: m.media_type, tmdbId: m.tmdb_id }, () => saveTmdb(m as any))}
                 />
               ))}
             </div>
@@ -149,8 +140,8 @@ function TmdbBrowse({ type, q, compact, tamil, heading }: { type: 'movie' | 'tv'
 /** Browse the whole AniList catalogue — no season needed — and, with a TMDB key, movies and TV shows. Filters persist in the URL. */
 export default function BrowseAll() {
   const navigate = useNavigate()
-  const { toast } = useToast()
-  const { entries, refresh } = useLibrary()
+  const myList = useMyList()
+  const { entries } = useLibrary()
   const dubOf = useDubs()
   const [params, setParams] = useSearchParams()
   const cacheKey = params.toString()
@@ -236,14 +227,6 @@ export default function BrowseAll() {
   const inLists = { has: (m: { id: number; idMal?: number | null }) => !isNew(m.id, m.idMal) }
   const years = Array.from({ length: new Date().getFullYear() + 2 - 1970 }, (_, i) => new Date().getFullYear() + 1 - i)
 
-  const addToWatchlist = async (m: Media) => {
-    try {
-      const id = await ensureLocal(await getAnimeById(m.id))
-      await window.api.db.upsertLibraryEntry({ anime_id: id, my_status: 'plan_to_watch', progress: 0, source: 'browse' })
-      await refresh()
-      toast(`Added "${m.title.english ?? m.title.romaji}" to your watchlist`)
-    } catch { toast('Failed to add') }
-  }
 
   const sel = 'rounded-card border border-border bg-bg-1 px-3 py-1.5 text-sm text-text-1'
   const filterCount = [f.audio, f.status, f.genre, f.format, f.year || f.yearTo, f.scoreMin || f.scoreMax].filter(Boolean).length
@@ -327,8 +310,7 @@ export default function BrowseAll() {
                 subtitle={inLists.has(m) ? <span className="text-accent">In your lists</span>
                   : [m.status === 'RELEASING' ? 'Airing' : m.status === 'NOT_YET_RELEASED' ? 'Upcoming' : null, m.genres.slice(0, 2).join(' · ')].filter(Boolean).join(' · ')}
                 onClick={() => navigate(anilistPath(m.id))}
-                onBookmark={inLists.has(m) ? undefined : () => addToWatchlist(m)}
-                bookmarked={inLists.has(m)}
+                {...myList.cardProps({ anilistId: m.id, malId: m.idMal }, async () => ensureLocal(await getAnimeById(m.id)))}
               />
             ))}
           </div>

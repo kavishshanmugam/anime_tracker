@@ -14,6 +14,7 @@ export interface HeroSlide {
   onDetails: () => void
   onBookmark?: () => void
   bookmarked?: boolean
+  bookmarkBusy?: boolean
   tag?: ReactNode
 }
 
@@ -64,9 +65,9 @@ export default function HeroCarousel({ slides }: { slides: HeroSlide[] }) {
               {s.primaryLabel}
             </button>
             {s.onBookmark && (
-              <button onClick={s.onBookmark} title={s.bookmarked ? 'In your watchlist' : 'Add to watchlist'}
-                className={`flex h-12 w-12 items-center justify-center rounded-[4px] border-2 ${s.bookmarked ? 'border-accent text-accent' : 'border-accent/70 text-accent hover:bg-accent/10'}`}>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill={s.bookmarked ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2"><path d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z" /></svg>
+              <button onClick={s.onBookmark} disabled={s.bookmarkBusy} aria-busy={!!s.bookmarkBusy} title={s.bookmarked ? 'In My List — remove' : 'Add to My List'} aria-pressed={!!s.bookmarked}
+                className={`flex h-12 items-center rounded-[4px] border-2 px-4 text-sm font-bold uppercase tracking-wide disabled:opacity-50 ${s.bookmarked ? 'border-accent text-accent' : 'border-accent/70 text-accent hover:bg-accent/10'}`}>
+                {s.bookmarked ? '✓ My List' : '+ My List'}
               </button>
             )}
             <button onClick={s.onDetails} className="rounded-[4px] px-4 py-3 text-sm font-bold uppercase tracking-wide text-text-2 hover:text-text-1">

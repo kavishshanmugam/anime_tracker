@@ -4,12 +4,15 @@ import { getAnimeById, mapAniListToAnime } from '@/lib/anilist'
 import { detectFranchiseEntries } from '@/lib/sync'
 import { animeLookupOrder } from '@/lib/watch'
 import { isAnime } from '@/lib/media'
+import { statusChanged } from '@/lib/mylist'
+import { useToast } from '@/hooks/useToast'
 
 /** `param` is the `/anime/:id` route param (see animeLookupOrder). */
 export function useAnimeDetail(param: string | undefined) {
   const [anime, setAnime] = useState<Anime | null>(null)
   const [entry, setEntry] = useState<LibraryEntry | null>(null)
   const [events, setEvents] = useState<WatchEvent[]>([])
+  const { toast } = useToast()
   const [loading, setLoading] = useState(true)
   /** Why a TMDB title could not be opened (no API key yet, TMDB unreachable, …); null otherwise. */
   const [problem, setProblem] = useState<TmdbFail | null>(null)
@@ -82,13 +85,15 @@ export function useAnimeDetail(param: string | undefined) {
       : { id: 0, anime_id: anime.id, my_status: 'plan_to_watch', my_score: null, progress: 0, rewatch_count: 0, started_at: null, finished_at: null, last_watched_at: null, notes: null, custom_tags: null, source: 'manual', updated_at: new Date().toISOString(), ...partial }
     )
     await window.api.db.upsertLibraryEntry({ anime_id: anime.id, ...partial })
-  }, [anime])
+    if (partial.my_status) await statusChanged(anime.id, entry?.my_status, partial.my_status, toast) // one change by hand: My List and the server follow
+  }, [anime, entry, toast])
 
   const deleteEntry = useCallback(async () => {
     if (!anime || !window.api) return
     setEntry(null)
     await window.api.db.deleteLibraryEntry(anime.id)
-  }, [anime])
+    await statusChanged(anime.id, entry?.my_status, null, toast)
+  }, [anime, entry, toast])
 
   return { anime, entry, events, loading, problem, updateEntry, deleteEntry, refresh }
 }

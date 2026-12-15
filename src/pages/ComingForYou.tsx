@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { displayTitle } from '@/lib/title'
 import { useNavigate } from 'react-router-dom'
 import { useToast } from '@/hooks/useToast'
+import { addToMyList } from '@/lib/mylist'
 import EmptyState from '@/components/EmptyState'
 import { SkeletonGrid } from '@/components/Skeleton'
 import type { Anime, FranchiseWatch } from '@/types'
@@ -38,15 +39,7 @@ export default function ComingForYou() {
 
   const handleAddToPlan = async (fw: FranchiseEntry) => {
     if (!window.api) return
-    try {
-      await window.api.db.upsertLibraryEntry({
-        anime_id: fw.related.id,
-        my_status: 'plan_to_watch',
-        progress: 0,
-        source: 'franchise',
-      })
-      toast(`Added "${displayTitle(fw.related)}" to plan`)
-    } catch { toast('Failed to add') }
+    try { toast(await addToMyList(fw.related.id, await window.api.db.getLibraryEntry(fw.related.id))) } catch { toast('Failed to add') }
   }
 
   if (loading) return <div><SkeletonGrid count={4} /></div>

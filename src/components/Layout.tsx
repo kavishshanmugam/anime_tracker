@@ -2,10 +2,11 @@ import { Outlet, useLocation, useNavigate, useNavigationType } from 'react-route
 import { useEffect, useRef, useState } from 'react'
 import TopNav, { NAV } from './TopNav'
 import AnimeTabs from './AnimeTabs'
+import MyListRemove from './MyListRemove'
 import { isAnimePage } from '@/lib/nav'
 import { loadProfile } from '@/hooks/useProfile'
 
-// "Open on: My List" (Settings → Profile) applies once, when the app starts.
+// "Open on: Tracking" (Settings → Profile) applies once, when the app starts.
 let startPageApplied = false
 
 // Pages with a full-bleed hero banner: the nav floats transparently over it until you scroll.
@@ -73,6 +74,7 @@ export default function Layout() {
           <Outlet />
         </div>
       </main>
+      <MyListRemove />
     </div>
   )
 }

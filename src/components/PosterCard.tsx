@@ -17,6 +17,8 @@ export interface PosterCardProps {
   onPlay?: () => void
   onBookmark?: () => void
   bookmarked?: boolean
+  /** The My List toggle is working (adding / removing): disabled. */
+  bookmarkBusy?: boolean
   width?: string
   /** English dub availability → DUB chip. */
   dub?: DubStatus
@@ -26,7 +28,7 @@ const strip = (s: string) => s.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').tri
 
 /** Crunchyroll-style poster: 2:3 art, details revealed on hover. */
 export default function PosterCard({
-  title, cover, subtitle, synopsis, meta, badge, accent, progress, onClick, onPlay, onBookmark, bookmarked, width, dub,
+  title, cover, subtitle, synopsis, meta, badge, accent, progress, onClick, onPlay, onBookmark, bookmarked, bookmarkBusy, width, dub,
 }: PosterCardProps) {
   return (
     // Focusable (Tab, or TV mode's arrows) and opened with Enter like a link; focus shows the same details as hover.
@@ -65,9 +67,10 @@ export default function PosterCard({
               </button>
             )}
             {onBookmark && (
-              <button onClick={onBookmark} title={bookmarked ? 'In your watchlist' : 'Add to watchlist'}
-                className={`flex h-9 w-9 items-center justify-center rounded-full border ${bookmarked ? 'border-accent text-accent' : 'border-text-3 text-text-2 hover:text-text-1'}`}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill={bookmarked ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2"><path d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z" /></svg>
+              // My List toggle: "+" adds (and asks the home server for it), "✓" removes.
+              <button onClick={onBookmark} disabled={bookmarkBusy} aria-busy={!!bookmarkBusy} title={bookmarked ? 'In My List — remove' : 'Add to My List'} aria-label={bookmarked ? `Remove ${title} from My List` : `Add ${title} to My List`} aria-pressed={!!bookmarked}
+                className={`flex h-9 items-center gap-1 rounded-full border px-3 text-xs font-bold disabled:opacity-50 ${bookmarked ? 'border-accent text-accent' : 'border-text-3 text-text-2 hover:text-text-1'}`}>
+                {bookmarked ? '✓' : '+'} My List
               </button>
             )}
           </div>

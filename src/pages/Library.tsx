@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from 'react'
+import { LISTED, inMyList, stopQuietly } from '@/lib/mylist'
 import { dayKey } from '@/lib/stats'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useLibrary } from '@/hooks/useLibrary'
@@ -173,13 +174,20 @@ export default function Library() {
       .filter(o => !action || o.patch)
     const skipped = picked.length - ops.length
     const { done, failed } = ops.length ? await window.api.db.bulkLibrary(ops).catch(() => ({ done: 0, failed: ops.length })) : { done: 0, failed: 0 }
+    // Out of My List in bulk (removed, or set to Completed / On hold / Dropped): downloads My List started stop. Files
+    // are never deleted in bulk.
+    const out = !action || ('status' in action && !LISTED.includes(action.status))
+      ? picked.filter(i => inMyList(i.entry) && ops.some(o => o.anime_id === i.id)).map(i => i.id) : []
+    const stopped = done ? await stopQuietly(out) : 0
     await refresh()
     setBulkBusy(false)
     setSelected(new Set())
     setBulkTag('')
     const what = !action ? 'removed from your list' : 'status' in action ? `set to ${STATUS_TABS.find(t => t.value === action.status)?.label}`
       : 'score' in action ? (action.score ? `scored ${action.score}` : 'score cleared') : `tagged "${canonicalTag(action.tag, tagNames)}"`
-    toast(`${done} ${done === 1 ? 'show' : 'shows'} ${what}${skipped ? ` · ${skipped} skipped` : ''}${failed ? ` · ${failed} failed` : ''}`)
+    // ponytail: a bulk change never asks the home server (it could request dozens of titles); each title's "+ My List" / Get it does.
+    const listedNow = !!action && 'status' in action && (action.status === 'watching' || action.status === 'plan_to_watch')
+    toast(`${done} ${done === 1 ? 'show' : 'shows'} ${what}${skipped ? ` · ${skipped} skipped` : ''}${failed ? ` · ${failed} failed` : ''}${listedNow && done ? ' — not sent to your home server (use Get it on My List for the ones to download)' : ''}${stopped ? ` · Stopped downloads for ${stopped} ${stopped === 1 ? 'title' : 'titles'} (files kept)` : ''}`)
   }
 
   const handleMarkCompleted = async (anime: Anime & { entry: any }) => {

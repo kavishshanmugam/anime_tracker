@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { sendToServer } from '@/lib/mylist'
 import { useNavigate } from 'react-router-dom'
 import { getAnimeById } from '@/lib/anilist'
 import { getFranchise, type FranchiseEntry } from '@/lib/franchise'
@@ -70,6 +71,7 @@ export default function FinishedModal() {
       const localId = sequelLocal?.id ?? await ensureLocal(await getAnimeById(sequel.id))
       if (!sequelLocal?.status) {
         await window.api.db.upsertLibraryEntry({ anime_id: localId, my_status: 'plan_to_watch', progress: 0, source: 'sequel' })
+        sendToServer(localId).catch(() => {}) // into My List by hand: the server is asked too (its toast would cover the next page; the badge shows it)
       }
       if (play) {
         const a = await window.api.db.getAnime(localId)

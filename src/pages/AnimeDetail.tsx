@@ -25,6 +25,7 @@ import { getShowExtras, type ShowExtras } from '@/lib/discovery'
 import { MEDIA_LABEL, PLAYBACK_LATER, completionTotal, isAnime, mediaTypeOf, seasonEpisode } from '@/lib/media'
 import TmdbSetup from '@/components/TmdbSetup'
 import ServerBlock from '@/components/ServerBlock'
+import { inMyList } from '@/lib/mylist'
 
 const STREAMING_SITES = ['Crunchyroll', 'Funimation', 'Netflix', 'Hulu', 'Amazon', 'Disney Plus', 'HIDIVE', 'VRV', 'Bilibili', 'iQIYI', 'Wakanim', 'AnimeLab']
 const STATUSES: { value: MyStatus; label: string }[] = [
@@ -71,6 +72,7 @@ export default function AnimeDetail() {
   const [epPage, setEpPage] = useState(0)
   const [pickedTab, setTab] = useState<'episodes' | 'order' | 'cast' | 'tracking' | 'more'>('episodes')
   const [actionsOpen, setActionsOpen] = useState(false)
+  const [listBusy, setListBusy] = useState(false) // the My List button is asking the server: a second click waits
   const [schedule, setSchedule] = useState<ScheduleRow[]>([])
   const [dubCount, setDubCount] = useState<number | null>(null)
   const [epMeta, setEpMeta] = useState<Map<number, EpisodeMeta>>(new Map())
@@ -465,6 +467,20 @@ export default function AnimeDetail() {
               {!tmdb && local && (
                 <button onClick={() => navigate(watchPath(anime, entry?.my_status === 'completed' ? 1 : nextEp, false))} className="text-xs text-text-3 underline hover:text-text-1">Play from sites instead</button>
               )}
+              {/* My List: adding also asks the home server for it; removing stops downloads and asks keep / delete (src/lib/mylist.ts). */}
+              <button aria-pressed={inMyList(entry)} disabled={listBusy} aria-busy={listBusy}
+                onClick={async () => {
+                  setListBusy(true)
+                  try {
+                    await (inMyList(entry)
+                      ? (entry!.my_status === 'plan_to_watch' && !entry!.progress ? deleteEntry() : updateEntry({ my_status: 'on_hold' as MyStatus }))
+                      : updateEntry({ my_status: (entry?.progress && entry.my_status !== 'completed' ? 'watching' : 'plan_to_watch') as MyStatus }))
+                  } finally { setListBusy(false) }
+                }}
+                title={inMyList(entry) ? 'In My List — click to remove (downloads stop)' : 'Add to My List (and download it to your home server)'}
+                className={`flex h-12 items-center gap-2 rounded-[4px] border-2 px-4 text-sm font-bold uppercase tracking-wide disabled:opacity-50 ${inMyList(entry) ? 'border-accent text-accent hover:bg-accent/10' : 'border-border text-text-1 hover:border-accent'}`}>
+                {inMyList(entry) ? '✓ My List' : '+ My List'}
+              </button>
               <div className="relative">
                 <button onClick={() => setActionsOpen(v => !v)} title="More actions"
                   className="flex h-12 w-12 items-center justify-center rounded-[4px] border-2 border-border text-xl font-bold text-text-2 hover:text-text-1">⋯</button>

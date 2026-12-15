@@ -22,6 +22,7 @@ export default function MediaHome({ type }: { type: 'movie' | 'tv' }) {
       <div className="flex flex-wrap items-end gap-4 px-4 lg:px-10">
         <h1 className="font-display text-3xl font-black text-text-1">{label}</h1>
         <Link to={`/browse?type=${type}`} className="pb-1 text-sm font-semibold text-accent hover:underline">Browse all {movie ? 'movies' : 'TV shows'} ›</Link>
+        {movie && <Link to="/movies/coming-soon" className="pb-1 text-sm font-semibold text-accent hover:underline">Coming soon (Tamil & English) ›</Link>}
       </div>
       {hasKey === false && <TmdbSetup className="px-4 lg:px-10" />}
 
@@ -29,7 +30,7 @@ export default function MediaHome({ type }: { type: 'movie' | 'tv' }) {
       {hasKey && (<>
         <TmdbShelf title="Trending this week" cacheKey={`${type}-trending`} list={() => window.api.tmdb.browse('trending', type)} />
         <TmdbShelf title={movie ? 'New releases' : 'New episodes this week'} subtitle={movie ? 'In cinemas now' : 'Shows with an episode out this week'} cacheKey={`${type}-new`} list={browse('new')} />
-        {movie && <TmdbShelf title="Coming soon" subtitle="Ask for it now: it downloads by itself on release" cacheKey="movie-upcoming" list={browse('upcoming')} upcoming />}
+        {movie && <TmdbShelf title="Coming soon" subtitle="Ask for it now: it downloads by itself on release" cacheKey="movie-upcoming" list={browse('upcoming')} upcoming viewAll="/movies/coming-soon" />}
         {movie ? (<>
           <TmdbShelf title="New Tamil releases" cacheKey="tamil-new" list={() => window.api.tmdb.tamil('new')} viewAll="/browse?type=tamil" />
           <TmdbShelf title="Tamil — coming soon in cinemas" cacheKey="tamil-upcoming" list={() => window.api.tmdb.tamil('upcoming')} upcoming />

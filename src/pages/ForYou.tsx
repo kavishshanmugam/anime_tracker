@@ -4,6 +4,7 @@ import PosterCard from '@/components/PosterCard'
 import FilterSelects from '@/components/FilterSelects'
 import { useLibrary } from '@/hooks/useLibrary'
 import { useToast } from '@/hooks/useToast'
+import { useMyList } from '@/hooks/useMyList'
 import { useDubs } from '@/hooks/useDubs'
 import { getAnimeById, getRecommendations } from '@/lib/anilist'
 import { anilistPath, ensureLocal } from '@/lib/watch'
@@ -15,8 +16,9 @@ const POPULAR = 150_000 // AniList "popularity" (members) above which a show is 
 
 export default function ForYou() {
   const navigate = useNavigate()
-  const { entries, loading: libLoading, refresh } = useLibrary()
+  const { entries, loading: libLoading } = useLibrary()
   const { toast } = useToast()
+  const myList = useMyList()
   const dubOf = useDubs()
   const [recs, setRecs] = useState<Recommendation[]>([])
   const [loading, setLoading] = useState(true)
@@ -67,11 +69,7 @@ export default function ForYou() {
     if (!window.api) return
     try {
       // Save full details so Up Next, dub status and filters work for it straight away.
-      const id = await ensureLocal(await getAnimeById(rec.anilistId))
-      await window.api.db.upsertLibraryEntry({ anime_id: id, my_status: 'plan_to_watch', progress: 0, source: 'recommendation' })
-      await refresh()
-      hide(rec.anilistId)
-      toast(`Added "${rec.title}" to your watchlist`)
+      if (await myList.add({ anilistId: rec.anilistId, malId: rec.malId }, async () => ensureLocal(await getAnimeById(rec.anilistId)))) hide(rec.anilistId)
     } catch { toast('Failed to add') }
   }
 

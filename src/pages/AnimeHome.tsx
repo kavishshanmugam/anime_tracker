@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useLibrary } from '@/hooks/useLibrary'
 import { useToast } from '@/hooks/useToast'
+import { useMyList } from '@/hooks/useMyList'
+import { inMyList, stopQuietly } from '@/lib/mylist'
 import HeroCarousel, { type HeroSlide } from '@/components/HeroCarousel'
 import Shelf from '@/components/Shelf'
 import PosterCard from '@/components/PosterCard'
@@ -125,15 +127,8 @@ export default function AnimeHome() {
     }
   }, [continueWatching]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const addToWatchlist = async (media: AniListMedia) => {
-    if (libraryByAnilist.has(media)) { toast('Already in your lists'); return }
-    try {
-      const id = await ensureLocal(media)
-      await window.api.db.upsertLibraryEntry({ anime_id: id, my_status: 'plan_to_watch', progress: 0, source: 'home' })
-      await refresh()
-      toast(`Added "${media.title.english ?? media.title.romaji}" to your watchlist`)
-    } catch { toast('Failed to add') }
-  }
+  const myList = useMyList()
+  const listMatch = (m: AniListMedia) => ({ id: libraryByAnilist.get(m)?.id, anilistId: m.id, malId: m.idMal })
 
   const playMedia = async (media: AniListMedia) => {
     const local = libraryByAnilist.get(media)
@@ -152,7 +147,9 @@ export default function AnimeHome() {
       if (status === 'remove') {
         await window.api.db.deleteLibraryEntry(item.id)
         await refresh()
-        toast(`Removed ${displayTitle(item)}`)
+        // Quick action: downloads My List started stop, what is on the server is kept (no question).
+        const stopped = inMyList(item.entry) ? await stopQuietly([item.id]) : 0
+        toast(`Removed ${displayTitle(item)}${stopped ? ' — no more downloads for it; what is on your server is kept' : ''}`)
         return
       }
       const today = dayKey(new Date())
@@ -200,8 +197,7 @@ export default function AnimeHome() {
         primaryLabel: local ? `Continue · E${(local.entry?.progress ?? 0) + 1}` : 'Start watching E1',
         onPrimary: () => playMedia(m),
         onDetails: () => navigate(anilistPath(m.id)),
-        onBookmark: () => addToWatchlist(m),
-        bookmarked: !!local,
+        ...myList.cardProps(listMatch(m), () => ensureLocal(m)),
         tag: <span className="rounded bg-white/10 px-2 py-1 text-xs font-bold uppercase tracking-wide text-text-1">Trending</span>,
       })
     }
@@ -221,8 +217,7 @@ export default function AnimeHome() {
         dub={dubOf(m.idMal, m.status)}
         onClick={() => navigate(anilistPath(m.id))}
         onPlay={() => playMedia(m)}
-        onBookmark={() => addToWatchlist(m)}
-        bookmarked={!!local}
+        {...myList.cardProps(listMatch(m), () => ensureLocal(m))}
       />
     )
   }

@@ -4,10 +4,10 @@ import PosterCard from '@/components/PosterCard'
 import EmptyState from '@/components/EmptyState'
 import { SkeletonGrid } from '@/components/Skeleton'
 import { useLibrary } from '@/hooks/useLibrary'
-import { useToast } from '@/hooks/useToast'
+import { useMyList } from '@/hooks/useMyList'
 import { useDubs } from '@/hooks/useDubs'
 import { getAnimeById } from '@/lib/anilist'
-import { getStaffWorks, getStudioWorks, mergeWorks, type CardMedia, type WorksItem, type WorksSort } from '@/lib/discovery'
+import { getStaffWorks, getStudioWorks, mergeWorks, type WorksItem, type WorksSort } from '@/lib/discovery'
 import { notInLibrary } from '@/lib/recommend'
 import { anilistPath, ensureLocal } from '@/lib/watch'
 
@@ -22,8 +22,8 @@ export default function Works({ kind }: { kind: 'studio' | 'staff' }) {
   const { id } = useParams<{ id: string }>()
   const numId = Number(id)
   const navigate = useNavigate()
-  const { toast } = useToast()
-  const { entries, refresh } = useLibrary()
+  const myList = useMyList()
+  const { entries } = useLibrary()
   const dubOf = useDubs()
   const [params, setParams] = useSearchParams()
   const sort: WorksSort = params.get('sort') === 'START_DATE_DESC' ? 'START_DATE_DESC' : 'POPULARITY_DESC'
@@ -60,14 +60,6 @@ export default function Works({ kind }: { kind: 'studio' | 'staff' }) {
 
   const isNew = useMemo(() => notInLibrary(entries), [entries])
 
-  const addToWatchlist = async (m: CardMedia) => {
-    try {
-      const localId = await ensureLocal(await getAnimeById(m.id))
-      await window.api.db.upsertLibraryEntry({ anime_id: localId, my_status: 'plan_to_watch', progress: 0, source: 'browse' })
-      await refresh()
-      toast(`Added "${m.title.english ?? m.title.romaji}" to your watchlist`)
-    } catch { toast('Failed to add') }
-  }
 
   return (
     <div>
@@ -111,8 +103,7 @@ export default function Works({ kind }: { kind: 'studio' | 'staff' }) {
                     <span className="line-clamp-2">{role ?? (mine ? '' : [m.seasonYear, m.genres.slice(0, 2).join(' · ')].filter(Boolean).join(' · '))}</span>
                   </>}
                   onClick={() => navigate(anilistPath(m.id))}
-                  onBookmark={mine ? undefined : () => addToWatchlist(m)}
-                  bookmarked={mine}
+                  {...myList.cardProps({ anilistId: m.id, malId: m.idMal }, async () => ensureLocal(await getAnimeById(m.id)))}
                 />
               )
             })}

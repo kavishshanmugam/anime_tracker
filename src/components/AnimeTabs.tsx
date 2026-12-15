@@ -1,7 +1,7 @@
 import { NavLink } from 'react-router-dom'
 import { ANIME_TABS } from '@/lib/nav'
 
-/** The Anime section's own tabs: its home and the tracking pages (My List, Seasonal, Calendar, For You, Sequels, Browse). */
+/** The Anime section's own tabs: its home and the tracking pages (Tracking, Seasonal, Calendar, For You, Sequels, Browse). */
 export default function AnimeTabs({ className = '' }: { className?: string }) {
   return (
     <nav aria-label="Anime" className={`flex flex-wrap gap-2 ${className}`}>

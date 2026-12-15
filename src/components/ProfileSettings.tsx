@@ -117,7 +117,7 @@ export default function ProfileSettings() {
       <h2 className="font-display text-base font-semibold text-text-1">App</h2>
       <Row title="Open on" hint="The page you see when Home Media starts.">
         <button className={seg(profile.startPage === 'home')} onClick={() => saveProfile({ startPage: 'home' })}>Home</button>
-        <button className={seg(profile.startPage === 'library')} onClick={() => saveProfile({ startPage: 'library' })}>My List</button>
+        <button className={seg(profile.startPage === 'library')} onClick={() => saveProfile({ startPage: 'library' })}>Tracking</button>
       </Row>
       <Row title="Theme" hint="System follows your Windows setting. The player page and artwork overlays stay dark.">
         <button className={seg(theme === 'dark')} onClick={() => pickTheme('dark')}>Dark</button>

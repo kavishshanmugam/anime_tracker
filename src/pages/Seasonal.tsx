@@ -5,7 +5,7 @@ import PosterCard from '@/components/PosterCard'
 import { useDubs } from '@/hooks/useDubs'
 import FilterSelects from '@/components/FilterSelects'
 import { getSeasonAnime, mapAniListToAnime } from '@/lib/anilist'
-import { useToast } from '@/hooks/useToast'
+import { useMyList } from '@/hooks/useMyList'
 import { useLibrary } from '@/hooks/useLibrary'
 import { SkeletonGrid } from '@/components/Skeleton'
 import EmptyState from '@/components/EmptyState'
@@ -22,7 +22,7 @@ function getCurrentSeason(): { season: string; year: number } {
 
 export default function Seasonal() {
   const navigate = useNavigate()
-  const { toast } = useToast()
+  const myList = useMyList()
   const { entries } = useLibrary()
   const current = getCurrentSeason()
   const [season, setSeason] = useState(current.season)
@@ -43,20 +43,6 @@ export default function Seasonal() {
       .finally(() => setLoading(false))
   }, [season, year])
 
-  const handleAddToPlan = async (media: AniListMedia) => {
-    if (!window.api) return
-    try {
-      const mapped = mapAniListToAnime(media)
-      const animeId = await window.api.db.upsertAnime(mapped)
-      await window.api.db.upsertLibraryEntry({
-        anime_id: animeId,
-        my_status: 'plan_to_watch',
-        progress: 0,
-        source: 'seasonal',
-      })
-      toast(`Added "${media.title.romaji}" to plan`)
-    } catch { toast('Failed to add') }
-  }
 
   const years = Array.from({ length: 10 }, (_, i) => current.year - i)
   const shown = anime.filter(m => {
@@ -109,8 +95,7 @@ export default function Seasonal() {
                 subtitle={inLibrary ? <span className="text-accent">In your lists</span> : media.genres.slice(0, 2).join(' · ')}
                 dub={dubOf(media.idMal, media.status)}
                 onClick={() => navigate(anilistPath(media.id))}
-                onBookmark={inLibrary ? undefined : () => handleAddToPlan(media)}
-                bookmarked={inLibrary}
+                {...myList.cardProps({ anilistId: media.id, malId: media.idMal }, () => window.api.db.upsertAnime(mapAniListToAnime(media)))}
               />
             )
           })}

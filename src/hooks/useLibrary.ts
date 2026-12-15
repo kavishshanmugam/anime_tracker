@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useRef, createContext, useContext, createElement, useSyncExternalStore } from 'react'
 import type { Anime, LibraryEntry } from '@/types'
 import { checkLocal, localSet, onServerChanged, subscribeLocal } from '@/lib/server'
+import { statusChanged } from '@/lib/mylist'
+import { useToast } from '@/hooks/useToast'
 
 type AnimeWithEntry = Anime & { entry: LibraryEntry }
 
@@ -18,6 +20,9 @@ const LibraryContext = createContext<LibraryContextValue | null>(null)
 export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const [entries, setEntries] = useState<AnimeWithEntry[]>([])
   const [loading, setLoading] = useState(true)
+  const { toast } = useToast()
+  const current = useRef(entries)
+  current.current = entries
 
   // Counts optimistic edits, so a reload that was already in flight can't put the old rows back over one.
   const writes = useRef(0)
@@ -57,27 +62,31 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   }, [ids])
 
   const updateEntry = useCallback(async (animeId: number, partial: Partial<LibraryEntry>) => {
+    const before = current.current.find(e => e.entry.anime_id === animeId)?.entry.my_status
     writes.current++
     setEntries(prev => prev.map(e =>
       e.entry.anime_id === animeId ? { ...e, entry: { ...e.entry, ...partial } } : e
     ))
     if (window.api) {
       await window.api.db.upsertLibraryEntry({ anime_id: animeId, ...partial })
+      if (partial.my_status) statusChanged(animeId, before, partial.my_status, toast) // one change by hand: My List and the server follow
     }
-  }, [])
+  }, [toast])
 
   const deleteEntry = useCallback(async (animeId: number) => {
     let prev: AnimeWithEntry[] = []
+    const before = current.current.find(e => e.entry.anime_id === animeId)?.entry.my_status
     writes.current++
     setEntries(current => { prev = current; return current.filter(e => e.entry.anime_id !== animeId) })
     if (window.api) {
       try {
         await window.api.db.deleteLibraryEntry(animeId)
+        statusChanged(animeId, before, null, toast)
       } catch {
         setEntries(prev)
       }
     }
-  }, [])
+  }, [toast])
 
   const value = { entries, loading, refresh, updateEntry, deleteEntry }
 

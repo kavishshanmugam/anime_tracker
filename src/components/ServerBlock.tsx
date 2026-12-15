@@ -35,8 +35,10 @@ export function liveLine(s: ServerStatus, o: { unreleased: boolean; asked: boole
 export default function ServerBlock({ anime, onEpisodes, nextEp = 1 }: { anime: Anime; onEpisodes: (episodes: Set<number>) => void; nextEp?: number }) {
   const { toast } = useToast()
   const navigate = useNavigate()
-  const kind = mediaTypeOf(anime), service = kind === 'movie' ? 'radarr' : 'sonarr', name = kind === 'movie' ? 'Radarr' : 'Sonarr'
-  const unreleased = kind === 'movie' && anime.airing_status === 'NOT_YET_RELEASED'
+  // An anime movie goes to Radarr too (matched with its TMDB movie in the main process).
+  const kind = mediaTypeOf(anime), film = kind === 'movie' || (kind === 'anime' && anime.format === 'MOVIE')
+  const service = film ? 'radarr' : 'sonarr', name = film ? 'Radarr' : 'Sonarr'
+  const unreleased = film && anime.airing_status === 'NOT_YET_RELEASED'
   const [config, setConfig] = useState<ServerConfigView | null>(null)
   const [status, setStatus] = useState<ServerStatus | null>(null)
   /** The open panel: asking for the title, more seasons of it, or removing it. */
@@ -64,6 +66,13 @@ export default function ServerBlock({ anime, onEpisodes, nextEp = 1 }: { anime: 
     setStatus(null); setPanel(null); setAskedAt(0); onEpisodes(new Set())
     if (target && anime.id) load()
   }, [!!target, anime.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Added to / removed from My List (which asks the server): read again.
+  useEffect(() => {
+    if (!target) return
+    const again = () => { setAskedAt(Date.now()); load() }
+    window.addEventListener('mylist:server', again)
+    return () => window.removeEventListener('mylist:server', again)
+  }, [!!target, load]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Follow it while something is on its way (downloading, or asked for and nothing there yet); paused while hidden.
   const following = status?.state === 'present' && (status.downloading != null || !status.have)
@@ -94,7 +103,7 @@ export default function ServerBlock({ anime, onEpisodes, nextEp = 1 }: { anime: 
   if (!target || status?.state === 'off') return null
 
   // Mirrors rootFor in electron/home-server.ts: anime → anime folder, Tamil (original language 'ta') → Tamil folder.
-  const folder = kind === 'anime' ? target.rootAnime ?? target.root : (anime.original_language === 'ta' ? target.rootTamil : undefined) ?? target.root
+  const folder = film ? target.root : kind === 'anime' ? target.rootAnime ?? target.root : (anime.original_language === 'ta' ? target.rootTamil : undefined) ?? target.root
   /** Send, say what the server answered, and read the status again. */
   const send = async (work: (id: number) => Promise<{ ok: boolean; message: string }>) => {
     const id = anime.id
@@ -108,7 +117,7 @@ export default function ServerBlock({ anime, onEpisodes, nextEp = 1 }: { anime: 
       await load()
     } catch { toast(`Could not reach ${name}`) } finally { setBusy(false) }
   }
-  const series = kind !== 'movie'
+  const series = !film
   const seasons = plan?.ok ? plan.seasons ?? [] : []
   const picked = [...ticked].sort((a, b) => a - b)
   const whole = plan?.ok && plan.wholeOnly === true, canAdd = !series || whole || picked.length > 0
@@ -116,7 +125,7 @@ export default function ServerBlock({ anime, onEpisodes, nextEp = 1 }: { anime: 
   const more = () => send(id => window.api.server.moreSeasons(id, picked))
   const tick = (n: number, on: boolean) => setTicked(t => { const next = new Set(t); if (on) next.add(n); else next.delete(n); return next })
   const live = status?.state === 'present' ? liveLine(status, { unreleased, asked: Date.now() - askedAt < 3 * 60_000 }) : null
-  const playEp = kind === 'movie' ? 1 : status?.episodes?.includes(nextEp) ? nextEp : status?.episodes?.[0] ?? nextEp
+  const playEp = film ? 1 : status?.episodes?.includes(nextEp) ? nextEp : status?.episodes?.[0] ?? nextEp
 
   const space = plan?.ok ? (
     <p className={`text-xs ${plan.space?.low ? 'font-semibold text-status-onhold' : 'text-text-3'}`}>
@@ -178,7 +187,7 @@ export default function ServerBlock({ anime, onEpisodes, nextEp = 1 }: { anime: 
             <span className={`text-sm font-semibold ${live.state === 'ready' ? 'text-status-completed' : live.state === 'downloading' ? 'text-text-1' : 'text-text-2'}`}>{live.text}</span>
             {live.state === 'ready' && (
               <button onClick={() => navigate(`/play/${anime.id}/${playEp}`)} className={`${btn} bg-accent text-white hover:bg-accent-hover`}>
-                ▶ Play{kind === 'movie' ? '' : ` E${playEp}`}
+                ▶ Play{film ? '' : ` E${playEp}`}
               </button>
             )}
           </div>
@@ -198,7 +207,7 @@ export default function ServerBlock({ anime, onEpisodes, nextEp = 1 }: { anime: 
             <p className="text-xs text-text-2">
               Add <span className="font-semibold text-text-1">{displayTitle(anime)}</span> to {name}? Folder <span className="font-mono text-text-1">{folder}</span>, quality <span className="text-text-1">{target.profileName ?? `profile ${target.profile}`}</span>.
               {' '}{unreleased ? `${name} watches for it and downloads it when it is released; you get a notification when it is ready to watch.`
-                : kind === 'movie' ? `${name} starts looking for it straight away.` : whole ? `${name} starts looking for the episodes straight away.` : `${name} starts looking for the seasons ticked below straight away; the others are left alone.`}
+                : film ? `${name} starts looking for it straight away.` : whole ? `${name} starts looking for the episodes straight away.` : `${name} starts looking for the seasons ticked below straight away; the others are left alone.`}
             </p>
             {!plan && <p className="text-xs text-text-3" role="status">Asking {name}…</p>}
             {plan && !plan.ok && <p className="text-xs text-status-dropped" role="alert">{plan.message}</p>}
@@ -243,7 +252,7 @@ export default function ServerBlock({ anime, onEpisodes, nextEp = 1 }: { anime: 
         </div>
       )}
 
-      {panel === 'remove' && <RemovePanel animeId={anime.id} anime={kind === 'anime'} name={name} onClose={() => setPanel(null)} onRemoved={() => { setPanel(null); load() }} />}
+      {panel === 'remove' && <RemovePanel animeId={anime.id} anime={kind === 'anime' && !film} name={name} onClose={() => setPanel(null)} onRemoved={() => { setPanel(null); load() }} />}
     </div>
   )
 }

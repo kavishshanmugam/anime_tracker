@@ -15,6 +15,8 @@ const Home = lazy(() => import('@/pages/Home'))
 const AnimeHome = lazy(() => import('@/pages/AnimeHome'))
 const MediaHome = lazy(() => import('@/pages/MediaHome'))
 const Server = lazy(() => import('@/pages/Server'))
+const MyList = lazy(() => import('@/pages/MyList'))
+const ComingSoon = lazy(() => import('@/pages/ComingSoon'))
 const Library = lazy(() => import('@/pages/Library'))
 const ComingForYou = lazy(() => import('@/pages/ComingForYou'))
 const Calendar = lazy(() => import('@/pages/Calendar'))
@@ -68,6 +70,8 @@ function AppRoutes() {
         <Route path="/anime" element={<Suspense fallback={<LoadingFallback hero />}><AnimeHome /></Suspense>} />
         <Route path="/movies" element={<Suspense fallback={<LoadingFallback />}><MediaHome key="movie" type="movie" /></Suspense>} />
         <Route path="/tv" element={<Suspense fallback={<LoadingFallback />}><MediaHome key="tv" type="tv" /></Suspense>} />
+        <Route path="/my-list" element={<Suspense fallback={<LoadingFallback />}><MyList /></Suspense>} />
+        <Route path="/movies/coming-soon" element={<Suspense fallback={<LoadingFallback />}><ComingSoon /></Suspense>} />
         <Route path="/server" element={<Suspense fallback={<LoadingFallback />}><Server /></Suspense>} />
         <Route path="/library" element={<Suspense fallback={<LoadingFallback />}><Library /></Suspense>} />
         <Route path="/coming-for-you" element={<Suspense fallback={<LoadingFallback />}><ComingForYou /></Suspense>} />
