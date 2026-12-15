@@ -102,8 +102,9 @@ export default function ServerBlock({ anime, onEpisodes, nextEp = 1 }: { anime: 
 
   if (!target || status?.state === 'off') return null
 
-  // Mirrors rootFor in electron/home-server.ts: anime → anime folder, Tamil (original language 'ta') → Tamil folder.
-  const folder = film ? target.root : kind === 'anime' ? target.rootAnime ?? target.root : (anime.original_language === 'ta' ? target.rootTamil : undefined) ?? target.root
+  // The folder the server would use (server:plan); until it answers, mirrors rootFor in electron/home-server.ts: anime →
+  // anime folder, a Tamil movie or show (original language 'ta') → Tamil folder.
+  const folder = (plan?.ok ? plan.folder : null) ?? (kind === 'anime' ? target.rootAnime ?? target.root : (anime.original_language === 'ta' ? target.rootTamil : undefined) ?? target.root)
   /** Send, say what the server answered, and read the status again. */
   const send = async (work: (id: number) => Promise<{ ok: boolean; message: string }>) => {
     const id = anime.id

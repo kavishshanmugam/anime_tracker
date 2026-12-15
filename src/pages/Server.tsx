@@ -106,10 +106,14 @@ export default function Server() {
     const unreleased = row?.airing_status === 'NOT_YET_RELEASED'
     const release = releases[t.animeId]
     const line = !st ? 'Not on the server any more' : `${liveLine(st, { unreleased, asked: false }).text}${unreleased && release ? ` · out ${day(release)}` : ''}`
+    // Dismissed only once the server has taken it off (or does not have it): a failed remove keeps the row, to try again.
     const notInterested = async () => {
-      const r = st ? await window.api.server.remove(t.animeId, 'movie').catch(() => null) : null
+      const now = await window.api.server.status(t.animeId).catch(() => null)
+      const r = now?.state === 'present' ? await window.api.server.remove(t.animeId, 'movie').catch(() => null)
+        : now?.state === 'absent' ? { ok: true, message: '' } : null
+      if (!r?.ok) { toast(`${t.title}: ${r?.message ?? now?.note ?? `could not reach ${t.service === 'radarr' ? 'Radarr' : 'Sonarr'}`} — nothing was changed`); return }
       await window.api.server.dismiss(t.service, t.ref, true)
-      toast(r && !r.ok ? `${t.title}: ${r.message}` : `${t.title} — removed, and it will not be picked again`)
+      toast(`${t.title} — removed, and it will not be picked again`)
       done()
     }
     return (

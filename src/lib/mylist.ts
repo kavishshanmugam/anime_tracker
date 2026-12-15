@@ -6,6 +6,8 @@
 // Removing (the toggle, Drop / On hold / Remove from my lists) stops further downloads and asks: keep or delete what is there.
 import type { AnimeWithEntry, LibraryEntry, MyStatus, ServerStatus, TmdbItem } from '@/types'
 import { serverConfigChanged } from '@/lib/server'
+import { dayKey } from '@/lib/stats'
+import { isSeen, rewatchPatch, takeBefore } from '@/lib/seen'
 
 /** The server was asked something for a title: the title page's home-server box and the badges read again. */
 export const serverChanged = () => { serverConfigChanged(); window.dispatchEvent(new Event('mylist:server')) }
@@ -36,11 +38,15 @@ export async function sendToServer(animeId: number): Promise<string> {
 /**
  * Put a title in My List: Plan to Watch (Watching when it has progress and is not finished), then ask the server.
  * Already in it: only the server is asked (an entry from before 0.9 that is "Not on the server yet" → Get it).
+ * Seen (Completed): a rewatch, as My List → Watched's Rewatch — from the start, so the server gets the first episodes.
  */
-export async function addToMyList(animeId: number, entry: Pick<LibraryEntry, 'my_status' | 'progress'> | null | undefined): Promise<string> {
-  if (!inMyList(entry)) {
+export async function addToMyList(animeId: number, entry: Pick<LibraryEntry, 'my_status' | 'progress' | 'rewatch_count'> | null | undefined): Promise<string> {
+  if (isSeen(entry)) {
+    await takeBefore(animeId)
+    await window.api.db.upsertLibraryEntry({ anime_id: animeId, ...rewatchPatch(entry, dayKey(new Date())) })
+  } else if (!inMyList(entry)) {
     await window.api.db.upsertLibraryEntry({
-      anime_id: animeId, my_status: entry?.progress && entry.my_status !== 'completed' ? 'watching' : 'plan_to_watch',
+      anime_id: animeId, my_status: entry?.progress ? 'watching' : 'plan_to_watch',
       ...(entry ? {} : { progress: 0, source: 'browse' }),
     })
   }

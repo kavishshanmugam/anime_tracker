@@ -131,7 +131,9 @@ export async function runPicks(library: AnimeWithEntry[], now = Date.now()): Pro
     if (!saved.ok) continue
     const r = await window.api.server.request(saved.id, { via: 'pick' })
     if (r.ok) picked.push({ tmdbId: c.item.tmdb_id!, title: c.item.title, at: new Date(now).toISOString() })
-    else if (r.reason !== 'exists') break // the server is not answering or refuses: tried again tomorrow
+    // The server not answering / not set up / its key refused: stop, tried again tomorrow. One title it does not
+    // take (not found, rejected, already there): the next one.
+    else if (r.reason === 'unreachable' || r.reason === 'not-set' || r.reason === 'bad-key') break
   }
   if (picked.length) await window.api.db.setAppState(PICK_LOG, JSON.stringify([...picked, ...log].slice(0, 500)))
   return picked.map(p => p.title)

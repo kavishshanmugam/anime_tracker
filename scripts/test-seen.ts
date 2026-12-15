@@ -2,7 +2,7 @@
 // what was there, Rewatch, the Watched list, and what the home server is told (stubbed window.api: nothing is contacted).
 // Run: npm run test:seen
 import assert from 'node:assert/strict'
-import { rowMatcher, statusChanged } from '../src/lib/mylist'
+import { addToMyList, rowMatcher, statusChanged } from '../src/lib/mylist'
 import { isSeen, markSeenById, rememberBefore, rewatchPatch, seenPatch, takeBefore, undoPatch, undoSeenById, unseenOnly, watchedList } from '../src/lib/seen'
 import type { LibraryEntry } from '../src/types'
 
@@ -156,6 +156,14 @@ const reset = () => { db.clear(); state.clear(); asked.length = 0; events.length
     assert.deepEqual(asked, ['add 20'])
     assert.deepEqual(toasts, ['asked for 20'])
     assert.equal(state.get('seen_before'), '{}', 'a later Undo seen does not bring back the old state')
+  })
+  await test('+ My List on a seen title: a rewatch from the start (progress 0), so the server gets the first episodes', async () => {
+    reset()
+    db.set(21, { my_status: 'completed', progress: 12, finished_at: '2026-01-02', rewatch_count: 0, my_score: null })
+    await rememberBefore(21, { my_status: 'watching', progress: 11 })
+    await addToMyList(21, db.get(21))
+    assert.deepEqual([db.get(21)!.my_status, db.get(21)!.progress, db.get(21)!.rewatch_count, db.get(21)!.finished_at], ['watching', 0, 1, null])
+    assert.deepEqual([asked, state.get('seen_before')], [['add 21'], '{}'])
   })
   // What list:add then does on the server (Radarr: monitored again + MoviesSearch when the file is gone; Sonarr: the
   // next 2 episodes from where you are, i.e. the first 2 after a rewatch) is covered by test-mylist's "added again" cases.

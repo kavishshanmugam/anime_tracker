@@ -81,7 +81,7 @@ test('at most perWeek in any seven days', () => {
 })
 
 // A whole run with window.api stubbed: what is asked of TMDB and Radarr.
-function stub(o: { settings?: object | null; ran?: number; log?: object[]; rejected?: number[]; tracked?: number[]; radarr?: boolean; items?: TmdbItem[]; fail?: boolean }) {
+function stub(o: { settings?: object | null; ran?: number; log?: object[]; rejected?: number[]; tracked?: number[]; radarr?: boolean; items?: TmdbItem[]; fail?: boolean | string }) {
   const state: Record<string, string | null> = {
     picks_settings: o.settings === null ? null : JSON.stringify(o.settings ?? { on: true }),
     [PICK_RAN]: o.ran != null ? String(o.ran) : null, [PICK_LOG]: JSON.stringify(o.log ?? []),
@@ -93,7 +93,7 @@ function stub(o: { settings?: object | null; ran?: number; log?: object[]; rejec
       server: {
         config: async () => ({ radarr: o.radarr === false ? null : { root: '/movies', profile: 1 } }),
         tracked: async () => ({ requests: (o.tracked ?? []).map(ref => ({ service: 'radarr', ref })), rejected: o.rejected ?? [], notify: true }),
-        request: async (id: number, opt: { via?: string }) => { assert.equal(opt.via, 'pick'); calls.requests.push(id); return o.fail ? { ok: false, reason: 'unreachable', message: 'down' } : { ok: true, message: 'added' } },
+        request: async (id: number, opt: { via?: string }) => { assert.equal(opt.via, 'pick'); calls.requests.push(id); return o.fail === true || (o.fail && calls.requests.length === 1) ? { ok: false, reason: o.fail === true ? 'unreachable' : o.fail, message: 'down' } : { ok: true, message: 'added' } },
       },
       tmdb: {
         status: async () => ({ hasKey: true }),
@@ -147,6 +147,13 @@ test('Radarr not answering: stops after the first failure, logs nothing', async 
   assert.deepEqual(await runPicks(lib, NOW), [])
   assert.equal(calls.requests.length, 1)
   assert.deepEqual(JSON.parse(state[PICK_LOG]!), [])
+})
+test('one title Radarr does not find or take: skipped, the next ones are still asked for', async () => {
+  for (const fail of ['not-found', 'rejected']) {
+    const { calls } = stub({ items: good, fail })
+    assert.equal((await runPicks(lib, NOW)).length, 3)
+    assert.equal(calls.requests.length, 4)
+  }
 })
 
 ;(async () => {
