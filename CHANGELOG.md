@@ -9,6 +9,20 @@ Version numbers are `MAJOR.MINOR.PATCH`:
 
 Each version has a git tag `vX.Y.Z`. Newest first.
 
+## 0.10.0 — 2026-12-15
+A new look: the best of the big streaming services, in Home Media's own style.
+
+- **Franchise tiles** under the Home banner (and on Movies): Marvel, Star Wars, Pixar, Disney, DC, Wizarding World,
+  James Bond, Fast & Furious, Studio Ghibli, Rajinikanth, Vijay and the Lokesh Cinematic Universe. Each opens a
+  collection page with everything in it — release order, story order (Marvel, Star Wars, Wizarding World, LCU) or
+  newest; movies or shows — with + My List and server status on every title. Big studios load more as you scroll.
+- **Top 10 movies / shows this week** with big numbers, a full-width banner, cards that grow when you point at them
+  (or select them with the remote), **On server** badges on posters, genre rows and a "Starring …" row for the actor
+  you watch most.
+- Glass top bar that turns solid as you scroll; posters fade in instead of showing blank boxes.
+- New movies and Coming soon on Home / Movies now show Tamil and English films only.
+- Play on a poster appears only when Jellyfin can actually play it; badges update when a download finishes.
+
 ## 0.9.0 — 2026-12-15
 **My List**: add it, and your home server gets it.
 
