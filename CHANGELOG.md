@@ -9,6 +9,42 @@ Version numbers are `MAJOR.MINOR.PATCH`:
 
 Each version has a git tag `vX.Y.Z`. Newest first.
 
+## 0.11.1 — 2026-12-16
+A full review of the app — what it looks like, how it talks to your server, and how it keeps your library safe —
+and fixes for what it found.
+
+**Your library is safer**
+- Backups are checked before they're kept (last 5, plus one a day for a week). A damaged library file is set aside
+  and the newest good backup opened, with a message — instead of starting empty.
+- Saves are written fully to disk before they replace the old file, gathered into one save a second, and retried
+  if Windows (antivirus, indexing) briefly locks the file — the old file is never overwritten half-way.
+- Restoring a backup matches titles properly (it used to be able to attach your history to the wrong title), takes
+  a backup first, and shows the error if the file is wrong.
+- The app's screens can no longer read or write any file on the PC, or change account / key settings, directly;
+  sites get no permissions; the trailer frame is sandboxed. Opening the app twice no longer runs a second copy.
+
+**Home server**
+- Removing a title from My List no longer cancels a request you made with *Get* (shows you had before stay).
+- Deleting a season of a show you're working through stops it downloading again.
+- *Rewatch* gets the first episodes again even when Jellyfin has them marked played; rolling downloads only move
+  forward, and anime stops at the end of the season on your list.
+- When Sonarr / Radarr don't answer, titles say *Server unavailable* (never "not on the server", no *Get*), and the
+  Server tab shows one banner with *Retry*.
+- Automatic picks carry on past a film the server refuses; *Not interested* only hides a pick once it's removed;
+  Tamil films show the Tamil folder; "ready to watch" notifications don't repeat old downloads.
+
+**Looks and flow**
+- Title pages: **▶ Play** / **▶ Resume S01E05** is the main button when it's on your server; *Mark watched* moved
+  into ⋯; one set of buttons instead of five. Movies track status, score, watched date, notes and tags.
+- Home: *Continue watching* and *Ready on your server* come first; franchises are one scrolling row. Shows on a long
+  break stay in *Continue watching*.
+- Top 10 numbers no longer run into titles. Setup is name → TMDB key → home server → anime import, and isn't shown
+  again once skipped. Pages without a TMDB key say what to do.
+- TV mode: Up / Down go to the row directly above / below (the banner's buttons included); the pop-out shows focus;
+  focus returns after search.
+- Settings: TMDB key first, step numbers fixed, old streaming services removed. Calendar loads and says when empty.
+  Consistent words (*Get*, *Seen*), readable dates, no Google Fonts request, sentence-case buttons.
+
 ## 0.11.0 — 2026-12-15
 Mark what you've seen, and Netflix-style previews.
 
