@@ -10,7 +10,7 @@ import { loadProfile } from '@/hooks/useProfile'
 let startPageApplied = false
 
 // Pages with a full-bleed hero banner: the nav floats transparently over it until you scroll.
-const HERO_ROUTES = [/^\/$/, /^\/anime$/, /^\/anime\/[^/]+$/]
+const HERO_ROUTES = [/^\/$/, /^\/anime$/, /^\/anime\/[^/]+$/, /^\/movies$/, /^\/tv$/, /^\/collection\/[^/]+$/]
 
 // Scroll position per history entry, so Back returns exactly where you were.
 const scrollByKey = new Map<string, number>()

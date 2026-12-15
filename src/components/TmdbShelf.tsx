@@ -2,16 +2,21 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Shelf from './Shelf'
 import PosterCard from './PosterCard'
-import { useLibrary } from '@/hooks/useLibrary'
+import { SkeletonText } from './Skeleton'
 import { useMyList } from '@/hooks/useMyList'
-import { MEDIA_LABEL, mediaTypeOf } from '@/lib/media'
+import { MEDIA_LABEL, TMDB_GENRES, mediaTypeOf } from '@/lib/media'
+import { onServerChanged, serverFiles, subscribeLocal } from '@/lib/server'
 import { tmdbPath } from '@/lib/watch'
-import type { TmdbFail, TmdbItem, TmdbList } from '@/types'
+import type { HeroSlide } from './HeroCarousel'
+import type { AnimeWithEntry, TmdbFail, TmdbItem, TmdbList } from '@/types'
 
 // One answer per list for the session, so going back to a tab is instant.
 const cache = new Map<string, TmdbItem[]>()
+const pending = new Map<string, Promise<TmdbList | TmdbFail>>()
 const keyOf = (m: TmdbItem) => `${m.media_type}-${m.tmdb_id}`
 const when = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+const GENRE = new Map([...TMDB_GENRES.movie, ...TMDB_GENRES.tv])
+export const CARD_W = 'w-[170px] shrink-0 lg:w-[190px]'
 
 /** The title page of a TMDB list entry (saved row or not yet saved). */
 export const openTmdb = (navigate: (to: string) => void, m: TmdbItem) => navigate(m.id ? `/anime/${m.id}` : tmdbPath(m.media_type as 'movie' | 'tv', m.tmdb_id!))
@@ -25,46 +30,119 @@ export async function saveTmdb(m: Pick<TmdbItem, 'media_type' | 'tmdb_id'>): Pro
 /** A TMDB list entry as My List matches it. */
 export const tmdbMatch = (m: TmdbItem) => ({ id: m.id || null, type: m.media_type, tmdbId: m.tmdb_id })
 
-/**
- * A row of movies / TV shows from one TMDB list. Renders nothing when the list is empty or cannot be had (no key: the
- * page says so once). Each card has the My List toggle (adding asks the home server for it). `upcoming`: each movie
- * shows its release date and a "+ My List" button under it = get it when it's out (Radarr downloads it on release).
- */
-export default function TmdbShelf({ title, subtitle, list, cacheKey, viewAll, upcoming, skip }: {
-  title: string; subtitle?: string; list: () => Promise<TmdbList | TmdbFail>; cacheKey: string; viewAll?: string; upcoming?: boolean
-  /** Leave these out (e.g. titles already finished). */
-  skip?: (m: TmdbItem) => boolean
-}) {
-  const navigate = useNavigate()
-  const { entries } = useLibrary()
-  const myList = useMyList()
-  const [items, setItems] = useState<TmdbItem[]>(cache.get(cacheKey) ?? [])
-
+/** A TMDB list, asked once per session per `cacheKey` (rows and heroes share it). null while loading, [] when it cannot be had. */
+export function useTmdbList(cacheKey: string, list: () => Promise<TmdbList | TmdbFail>): TmdbItem[] | null {
+  const [items, setItems] = useState<TmdbItem[] | null>(cache.get(cacheKey) ?? null)
   useEffect(() => {
     if (cache.has(cacheKey)) { setItems(cache.get(cacheKey)!); return }
     let alive = true
-    list().then(r => { if (r.ok) { cache.set(cacheKey, r.items); if (alive) setItems(r.items) } }).catch(() => {})
+    setItems(null)
+    let p = pending.get(cacheKey) // a hero and a row asking for the same list at once: one request
+    if (!p) { p = list().finally(() => pending.delete(cacheKey)); pending.set(cacheKey, p) }
+    p.then(r => { if (r.ok) cache.set(cacheKey, r.items); if (alive) setItems(r.ok ? r.items : []) }).catch(() => { if (alive) setItems([]) })
     return () => { alive = false }
   }, [cacheKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  return items
+}
 
-  const mine = useMemo(() => new Set(entries.filter(e => e.tmdb_id).map(e => `${e.media_type}-${e.tmdb_id}`)), [entries])
+/** Whether a movie / show (by TMDB id) has a file on the home server; false while unknown or without a server. */
+/** `.play`: Jellyfin is set up, so Play may be offered for what is on the server (Radarr alone: the mark only, no Play). */
+export function useOnServer(): ((type: string | null | undefined, tmdbId: number | null | undefined) => boolean) & { play: boolean } {
+  const [files, setFiles] = useState<Awaited<ReturnType<typeof serverFiles>> | null>(null)
+  // Asked again when the servers change in Settings (serverConfigChanged tells subscribeLocal's listeners) and when the
+  // main process says the server changed (a download finished, Jellyfin imported): onServerChanged drops the remembered answer first.
+  useEffect(() => {
+    // Only the latest ask's answer is used (an older one finishing late must not overwrite it); none after unmount.
+    let latest = 0, live = true
+    const ask = () => { const n = ++latest; serverFiles().then(f => { if (live && n === latest) setFiles(f) }) }
+    ask()
+    const off = subscribeLocal(ask), off2 = onServerChanged(ask)
+    return () => { live = false; off(); off2() }
+  }, [])
+  const has = (type: string | null | undefined, id: number | null | undefined) => !!id && (type === 'movie' ? !!files?.movie.has(id) : type === 'tv' ? !!files?.tv.has(id) : false)
+  return Object.assign(has, { play: !!files?.play })
+}
 
-  const shown = items.filter(m => !skip?.(m))
+/** "Movie · 2024 · ★ 81% · Action · Drama" */
+const metaOf = (m: TmdbItem) => [MEDIA_LABEL[mediaTypeOf(m)], m.season_year ? String(m.season_year) : '', m.mean_score ? `★ ${m.mean_score}%` : '',
+  ...(m.genre_ids ?? []).map(g => GENRE.get(g) ?? '').filter(Boolean).slice(0, 2)]
+
+/** Play straight from the server: a movie from the start, a show at the next episode of your list (its title page if it cannot be saved). */
+async function playTmdb(navigate: (to: string) => void, m: TmdbItem, row: AnimeWithEntry | undefined) {
+  try { const id = row?.id ?? await saveTmdb(m); navigate(`/play/${id}/${m.media_type === 'movie' ? 1 : (row?.entry?.progress ?? 0) + 1}`) } catch { openTmdb(navigate, m) }
+}
+
+/** Hero slides from a TMDB list (titles with a backdrop): Play when the file is on the server, + My List, More info. */
+export function useTmdbSlides(items: TmdbItem[] | null, tag: string, skip?: (m: TmdbItem) => boolean, max = 6): HeroSlide[] {
+  const navigate = useNavigate()
+  const myList = useMyList()
+  const onServer = useOnServer()
+  return (items ?? []).filter(m => m.banner_url && !skip?.(m)).slice(0, max).map(m => {
+    const row = myList.rowOf(tmdbMatch(m)), here = onServer(m.media_type, m.tmdb_id)
+    return {
+      key: `t${m.media_type}${m.tmdb_id}`, title: m.title, banner: m.banner_url, cover: m.cover_url, synopsis: m.synopsis, meta: metaOf(m),
+      ...(here && onServer.play ? { primaryLabel: 'Play', onPrimary: () => { playTmdb(navigate, m, row) } } : {}),
+      onDetails: () => openTmdb(navigate, m), ...myList.cardProps(tmdbMatch(m), () => saveTmdb(m)),
+      tag: <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-bold uppercase tracking-wider text-white ring-1 ring-white/20 backdrop-blur-md">{here ? 'On your server' : tag}</span>,
+    }
+  })
+}
+
+/** One TMDB title as a poster: + My List, the server mark, and Play when the file is on the server. */
+export function TmdbCard({ m, onServer, upcoming, width = CARD_W }: { m: TmdbItem; onServer: boolean; upcoming?: boolean; width?: string }) {
+  const navigate = useNavigate()
+  const myList = useMyList()
+  const row = myList.rowOf(tmdbMatch(m))
+  const canPlay = useOnServer().play // same remembered answer for every card
+  return (
+    <div className={width}>
+      <PosterCard
+        title={m.title} cover={m.cover_url} backdrop={m.banner_url} synopsis={m.synopsis} onServer={onServer} meta={metaOf(m)}
+        subtitle={upcoming && m.release_date ? `Out ${when(m.release_date)}` : myList.listed(tmdbMatch(m)) ? <span className="text-accent">In My List</span> : row ? <span className="text-accent">In your lists</span> : m.season_year ?? undefined}
+        onClick={() => openTmdb(navigate, m)} onPlay={onServer && canPlay ? () => { playTmdb(navigate, m, row) } : undefined}
+        {...myList.cardProps(tmdbMatch(m), () => saveTmdb(m))}
+      />
+      {upcoming && m.media_type === 'movie' && <UpcomingButton m={m} />}
+    </div>
+  )
+}
+
+/** Placeholder posters while a row loads. */
+export function SkeletonRow({ n = 7, width = CARD_W }: { n?: number; width?: string }) {
+  return <>{Array.from({ length: n }, (_, i) => (
+    <div key={i} className={`${width} space-y-2`} aria-hidden="true">
+      <div className="skeleton-shimmer aspect-[2/3] rounded-[10px] bg-bg-2" />
+      <SkeletonText width="75%" height="0.8rem" />
+    </div>
+  ))}</>
+}
+
+/**
+ * A row of movies / TV shows from one TMDB list: skeleton posters while it loads, nothing when the list is empty or
+ * cannot be had (no key: the page says so once). Each card has the My List toggle (adding asks the home server for
+ * it) and the server mark. `upcoming`: each movie shows its release date and a "+ My List" button under it = get it
+ * when it's out (Radarr downloads it on release). `top10`: the first ten, each with its big rank number beside it.
+ */
+export default function TmdbShelf({ title, subtitle, list, cacheKey, viewAll, upcoming, skip, top10 }: {
+  title: string; subtitle?: string; list: () => Promise<TmdbList | TmdbFail>; cacheKey: string; viewAll?: string; upcoming?: boolean
+  /** Leave these out (e.g. titles already finished). */
+  skip?: (m: TmdbItem) => boolean
+  top10?: boolean
+}) {
+  const items = useTmdbList(cacheKey, list)
+  const onServer = useOnServer()
+  const shown = useMemo(() => (items ?? []).filter(m => !skip?.(m)).slice(0, top10 ? 10 : undefined), [items, top10]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (items === null) return <Shelf title={title} subtitle={subtitle}><SkeletonRow /></Shelf>
   if (!shown.length) return null
   return (
     <Shelf title={title} subtitle={subtitle} viewAll={viewAll}>
-      {shown.map(m => (
-        <div key={keyOf(m)} className="w-[170px] shrink-0 lg:w-[190px]">
-          <PosterCard
-            title={m.title} cover={m.cover_url} synopsis={m.synopsis}
-            meta={[MEDIA_LABEL[mediaTypeOf(m)], m.season_year ? String(m.season_year) : '', m.mean_score ? `★ ${m.mean_score}%` : '']}
-            subtitle={upcoming && m.release_date ? `Out ${when(m.release_date)}` : myList.listed(tmdbMatch(m)) ? <span className="text-accent">In My List</span> : mine.has(keyOf(m)) ? <span className="text-accent">In your lists</span> : m.season_year ?? undefined}
-            onClick={() => openTmdb(navigate, m)}
-            {...myList.cardProps(tmdbMatch(m), () => saveTmdb(m))}
-          />
-          {upcoming && m.media_type === 'movie' && <UpcomingButton m={m} />}
+      {shown.map((m, i) => top10 ? (
+        // The rank sits behind the poster's left edge, outlined, as on the big streaming services' charts.
+        <div key={keyOf(m)} className="flex shrink-0 items-end">
+          <span aria-hidden="true" className="-mr-5 select-none font-display text-[8.5rem] font-black leading-[0.8] tracking-tighter text-bg-0 [-webkit-text-stroke:3px_rgb(var(--text-3))] [paint-order:stroke]">{i + 1}</span>
+          <TmdbCard m={m} onServer={onServer(m.media_type, m.tmdb_id)} width="relative w-[140px] shrink-0 lg:w-[155px]" />
         </div>
-      ))}
+      ) : <TmdbCard key={keyOf(m)} m={m} onServer={onServer(m.media_type, m.tmdb_id)} upcoming={upcoming} />)}
     </Shelf>
   )
 }

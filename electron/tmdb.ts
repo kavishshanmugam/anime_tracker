@@ -183,8 +183,35 @@ export const BROWSE_KINDS: BrowseKind[] = ['trending', 'popular', 'new', 'upcomi
 export type ListRow = TmdbRow & { release_date: string | null; votes: number | null; genre_ids: number[] }
 export const listExtras = (raw: any) => ({
   release_date: day(raw?.release_date ?? raw?.first_air_date), votes: int(raw?.vote_count, 0, 100_000_000),
-  genre_ids: (Array.isArray(raw?.genre_ids) ? raw.genre_ids.slice(0, 12) : []).filter((g: unknown) => !!int(g, 1, 100_000)),
+  // A list entry has genre_ids; a full title (/movie/{id}, a franchise's `ids`) has genres [{ id, name }].
+  genre_ids: (Array.isArray(raw?.genre_ids) ? raw.genre_ids : Array.isArray(raw?.genres) ? raw.genres.map((g: any) => g?.id) : []).slice(0, 12).filter((g: unknown) => !!int(g, 1, 100_000)),
 })
+
+/** One source of a franchise (src/lib/collections.ts); ids as given there ("movie:11" for `ids`). */
+export type CollectionSource = { kind: 'company' | 'collection' | 'keyword' | 'cast'; ids: number[] } | { kind: 'ids'; ids: string[] }
+const TITLE_KEY = /^(movie|tv):(\d{1,10})$/
+/** A collection page's order as TMDB /discover is asked for it (story order uses popularity; the page orders what it has). */
+export type CollectionOrder = 'release' | 'newest' | 'popular'
+export const COLLECTION_ORDERS: CollectionOrder[] = ['release', 'newest', 'popular']
+// TMDB genres of shows that are not acting: talk, news, reality.
+const NOT_ACTING = new Set([10767, 10763, 10764])
+/**
+ * An actor's credit that is a role of theirs: not playing themselves, not a cameo or special appearance, not a talk /
+ * news / reality show. ponytail: by the character text TMDB has; an uncredited bit part with a name still counts.
+ */
+export const actedIn = (c: any): boolean => !!c && (c.media_type === 'movie' || c.media_type === 'tv')
+  && !/\b(him|her|them)?self\b|cameo|special appearance/i.test(typeof c.character === 'string' ? c.character : '')
+  && !(Array.isArray(c.genre_ids) && c.genre_ids.some((g: unknown) => NOT_ACTING.has(g as number)))
+/** What the renderer sends, checked: known kinds, positive ids, at most 10 sources and 100 ids each. Anything else is dropped. */
+export function checkSources(raw: unknown): CollectionSource[] {
+  return (Array.isArray(raw) ? raw.slice(0, 10) : []).flatMap((s: any): CollectionSource[] => {
+    const ids = Array.isArray(s?.ids) ? s.ids.slice(0, 100) : []
+    if (s?.kind === 'ids') { const k = ids.filter((x: unknown) => typeof x === 'string' && TITLE_KEY.test(x)); return k.length ? [{ kind: 'ids', ids: k }] : [] }
+    if (!['company', 'collection', 'keyword', 'cast'].includes(s?.kind)) return []
+    const n = ids.filter((x: unknown) => !!int(x, 1, MAX_ID))
+    return n.length ? [{ kind: s.kind, ids: n }] : []
+  })
+}
 
 /** /tv/{id}/season/{n} → that season's episodes in order (one per episode number). */
 export function mapSeason(raw: any, season: number): SeasonData {
@@ -266,9 +293,9 @@ export function createTmdb(deps: { fetch: FetchLike; key: () => string | null; n
     return data
   }
 
-  const list = (data: any, type?: TmdbType) => {
+  const list = (data: any, type?: TmdbType, max = 40) => {
     if (!Array.isArray(data.results)) throw new TmdbError('bad-response', 'TMDB sent an answer Home Media does not understand')
-    const items = (data.results as any[]).slice(0, 40).flatMap((r): ListRow[] => { const row = mapListItem(r, type); return row ? [{ ...row, ...listExtras(r) }] : [] })
+    const items = (data.results as any[]).slice(0, max).flatMap((r): ListRow[] => { const row = mapListItem(r, type); return row ? [{ ...row, ...listExtras(r) }] : [] })
     return { items, hasNext: (int(data.page, 1, 500) ?? 1) < Math.min(int(data.total_pages, 0, 1_000_000) ?? 0, 500) }
   }
   const plus = (today: string, n: number) => { const [y, m, d] = today.split('-').map(Number); return localDay(new Date(y, m - 1, d + n)) }
@@ -310,6 +337,84 @@ export function createTmdb(deps: { fetch: FetchLike; key: () => string | null; n
       const dated: Record<string, string> = kind === 'new' ? { region: 'IN', with_release_type: '3|2|4', 'release_date.gte': p(-60), 'release_date.lte': today }
         : kind === 'upcoming' ? { region: 'IN', with_release_type: '3|2', 'release_date.gte': p(1), 'release_date.lte': p(180) } : {}
       return list(await get('/discover/movie', { ...common, ...dated }), 'movie')
+    },
+    /**
+     * One page of a franchise's titles: every source merged, each title once (the first source that has it wins, so
+     * `ids` listed first keep their full data). Complete sources come whole on page 1: `ids` (a title TMDB no longer
+     * has is left out), collections, and an actor's own acting credits (combined_credits, cast only: no appearances
+     * as themselves, cameos or talk / news / reality shows). Companies and keywords are TMDB /discover lists, page
+     * `page` of each (20 a page), in the order asked for (`sort`: release = oldest first, newest, popular), only movies
+     * or only shows when `only` says so; companies leave out titles with fewer than 20 (movies) / 10 (shows) votes,
+     * TMDB's stubs (featurettes, placeholders). `hasNext`: a discover list has more pages. `total`: titles in the
+     * whole franchise by type (TMDB's total_results plus the complete sources, less what page 1 shows they share).
+     * ponytail: total can overcount titles a complete source shares with a discover page after page 1 (no franchise here does).
+     */
+    collection: async (sources: CollectionSource[], page = 1, sort: CollectionOrder = 'popular', only: TmdbType | '' = '') => {
+      const out = new Map<string, ListRow>()
+      const add = (rows: ListRow[]) => { for (const r of rows) { const k = `${r.media_type}:${r.tmdb_id}`; if (!out.has(k)) out.set(k, r) } }
+      const want = (t: string) => !only || only === t
+      const total = { movie: 0, tv: 0 }
+      let hasNext = false
+      const discover: { type: TmdbType; params: Record<string, string | number> }[] = []
+      for (const s of sources) {
+        if (s.kind === 'company' || s.kind === 'keyword') {
+          const by = { [s.kind === 'company' ? 'with_companies' : 'with_keywords']: s.ids.join('|') }
+          for (const type of ['movie', 'tv'] as TmdbType[]) if (want(type)) discover.push({ type, params: {
+            ...by, include_adult: 'false', 'vote_count.gte': s.kind === 'keyword' ? 0 : type === 'movie' ? 20 : 10,
+            sort_by: sort === 'popular' ? 'popularity.desc' : `${type === 'movie' ? 'primary_release_date' : 'first_air_date'}.${sort === 'release' ? 'asc' : 'desc'}`,
+          } })
+          continue
+        }
+        if (page > 1) continue
+        if (s.kind === 'ids') {
+          for (let i = 0; i < s.ids.length; i += 8) {
+            const got = await Promise.all(s.ids.slice(i, i + 8).map(async k => {
+              const [, type, id] = TITLE_KEY.exec(k)!
+              try { const raw = await get(`/${type}/${id}`); const row = mapListItem(raw, type as TmdbType); return row ? [{ ...row, ...listExtras(raw) }] : [] }
+              catch (e) { if (e instanceof TmdbError && e.reason === 'not-found') return []; throw e }
+            }))
+            add(got.flat())
+          }
+        } else if (s.kind === 'collection') {
+          for (const id of s.ids) add(list({ results: (await get(`/collection/${id}`)).parts }, 'movie', 500).items)
+        } else {
+          for (const id of s.ids) {
+            const cast = (await get(`/person/${id}/combined_credits`)).cast
+            if (!Array.isArray(cast)) throw new TmdbError('bad-response', 'TMDB sent an answer Home Media does not understand')
+            add(list({ results: cast.filter(actedIn) }, undefined, 2000).items)
+          }
+        }
+      }
+      const complete = [...out.keys()]
+      for (const d of discover) {
+        const path = `/discover/${d.type}`, first = await get(path, { ...d.params, page: 1 })
+        const pages = Math.min(int(first.total_pages, 0, 1_000_000) ?? 0, 500)
+        const onFirst = list(first, d.type).items
+        // Page 1 is always read (cached): its totals, and which complete-source titles it repeats.
+        total[d.type] += (int(first.total_results, 0, 100_000_000) ?? 0) - onFirst.filter(r => complete.includes(`${r.media_type}:${r.tmdb_id}`)).length
+        if (page <= pages) add(page === 1 ? onFirst : list(await get(path, { ...d.params, page }), d.type).items)
+        if (page < pages) hasNext = true
+      }
+      for (const k of complete) total[k.startsWith('movie') ? 'movie' : 'tv']++
+      return { items: [...out.values()].filter(r => want(r.media_type)), hasNext, total: { movie: want('movie') ? total.movie : 0, tv: want('tv') ? total.tv : 0 } }
+    },
+    /**
+     * "Starring …": the actor who is in the most of these titles (each title's top 8 billed cast; at least 2 titles),
+     * and their most popular movies. null when no one is in two of them.
+     */
+    starring: async (titles: { type: TmdbType; id: number }[]) => {
+      const count = new Map<number, { name: string; n: number }>()
+      for (let i = 0; i < titles.length; i += 8) {
+        const credits = await Promise.all(titles.slice(i, i + 8).map(t => get(`/${t.type}/${t.id}/credits`).catch(() => null)))
+        for (const c of credits) for (const p of Array.isArray(c?.cast) ? c.cast.slice(0, 8) : []) {
+          const id = int(p?.id, 1, MAX_ID), name = text(p?.name, 200)
+          if (id && name) count.set(id, { name, n: (count.get(id)?.n ?? 0) + 1 })
+        }
+      }
+      const top = [...count.entries()].sort((a, b) => b[1].n - a[1].n)[0]
+      if (!top || top[1].n < 2) return null
+      const r = list(await get('/discover/movie', { with_cast: top[0], sort_by: 'popularity.desc', include_adult: 'false', page: 1 }), 'movie')
+      return { person: { id: top[0], name: top[1].name }, items: r.items }
     },
     movie: async (id: number) => {
       const m = mapMovie(await get(`/movie/${id}`, { append_to_response: 'release_dates' }))
@@ -477,6 +582,17 @@ export function registerTmdbHandlers() {
   ipcMain.handle('tmdb:tamil', async (_e, kind: unknown, page: unknown) => {
     if (!TAMIL_LISTS.includes(kind as TamilList)) return { ok: false as const, reason: 'not-found' as TmdbFailure, message: 'No such list' }
     try { const r = await api.tamil(kind as TamilList, page as number); return { ok: true as const, items: r.items.map(item), hasNext: r.hasNext } } catch (e) { return fail(e) }
+  })
+  ipcMain.handle('tmdb:collection', async (_e, sources: unknown, page: unknown, sort: unknown, only: unknown) => {
+    try {
+      const r = await api.collection(checkSources(sources), page1(page), COLLECTION_ORDERS.includes(sort as CollectionOrder) ? sort as CollectionOrder : 'popular', typeOf(only))
+      return { ok: true as const, items: r.items.map(item), hasNext: r.hasNext, total: r.total }
+    } catch (e) { return fail(e) }
+  })
+  // Up to 20 finished titles of the library → the actor in most of them and their movies (null: no one stands out).
+  ipcMain.handle('tmdb:starring', async (_e, titles: unknown) => {
+    const t = (Array.isArray(titles) ? titles.slice(0, 20) : []).flatMap((x: any) => { const type = typeOf(x?.type), id = int(x?.id, 1, MAX_ID); return type && id ? [{ type, id }] : [] })
+    try { const r = t.length ? await api.starring(t) : null; return r ? { ok: true as const, person: r.person, items: r.items.map(item), hasNext: false } : { ok: true as const, person: null, items: [], hasNext: false } } catch (e) { return fail(e) }
   })
   ipcMain.handle('tmdb:ensure', async (_e, type: unknown, id: unknown) => {
     const t = typeOf(type), n = int(id, 1, MAX_ID)

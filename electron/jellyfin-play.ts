@@ -370,6 +370,18 @@ export function registerPlayHandlers(ctx: ServerContext, deps: { handle: (channe
   // Everything the player needs for one episode. `seek`: start the stream there (a converted stream cannot be
   // seeked in, it is asked for again from the new position). `audio`: another audio track, which the server has to
   // put into the stream (so never the file as it is). `convert`: the file as it is did not play — ask for a converted stream.
+  // TMDB ids of what has a file on the server, for the "On your server" badge on any poster (saved in the library or
+  // not): Jellyfin's movies and shows, and Radarr's movies with a file. Empty lists when neither is set up or answers.
+  // ponytail: Sonarr is not asked (it knows shows by TheTVDB id); a show counts once Jellyfin has it.
+  deps.handle('play:onServer', async (): Promise<{ movie: number[]; tv: number[] }> => {
+    const movie = new Set<number>(), tv = new Set<number>(), cfg = loadConfig()
+    if (cfg.jellyfin) try {
+      const user = await userOf()
+      if (user) { const lib = await library(user); for (const k of lib.movies.keys()) movie.add(k); for (const k of lib.tmdb.keys()) tv.add(k) }
+    } catch { /* not answering: nothing from it */ }
+    if (cfg.radarr) try { for (const m of (await api.movies()).values()) if (m.hasFile) movie.add(m.tmdbId) } catch { /* same */ }
+    return { movie: [...movie], tv: [...tv] }
+  })
   deps.handle('play:open', async (_e, id: unknown, episodeIn: unknown, o: any) => {
     const row = rowOf(id), episode = int(episodeIn, 1, 100_000), base = address()
     if (!row || !episode) return no('error', 'No such title')

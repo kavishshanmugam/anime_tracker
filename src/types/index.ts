@@ -489,6 +489,14 @@ export interface ElectronAPI {
     related: (type: 'movie' | 'tv', tmdbId: number, which?: 'recommendations' | 'similar') => Promise<TmdbList | TmdbFail>
     /** Tamil lists: popular movies, new releases in India (last 60 days), upcoming in India, popular TV. */
     tamil: (kind: 'popular' | 'new' | 'upcoming' | 'tv', page?: number) => Promise<TmdbList | TmdbFail>
+    /**
+     * One page of a franchise's titles (src/lib/collections.ts sources), merged, each once. Page 1 has the complete
+     * sources whole; later pages only more of the company / keyword lists. `total` (page 1): titles by type in the franchise.
+     */
+    collection: (sources: import('@/lib/collections').CollectionSource[], page?: number, sort?: 'release' | 'newest' | 'popular', only?: '' | 'movie' | 'tv') =>
+      Promise<(TmdbList & { total?: { movie: number; tv: number } }) | TmdbFail>
+    /** The actor in most of these (finished) titles and their popular movies; person null when no one is in two. */
+    starring: (titles: { type: 'movie' | 'tv'; id: number }[]) => Promise<(TmdbList & { person: { id: number; name: string } | null }) | TmdbFail>
     /** Local row id for a TMDB title: the saved row, or fetched and saved now. */
     ensure: (type: 'movie' | 'tv', tmdbId: number) => Promise<{ ok: true; id: number } | TmdbFail>
     /** Episodes of a saved TV show (local row id) in watch order; [] for anything else. */
@@ -546,6 +554,8 @@ export interface ElectronAPI {
     setUser: (userId: string) => Promise<ServerConfigView>
     /** Which of these rows are in the Jellyfin library. {} when Jellyfin is not set up, has no user chosen or does not answer. */
     available: (animeIds: number[]) => Promise<Record<number, true>>
+    /** TMDB ids with a file on the server (Jellyfin movies and shows, Radarr movies with a file): the "On your server" badge. */
+    onServer: () => Promise<{ movie: number[]; tv: number[] }>
     /** `resume`: Home Media's saved position · `seek`: start there instead · `itemId`: the copy that is playing (a stream being replaced stays with it) · `audio` + `sourceId`: switch the audio track · `convert`: never the file as it is. */
     open: (animeId: number, episode: number, options?: { resume?: { t: number; d: number } | null; seek?: number; itemId?: string; audio?: number; sourceId?: string; convert?: boolean; caps?: PlayCaps }) => Promise<PlayInfo | PlayFail>
     report: (kind: 'start' | 'progress' | 'stop', report: { itemId: string; sourceId: string; playSessionId: string | null; position: number; paused: boolean; mode: 'direct' | 'transcode'; watched?: boolean }) => Promise<boolean>

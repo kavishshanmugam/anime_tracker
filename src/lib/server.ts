@@ -5,7 +5,7 @@ import type { PlayCaps, ServerConfigView, ServerFolderSpace, ServerQueueItem, Se
 let config: Promise<ServerConfigView | null> | null = null
 /** The saved servers (asked once; Settings calls serverConfigChanged after saving). null = none / not available. */
 export const serverConfig = (): Promise<ServerConfigView | null> => config ??= Promise.resolve(window.api?.server.config()).then(c => c ?? null, () => null)
-export const serverConfigChanged = () => { config = null; batch = null; asked.clear(); local = new Set(); listeners.forEach(l => l()) }
+export const serverConfigChanged = () => { config = null; batch = null; files = null; asked.clear(); local = new Set(); listeners.forEach(l => l()) }
 
 // Which rows can be played from the user's own Jellyfin (window.api.play). Filled by one batch request per list of
 // rows; read synchronously by watchPath. Empty while unknown, so everything behaves as without a server until told.
@@ -31,6 +31,17 @@ export async function checkLocal(ids: number[], force = false): Promise<void> {
   if (next.size !== local.size || [...next].some(id => !local.has(id))) { local = next; listeners.forEach(l => l()) }
 }
 
+/** `play`: Jellyfin is set up, so a title with a file can be played in the app (Radarr alone only shows the mark). */
+type Files = { movie: Set<number>; tv: Set<number>; play: boolean }
+let files: { at: number; data: Promise<Files> } | null = null
+/** TMDB ids with a file on the server ("On your server" on any poster): one request, remembered for a minute. Empty without Jellyfin / Radarr. Never rejects. */
+export function serverFiles(): Promise<Files> {
+  if (!files || Date.now() - files.at > 60_000) files = { at: Date.now(), data: serverConfig()
+    .then(async c => ({ ...(c?.jellyfin || c?.radarr ? await window.api.play.onServer() : { movie: [], tv: [] }), play: !!c?.jellyfin }))
+    .then(r => ({ movie: new Set(r.movie), tv: new Set(r.tv), play: r.play }), () => ({ movie: new Set<number>(), tv: new Set<number>(), play: false })) }
+  return files.data
+}
+
 let batch: { at: number; ids: string; data: Promise<Record<number, ServerStatus>> } | null = null
 /**
  * Server status for many library rows, for My List's badges: one request, remembered for a minute. Without Sonarr or
@@ -45,7 +56,7 @@ export async function serverStatuses(ids: number[]): Promise<Record<number, Serv
 }
 
 /** Runs `cb` when the main process has matched more titles with the server; the remembered batch is dropped first. Returns the unsubscribe. */
-export const onServerChanged = (cb: () => void): (() => void) => window.api?.server.onChanged(() => { batch = null; cb() }) ?? (() => {})
+export const onServerChanged = (cb: () => void): (() => void) => window.api?.server.onChanged(() => { batch = null; files = null; cb() }) ?? (() => {})
 
 /** Badge text for a title's server status ('' = nothing to show). */
 export function serverLabel(s: ServerStatus | null | undefined): string {

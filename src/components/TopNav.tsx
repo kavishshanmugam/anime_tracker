@@ -131,7 +131,8 @@ export default function TopNav({ overlay = false }: { overlay?: boolean }) {
       <header
         data-theme={overlay ? 'dark' : undefined /* floating over the hero art */}
         className={`sticky top-0 z-40 flex h-[60px] shrink-0 items-stretch px-4 lg:px-8 transition-colors duration-300 ${
-          overlay ? 'bg-gradient-to-b from-black/70 to-transparent' : 'bg-bg-1 border-b border-border shadow-[0_2px_12px_rgba(0,0,0,.35)]'
+          // Over a hero: clear, with a soft shade for the links. Scrolled (or a page without a hero): frosted glass, nearly solid.
+          overlay ? 'bg-gradient-to-b from-black/70 via-black/25 to-transparent' : 'bg-bg-1/85 backdrop-blur-xl backdrop-saturate-150 border-b border-border/60 shadow-[0_2px_18px_rgba(0,0,0,.3)]'
         }`}
       >
         {/* Logo */}

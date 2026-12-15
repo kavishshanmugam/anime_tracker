@@ -1,15 +1,19 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { DubStatus } from '@/lib/dubs'
 
 export interface PosterCardProps {
   title: string
   cover: string | null
+  /** Wide artwork shown across the top of the expanded card (hover / focus). */
+  backdrop?: string | null
   /** Small line under the title, e.g. "Sub | Dub" or "Ep 5/12". */
   subtitle?: ReactNode
   /** Shown on hover. */
   synopsis?: string | null
   meta?: string[]
   badge?: ReactNode
+  /** A file of it is on the home server: the "On your server" mark. */
+  onServer?: boolean
   accent?: string | null
   /** 0..1 progress bar along the poster bottom. */
   progress?: number
@@ -25,23 +29,40 @@ export interface PosterCardProps {
 }
 
 const strip = (s: string) => s.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+/** TMDB backdrops come at w1280; the card needs far less. */
+const small = (url: string) => url.replace('/t/p/w1280/', '/t/p/w780/')
+/** The poster arrived: fade it in and stop the shimmer behind it. */
+const shown = (e: { currentTarget: HTMLImageElement }) => { e.currentTarget.classList.remove('opacity-0'); e.currentTarget.parentElement?.classList.remove('skeleton-shimmer') }
 
-/** Crunchyroll-style poster: 2:3 art, details revealed on hover. */
+/**
+ * Poster card: 2:3 art that fades in over a shimmer, and on hover / focus lifts and expands into the details (backdrop,
+ * title, year · rating · genres, synopsis, Play and + My List). TV mode's focus is the same state as hover.
+ */
 export default function PosterCard({
-  title, cover, subtitle, synopsis, meta, badge, accent, progress, onClick, onPlay, onBookmark, bookmarked, bookmarkBusy, width, dub,
+  title, cover, backdrop, subtitle, synopsis, meta, badge, onServer, accent, progress, onClick, onPlay, onBookmark, bookmarked, bookmarkBusy, width, dub,
 }: PosterCardProps) {
+  // The backdrop is only fetched once the card is opened up (a row of 20 would otherwise load 20 large pictures).
+  const [peek, setPeek] = useState(false)
+  const open = () => setPeek(true)
   return (
     // Focusable (Tab, or TV mode's arrows) and opened with Enter like a link; focus shows the same details as hover.
     <div className={`group/card relative shrink-0 cursor-pointer focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${width ?? 'w-full'}`}
       onClick={onClick} tabIndex={onClick ? 0 : undefined} role={onClick ? 'link' : undefined} aria-label={onClick ? title : undefined}
+      onMouseEnter={open} onFocus={open}
       onKeyDown={onClick ? e => { if (e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); onClick() } } : undefined}>
-      <div data-theme="dark" className="relative aspect-[2/3] overflow-hidden rounded-[6px] bg-bg-2">
+      <div data-theme="dark" className="skeleton-shimmer relative aspect-[2/3] overflow-hidden rounded-[10px] bg-bg-2 shadow-[0_4px_14px_rgba(0,0,0,.25)] ring-1 ring-white/5 transition-[transform,box-shadow] duration-300 ease-out group-hover/card:z-10 group-hover/card:-translate-y-1 group-hover/card:scale-[1.04] group-hover/card:shadow-[0_14px_34px_rgba(0,0,0,.55)] group-hover/card:ring-accent/60 group-focus-visible/card:-translate-y-1 group-focus-visible/card:scale-[1.04] group-focus-visible/card:ring-accent/60">
         {cover ? (
-          <img src={cover} alt={title} loading="lazy" className="h-full w-full object-cover transition-transform duration-300 group-hover/card:scale-105" />
+          <img src={cover} alt={title} loading="lazy" onLoad={shown} onError={shown}
+            className="h-full w-full object-cover opacity-0 transition-opacity duration-500" />
         ) : (
-          <div className="flex h-full items-center justify-center p-3 text-center text-sm text-text-3">{title}</div>
+          <div className="flex h-full items-center justify-center bg-gradient-to-br from-bg-2 to-bg-1 p-3 text-center text-sm text-text-3">{title}</div>
         )}
         {badge && <div className="absolute left-2 top-2">{badge}</div>}
+        {onServer && (
+          <span title="On your home server" className="absolute right-2 top-2 flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white ring-1 ring-white/20 backdrop-blur-sm">
+            <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor" className="text-accent" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>On server
+          </span>
+        )}
         {(dub === 'complete' || dub === 'ongoing') && (
           <span title={dub === 'complete' ? 'English dub — complete' : 'English dub — still being released'}
             className={`absolute bottom-2 left-2 rounded px-1.5 py-0.5 text-[10px] font-black tracking-wide text-black ${dub === 'complete' ? 'bg-status-completed' : 'bg-status-onhold'}`}>
@@ -54,25 +75,34 @@ export default function PosterCard({
           </div>
         )}
 
-        {/* Hover details */}
-        <div className="absolute inset-0 flex flex-col bg-bg-0/95 p-3 opacity-0 transition-opacity duration-200 group-hover/card:opacity-100 group-focus-visible/card:opacity-100 group-has-[:focus-visible]/card:opacity-100">
-          <p className="font-display text-sm font-bold leading-tight text-text-1 line-clamp-3">{title}</p>
-          {meta && meta.length > 0 && <p className="mt-1 text-[11px] text-text-3">{meta.filter(Boolean).join(' · ')}</p>}
-          {synopsis && <p className="mt-2 flex-1 overflow-hidden text-xs leading-relaxed text-text-2 line-clamp-[8]">{strip(synopsis)}</p>}
-          {!synopsis && <div className="flex-1" />}
-          <div className="mt-2 flex items-center gap-2" onClick={e => e.stopPropagation()}>
-            {onPlay && (
-              <button onClick={onPlay} title="Play" className="flex h-9 w-9 items-center justify-center rounded-full bg-accent text-white hover:bg-accent-hover">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>
-              </button>
-            )}
-            {onBookmark && (
-              // My List toggle: "+" adds (and asks the home server for it), "✓" removes.
-              <button onClick={onBookmark} disabled={bookmarkBusy} aria-busy={!!bookmarkBusy} title={bookmarked ? 'In My List — remove' : 'Add to My List'} aria-label={bookmarked ? `Remove ${title} from My List` : `Add ${title} to My List`} aria-pressed={!!bookmarked}
-                className={`flex h-9 items-center gap-1 rounded-full border px-3 text-xs font-bold disabled:opacity-50 ${bookmarked ? 'border-accent text-accent' : 'border-text-3 text-text-2 hover:text-text-1'}`}>
-                {bookmarked ? '✓' : '+'} My List
-              </button>
-            )}
+        {/* Expanded details (hover / focus) */}
+        <div className="absolute inset-0 flex flex-col bg-bg-0/95 opacity-0 backdrop-blur-sm transition-opacity duration-200 group-hover/card:opacity-100 group-focus-visible/card:opacity-100 group-has-[:focus-visible]/card:opacity-100">
+          {backdrop && peek && (
+            <div className="relative h-[34%] shrink-0 overflow-hidden">
+              <img src={small(backdrop)} alt="" className="h-full w-full object-cover" />
+              <div className="absolute inset-0 bg-gradient-to-t from-bg-0 to-transparent" />
+            </div>
+          )}
+          <div className="flex min-h-0 flex-1 flex-col p-3">
+            <p className="font-display text-sm font-bold leading-tight text-text-1 line-clamp-3">{title}</p>
+            {meta && meta.some(Boolean) && <p className="mt-1 text-[11px] text-text-3">{meta.filter(Boolean).join(' · ')}</p>}
+            {/* Fades out where the card runs out of room (a narrow card cuts it mid-line otherwise). */}
+            {synopsis && <p className={`mt-2 min-h-0 flex-1 overflow-hidden text-xs leading-relaxed text-text-2 [mask-image:linear-gradient(to_bottom,black_55%,transparent)] ${backdrop ? 'line-clamp-4' : 'line-clamp-[8]'}`}>{strip(synopsis)}</p>}
+            {!synopsis && <div className="flex-1" />}
+            <div className="mt-2 flex items-center gap-2" onClick={e => e.stopPropagation()}>
+              {onPlay && (
+                <button onClick={onPlay} title="Play" aria-label={`Play ${title}`} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-white hover:bg-accent-hover">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>
+                </button>
+              )}
+              {onBookmark && (
+                // My List toggle: "+" adds (and asks the home server for it), "✓" removes.
+                <button onClick={onBookmark} disabled={bookmarkBusy} aria-busy={!!bookmarkBusy} title={bookmarked ? 'In My List — remove' : 'Add to My List'} aria-label={bookmarked ? `Remove ${title} from My List` : `Add ${title} to My List`} aria-pressed={!!bookmarked}
+                  className={`flex h-9 items-center gap-1 rounded-full border px-3 text-xs font-bold disabled:opacity-50 ${bookmarked ? 'border-accent text-accent' : 'border-text-3 text-text-2 hover:text-text-1'}`}>
+                  {bookmarked ? '✓' : '+'} My List
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
