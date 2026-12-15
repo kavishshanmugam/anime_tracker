@@ -232,7 +232,7 @@ Tracking, so the anime tracking works as before). **+ My List** / **✓ My List*
 - **rolling downloads**: as you watch — in Home Media (the player, *mark watched*, +1) or on the TV through Jellyfin
   (its *played* flags) — the next ones follow, so 2 unwatched episodes are always downloaded ahead, across seasons.
   It stops at the last aired episode and picks up new ones when they air (checked every 5 minutes while Home Media is
-  open, and at start). Specials never count. Watched episodes are deleted only if *auto-clean* is on (unchanged);
+  open, and at start). Specials never count. Watched episodes are deleted only by *Remove watched titles automatically* (see *Disk space*; still off by default);
 - **removing** from My List stops further downloads and asks: keep what is downloaded, or delete it from the server
   (with the usual confirmations). If the server cannot be reached the stop is retried until it goes through.
 
