@@ -34,7 +34,7 @@ A local-first desktop app for movies, TV shows and anime in one place: track wha
   - **Home** mixes everything: the hero, the franchise tiles, continue watching and new episodes (anime, movies and TV), what arrived on your home server (with Play), recommendations of every kind (AniList for anime, TMDB recommendations of the movies / shows you liked), Top 10 movies and shows this week, new movies, Starring …, movies coming soon and a few category rows.
   - **Movies** and **TV**: a hero of what is trending (Movies: the franchise tiles under it), ready on your server, Top 10 this week, new releases (TV: new episodes this week), coming soon (movies, with *+ My List* = get it when it's out, and a **Coming soon** page of upcoming Tamil and English movies by month with All / Tamil / English chips), Tamil rows, popular, one genre at a time, and *Browse all* for the full filterable grid. Needs a TMDB key.
   - **Anime**: the anime home (Up Next, Caught Up, recommendations, what is airing) with **Tracking, Seasonal, Calendar, For You, Sequels and Browse** as sub-tabs under it. Every old address still works.
-  - **My List**: what you are watching or want to — movies, TV and anime — in rows *Continue watching*, *Ready to watch*, *Downloading*, *Coming soon* and *Not on the server yet*, each card with its server state.
+  - **My List**: what you are watching or want to — movies, TV and anime — in rows *Continue watching*, *Ready to watch*, *Downloading*, *Coming soon* and *Not on the server yet*, each card with its server state. Its **Watched** tab lists everything you have seen (see *Seen and Watched*).
   - **Server**: what is downloading, what is ready to watch, what you asked for, and disk space (see *Home server*). The tab shows a small badge with the number of downloads in progress.
 - **The look** — a blend of the big streaming services in Home Media's own style: a full-bleed rotating hero on Home, Movies, TV and Anime (title, short synopsis, *Play* when the file is on your server, *+ My List*, *More info*), a frosted top bar that turns solid as you scroll, rounded posters that fade in over a shimmer (rows show placeholder posters while they load), and round paging arrows on every row. Posters lift and open up on hover — or on focus in TV mode — into backdrop, title, year, rating, genres, *+ My List* and *Play* (when on the server). An **On server** mark sits on every poster whose file is on your home server (Jellyfin's movies and shows, Radarr's movies with a file), in every row.
   - **Franchise tiles** under the Home and Movies heroes: Marvel, Star Wars, Pixar, Disney, DC, Wizarding World, James Bond, Fast & Furious, Studio Ghibli, Rajinikanth, Vijay and the Lokesh Cinematic Universe. Each tile is a TMDB backdrop with the name in the app's own type (no official logos). The definitions live in one file, `src/lib/collections.ts` (TMDB companies, collections, keywords, actors and a few hand-checked title lists).
@@ -240,6 +240,24 @@ Tracking, so the anime tracking works as before). **+ My List** / **✓ My List*
   open, and at start). Specials never count. Watched episodes are deleted only by *Remove watched titles automatically* (see *Disk space*; still off by default);
 - **removing** from My List stops further downloads and asks: keep what is downloaded, or delete it from the server
   (with the usual confirmations). If the server cannot be reached the stop is retried until it goes through.
+
+**Seen and Watched** — **✓ Seen** is on every card (beside *+ My List*; hover, or focus in TV mode) and on every title
+page: one click marks the title watched. It is the tracker's own *Completed* (every episode, finished today, your rating
+untouched — Anime → Tracking's Completed list is the same data). A title on My List leaves it, and its downloads stop
+quietly (what is on the server is kept). The toast's **Undo** puts back exactly what was there; ✓ Seen on a seen title
+takes the mark off the same way.
+
+- Seen titles (and anything Completed) **leave the suggestion rows**: Home (banner, Top 10 — which then shows the next
+  ones —, Recommended, New movies, Coming soon, genre rows, *Starring …*), the Movies / TV / Anime tabs, For You,
+  *Because you watched*, the Coming soon page; automatic picks never pick a title in your library.
+- They **stay** on franchise pages, search and Browse, studio / staff pages and the Server tab, with a **✓ Seen** mark
+  (the poster dimmed).
+- **My List → Watched**: everything seen — movies, TV and anime — the last finished first, with *All / Anime / Movies /
+  TV* chips and counts. **↻ Rewatch** puts it back on My List as Watching from the start (one more rewatch counted) and,
+  like any add to My List, asks the home server for it again: a movie whose file is gone is switched on in Radarr again
+  and searched for; a series gets its first 2 episodes. **Undo seen** takes the mark off (back to what it was before it
+  was marked; a title that was only marked seen leaves the library; one completed some other way goes back to Plan to
+  Watch). **Play** when the file is on your server.
 
 Safeguards for an existing library: titles already in your library are **never sent by themselves** — My List shows
 them under *Not on the server yet* with a **Get it** button. Only an add or one status change made by hand asks the

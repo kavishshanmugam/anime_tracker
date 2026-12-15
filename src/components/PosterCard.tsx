@@ -23,6 +23,10 @@ export interface PosterCardProps {
   bookmarked?: boolean
   /** The My List toggle is working (adding / removing): disabled. */
   bookmarkBusy?: boolean
+  /** ✓ Seen: marks it watched (Completed); on a seen title it takes the mark off. */
+  onSeen?: () => void
+  /** Already seen: a ✓ Seen mark on the poster, which is dimmed. */
+  seen?: boolean
   width?: string
   /** English dub availability → DUB chip. */
   dub?: DubStatus
@@ -39,7 +43,7 @@ const shown = (e: { currentTarget: HTMLImageElement }) => { e.currentTarget.clas
  * title, year · rating · genres, synopsis, Play and + My List). TV mode's focus is the same state as hover.
  */
 export default function PosterCard({
-  title, cover, backdrop, subtitle, synopsis, meta, badge, onServer, accent, progress, onClick, onPlay, onBookmark, bookmarked, bookmarkBusy, width, dub,
+  title, cover, backdrop, subtitle, synopsis, meta, badge, onServer, accent, progress, onClick, onPlay, onBookmark, bookmarked, bookmarkBusy, onSeen, seen, width, dub,
 }: PosterCardProps) {
   // The backdrop is only fetched once the card is opened up (a row of 20 would otherwise load 20 large pictures).
   const [peek, setPeek] = useState(false)
@@ -53,11 +57,14 @@ export default function PosterCard({
       <div data-theme="dark" className="skeleton-shimmer relative aspect-[2/3] overflow-hidden rounded-[10px] bg-bg-2 shadow-[0_4px_14px_rgba(0,0,0,.25)] ring-1 ring-white/5 transition-[transform,box-shadow] duration-300 ease-out group-hover/card:z-10 group-hover/card:-translate-y-1 group-hover/card:scale-[1.04] group-hover/card:shadow-[0_14px_34px_rgba(0,0,0,.55)] group-hover/card:ring-accent/60 group-focus-visible/card:-translate-y-1 group-focus-visible/card:scale-[1.04] group-focus-visible/card:ring-accent/60">
         {cover ? (
           <img src={cover} alt={title} loading="lazy" onLoad={shown} onError={shown}
-            className="h-full w-full object-cover opacity-0 transition-opacity duration-500" />
+            className={`h-full w-full object-cover opacity-0 transition-opacity duration-500 ${seen ? '[filter:brightness(.55)_saturate(.6)]' : ''}`} />
         ) : (
           <div className="flex h-full items-center justify-center bg-gradient-to-br from-bg-2 to-bg-1 p-3 text-center text-sm text-text-3">{title}</div>
         )}
         {badge && <div className="absolute left-2 top-2">{badge}</div>}
+        {seen && (
+          <span title="You have seen this" className="absolute bottom-2 right-2 rounded-full bg-status-completed px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-black">✓ Seen</span>
+        )}
         {onServer && (
           <span title="On your home server" className="absolute right-2 top-2 flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white ring-1 ring-white/20 backdrop-blur-sm">
             <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor" className="text-accent" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>On server
@@ -89,7 +96,7 @@ export default function PosterCard({
             {/* Fades out where the card runs out of room (a narrow card cuts it mid-line otherwise). */}
             {synopsis && <p className={`mt-2 min-h-0 flex-1 overflow-hidden text-xs leading-relaxed text-text-2 [mask-image:linear-gradient(to_bottom,black_55%,transparent)] ${backdrop ? 'line-clamp-4' : 'line-clamp-[8]'}`}>{strip(synopsis)}</p>}
             {!synopsis && <div className="flex-1" />}
-            <div className="mt-2 flex items-center gap-2" onClick={e => e.stopPropagation()}>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5" onClick={e => e.stopPropagation()}>
               {onPlay && (
                 <button onClick={onPlay} title="Play" aria-label={`Play ${title}`} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-white hover:bg-accent-hover">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>
@@ -100,6 +107,14 @@ export default function PosterCard({
                 <button onClick={onBookmark} disabled={bookmarkBusy} aria-busy={!!bookmarkBusy} title={bookmarked ? 'In My List — remove' : 'Add to My List'} aria-label={bookmarked ? `Remove ${title} from My List` : `Add ${title} to My List`} aria-pressed={!!bookmarked}
                   className={`flex h-9 items-center gap-1 rounded-full border px-3 text-xs font-bold disabled:opacity-50 ${bookmarked ? 'border-accent text-accent' : 'border-text-3 text-text-2 hover:text-text-1'}`}>
                   {bookmarked ? '✓' : '+'} My List
+                </button>
+              )}
+              {onSeen && (
+                // Seen = Completed: leaves the suggestion rows and goes to My List → Watched.
+                <button onClick={onSeen} disabled={bookmarkBusy} title={seen ? 'Seen — click to take the mark off' : 'Mark as seen (it leaves the suggestions and goes to My List → Watched)'}
+                  aria-label={seen ? `${title}: seen — take the mark off` : `Mark ${title} as seen`} aria-pressed={!!seen}
+                  className={`flex h-9 items-center rounded-full border px-2.5 text-xs font-bold disabled:opacity-50 ${seen ? 'border-status-completed text-status-completed' : 'border-text-3 text-text-2 hover:text-text-1'}`}>
+                  ✓ Seen
                 </button>
               )}
             </div>

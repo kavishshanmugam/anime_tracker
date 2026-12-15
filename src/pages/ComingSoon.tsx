@@ -41,7 +41,7 @@ export default function ComingSoon() {
     return () => { live = false }
   }, [])
 
-  const months = items ? upcomingByMonth(items, filter, dayKey(new Date())) : []
+  const months = items ? upcomingByMonth(myList.hideSeen(items, tmdbMatch), filter, dayKey(new Date())) : []
   return (
     <div className="space-y-6 pb-16">
       <div className="flex flex-wrap items-end gap-4">

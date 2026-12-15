@@ -68,6 +68,10 @@ export default function HomeServerSettings() {
           If you run Sonarr, Radarr and Jellyfin on a computer at home, Home Media can show what is on it and ask it for new titles.
           Nothing is contacted until you save an address here. Which download app is used and where it searches is set up on the server, not in Home Media.
         </p>
+        <p className="text-sm text-text-3">
+          + My List asks the server for a title; ✓ Seen takes it off My List and stops its downloads (files stay); ↻ Rewatch
+          (My List → Watched) asks for it again if the file is gone.
+        </p>
         {/* The boxes share the row's width (their notes wrap inside them) and the row wraps when it gets too narrow: no sideways scrolling. */}
         <div className="space-y-2 rounded-card border border-border bg-bg-0 p-3">
           <div className="flex flex-wrap items-center gap-2">

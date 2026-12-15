@@ -6,6 +6,7 @@ import { AutoClean } from '@/components/HomeServerSettings'
 import { liveLine } from '@/components/ServerBlock'
 import { readyText, useReadyActions, useRecent } from '@/components/ReadyShelf'
 import { useToast } from '@/hooks/useToast'
+import { useMyList } from '@/hooks/useMyList'
 import { serverConfig, serverConfigChanged } from '@/lib/server'
 import type { Anime, ServerConfigView, ServerRecent, ServerStatus, ServerTracked } from '@/types'
 
@@ -47,6 +48,7 @@ export default function Server() {
   const [releases, setReleases] = useState<Record<number, string>>({})
   const [removing, setRemoving] = useState<string | null>(null)
   const [readyIds, setReadyIds] = useState<Record<string, number>>({})
+  const { seen } = useMyList()
 
   useEffect(() => { serverConfig().then(setConfig) }, [])
   const load = useCallback(async () => {
@@ -85,7 +87,7 @@ export default function Server() {
     const key = `ready-${r.service}-${r.ref}`, id = r.animeId || readyIds[key]
     return (
       <Row key={key} cover={r.cover} title={r.title} line={<>{readyText(r)} · arrived {day(r.at)}</>}
-        badge={tracked.some(t => t.via === 'pick' && t.service === r.service && t.ref === r.ref) ? <Picked /> : undefined}
+        badge={<>{tracked.some(t => t.via === 'pick' && t.service === r.service && t.ref === r.ref) && <Picked />}{seen({ id: r.animeId || null, type: r.service === 'radarr' ? 'movie' : 'tv', tmdbId: r.tmdbId }) && <Seen />}</>}
         actions={<>
           <button onClick={() => play(r)} className={`${btn} bg-accent text-white hover:bg-accent-hover`}>▶ Play</button>
           <button onClick={() => open(r)} className={quiet}>Open</button>
@@ -111,7 +113,7 @@ export default function Server() {
       done()
     }
     return (
-      <Row key={key} cover={row?.cover_url ?? null} title={t.title} line={line} badge={t.via === 'pick' ? <Picked /> : undefined}
+      <Row key={key} cover={row?.cover_url ?? null} title={t.title} line={line} badge={<>{t.via === 'pick' && <Picked />}{seen({ id: t.animeId }) && <Seen />}</>}
         actions={<>
           <button onClick={() => navigate(`/anime/${t.animeId}`)} className={quiet}>Open</button>
           {t.via === 'pick' ? <button onClick={notInterested} className={`${quiet} hover:text-status-dropped`}>Not interested</button>
@@ -155,4 +157,5 @@ export default function Server() {
   )
 }
 
+const Seen = () => <span className="ml-1 rounded bg-status-completed/15 px-1.5 py-0.5 align-middle text-[10px] font-bold uppercase tracking-wide text-status-completed">✓ Seen</span>
 const Picked = () => <span className="ml-1 rounded bg-accent/15 px-1.5 py-0.5 align-middle text-[10px] font-bold uppercase tracking-wide text-accent">Picked for you</span>

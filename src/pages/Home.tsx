@@ -4,17 +4,18 @@ import { useLibrary } from '@/hooks/useLibrary'
 import HeroCarousel, { type HeroSlide } from '@/components/HeroCarousel'
 import Shelf from '@/components/Shelf'
 import PosterCard from '@/components/PosterCard'
-import TmdbShelf, { TmdbCard, useOnServer, useTmdbList, useTmdbSlides } from '@/components/TmdbShelf'
+import TmdbShelf, { TmdbCard, tmdbMatch, useOnServer, useTmdbList, useTmdbSlides } from '@/components/TmdbShelf'
+import { useMyList } from '@/hooks/useMyList'
 import FranchiseTiles from '@/components/FranchiseTiles'
 import { finishedTitles } from '@/lib/collections'
 import ReadyShelf from '@/components/ReadyShelf'
-import { getRecommendations } from '@/lib/anilist'
+import { getAnimeById, getRecommendations } from '@/lib/anilist'
 import { getPersonalRecommendations, pickSources, type Recommendation } from '@/lib/recommend'
 import { tmdbRecommendations } from '@/lib/picks'
 import { computeUpNext, type ScheduleRow } from '@/lib/upnext'
 import { getResume, loadResume } from '@/lib/resume'
 import { MEDIA_LABEL, mediaTypeOf, tmdbHasKey } from '@/lib/media'
-import { anilistPath, watchPath } from '@/lib/watch'
+import { anilistPath, ensureLocal, watchPath } from '@/lib/watch'
 import { displayTitle } from '@/lib/title'
 import type { AnimeWithEntry, TmdbItem } from '@/types'
 
@@ -43,6 +44,7 @@ export default function Home() {
   const [hasKey, setHasKey] = useState<boolean | null>(null) // null: not known yet (the hero keeps its place meanwhile)
   const [star, setStar] = useState(starred)
   const onServer = useOnServer()
+  const myList = useMyList()
   useEffect(() => { tmdbHasKey().then(setHasKey) }, [])
 
   useEffect(() => { loadResume().then(() => setResumeReady(v => v + 1)).catch(() => {}) }, [])
@@ -90,12 +92,14 @@ export default function Home() {
   const mine = useMemo(() => new Set(entries.filter(e => e.tmdb_id).map(e => `${e.media_type}-${e.tmdb_id}`)), [entries])
 
   // Recommendations of every kind, alternating anime and movie / TV.
-  const a = animeRecs.map(r => (
+  // Seen titles leave every row here (the one shared filter; TmdbShelf and the hero apply it themselves).
+  const a = myList.hideSeen(animeRecs, r => ({ anilistId: r.anilistId, malId: r.malId })).map(r => (
     <PosterCard key={`a${r.anilistId}`} width={W} title={r.title} cover={r.cover} synopsis={r.synopsis}
       meta={['Anime', r.episodes ? `${r.episodes} eps` : '', r.meanScore ? `★ ${r.meanScore}%` : '']}
-      subtitle={<span className="line-clamp-1">Because you liked {r.because[0]}</span>} onClick={() => navigate(anilistPath(r.anilistId))} />
+      subtitle={<span className="line-clamp-1">Because you liked {r.because[0]}</span>} onClick={() => navigate(anilistPath(r.anilistId))}
+      {...myList.cardProps({ anilistId: r.anilistId, malId: r.malId }, async () => ensureLocal(await getAnimeById(r.anilistId)))} />
   ))
-  const t = tmdbRecs.map(m => <TmdbCard key={`t${m.media_type}${m.tmdb_id}`} m={m} onServer={onServer(m.media_type, m.tmdb_id)} />)
+  const t = myList.hideSeen(tmdbRecs, tmdbMatch).map(m => <TmdbCard key={`t${m.media_type}${m.tmdb_id}`} m={m} onServer={onServer(m.media_type, m.tmdb_id)} />)
   const recCards = Array.from({ length: Math.max(a.length, t.length) }, (_, i) => [a[i], t[i]]).flat().filter(Boolean)
 
   // Hero: what you are watching first, then what is trending in movies and TV.
@@ -143,9 +147,9 @@ export default function Home() {
           <TmdbShelf title="Top 10 movies this week" cacheKey="movie-trending" list={() => window.api.tmdb.browse('trending', 'movie')} top10 viewAll="/movies" />
           <TmdbShelf title="New movies" subtitle="In cinemas now" cacheKey="movie-new" list={() => window.api.tmdb.browse('new', 'movie')} viewAll="/movies" />
           <TmdbShelf title="Top 10 shows this week" cacheKey="tv-trending" list={() => window.api.tmdb.browse('trending', 'tv')} top10 viewAll="/tv" />
-          {star && star.items.length > 0 && (
+          {star && myList.hideSeen(star.items, tmdbMatch).length > 0 && (
             <Shelf title={`Starring ${star.name}`} subtitle="In more of the movies and shows you finished than anyone else">
-              {star.items.map(m => <TmdbCard key={`s${m.tmdb_id}`} m={m} onServer={onServer(m.media_type, m.tmdb_id)} />)}
+              {myList.hideSeen(star.items, tmdbMatch).map(m => <TmdbCard key={`s${m.tmdb_id}`} m={m} onServer={onServer(m.media_type, m.tmdb_id)} />)}
             </Shelf>
           )}
           <TmdbShelf title="Coming soon" subtitle="Ask for it now: it downloads by itself on release" cacheKey="movie-upcoming" list={() => window.api.tmdb.browse('upcoming', 'movie')} upcoming viewAll="/movies" />

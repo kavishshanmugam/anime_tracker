@@ -8,7 +8,7 @@ import HeroCarousel, { type HeroSlide } from '@/components/HeroCarousel'
 import Shelf from '@/components/Shelf'
 import PosterCard from '@/components/PosterCard'
 import EpisodeCard from '@/components/EpisodeCard'
-import { getRecommendations, getSeasonAnime, getTrendingAnime } from '@/lib/anilist'
+import { getAnimeById, getRecommendations, getSeasonAnime, getTrendingAnime } from '@/lib/anilist'
 import { getBecauseShelves, getPersonalRecommendations, pickRandom, pickSources, type BecauseShelf, type Recommendation } from '@/lib/recommend'
 import { getEpisodeMeta, type EpisodeMeta } from '@/lib/episodes'
 import { anilistPath, ensureLocal, watchPath } from '@/lib/watch'
@@ -116,8 +116,6 @@ export default function AnimeHome() {
     const of = (m: { id: number; idMal?: number | null }) => byAl.get(m.id) ?? (m.idMal ? byMal.get(m.idMal) : undefined)
     return { get: of, has: (m: { id: number; idMal?: number | null }) => !!of(m) }
   }, [entries])
-  /** Discovery shelves skip what you've already finished or dropped. */
-  const unseen = (m: AniListMedia) => { const s = libraryByAnilist.get(m)?.entry?.my_status; return s !== 'completed' && s !== 'dropped' }
 
   // Episode thumbnails for Continue Watching.
   useEffect(() => {
@@ -129,6 +127,9 @@ export default function AnimeHome() {
 
   const myList = useMyList()
   const listMatch = (m: AniListMedia) => ({ id: libraryByAnilist.get(m)?.id, anilistId: m.id, malId: m.idMal })
+  const recMatch = (r: Recommendation) => ({ anilistId: r.anilistId, malId: r.malId })
+  /** Discovery shelves skip what you've seen (the shared filter) or dropped. */
+  const unseen = (m: AniListMedia) => !myList.seen(listMatch(m)) && libraryByAnilist.get(m)?.entry?.my_status !== 'dropped'
 
   const playMedia = async (media: AniListMedia) => {
     const local = libraryByAnilist.get(media)
@@ -331,13 +332,14 @@ export default function AnimeHome() {
 
         {recs.length > 0 && (
           <Shelf title="Recommended for You" subtitle="Based on what you've finished and liked" viewAll="/for-you">
-            {recs.map(r => (
+            {myList.hideSeen(recs, recMatch).map(r => (
               <PosterCard key={r.anilistId} width="w-[170px] lg:w-[190px]"
                 title={r.title} cover={r.cover} synopsis={r.synopsis}
                 meta={[r.format ?? '', r.episodes ? `${r.episodes} eps` : '', r.meanScore ? `★ ${r.meanScore}%` : '']}
                 dub={dubOf(r.malId, r.status)}
                 subtitle={<span className="line-clamp-1">Because you liked {r.because[0]}</span>}
                 onClick={() => navigate(anilistPath(r.anilistId))}
+                {...myList.cardProps(recMatch(r), async () => ensureLocal(await getAnimeById(r.anilistId)))}
               />
             ))}
           </Shelf>
@@ -345,13 +347,14 @@ export default function AnimeHome() {
 
         {because.map(b => (
           <Shelf key={b.seed.id} title={`Because you watched ${displayTitle(b.seed)}`}>
-            {b.items.map(m => (
+            {myList.hideSeen(b.items, m => ({ anilistId: m.id, malId: m.idMal })).map(m => (
               <PosterCard key={m.id} width="w-[170px] lg:w-[190px]"
                 title={m.title.english ?? m.title.romaji} cover={m.coverImage.extraLarge ?? m.coverImage.large} synopsis={m.description}
                 meta={[titleCase(m.format), m.episodes ? `${m.episodes} eps` : '', m.meanScore ? `★ ${m.meanScore}%` : '']}
                 dub={dubOf(m.idMal, m.status)}
                 subtitle={m.genres.slice(0, 2).join(' · ')}
                 onClick={() => navigate(anilistPath(m.id))}
+                {...myList.cardProps({ anilistId: m.id, malId: m.idMal }, async () => ensureLocal(await getAnimeById(m.id)))}
               />
             ))}
           </Shelf>

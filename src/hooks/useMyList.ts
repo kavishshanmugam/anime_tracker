@@ -1,29 +1,27 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useLibrary } from '@/hooks/useLibrary'
 import { useToast } from '@/hooks/useToast'
-import { addToMyList, askRemove, inMyList } from '@/lib/mylist'
+import { addToMyList, askRemove, inMyList, rowMatcher, type ListMatch } from '@/lib/mylist'
+import { isSeen, markSeenById, rewatchPatch, takeBefore, undoSeenById, unseenOnly } from '@/lib/seen'
+import { dayKey } from '@/lib/stats'
+
+export type { ListMatch }
 
 /** Shared by every page's toggles (one title can be on several shelves at once). */
 const inFlight = new Set<string>()
 
-/** How a card names its title: a saved row id, an AniList id, or a TMDB type + id. */
-export interface ListMatch { id?: number | null; anilistId?: number | null; malId?: number | null; type?: string | null; tmdbId?: number | null }
-
 /**
- * The "+ My List / ✓ My List" toggle for title pages and cards. `save` makes the library row of a title that is not
- * saved yet (TMDB ensure, AniList ensureLocal) and returns its id.
+ * The "+ My List / ✓ My List" toggle and "✓ Seen" for title pages and cards. `save` makes the library row of a title
+ * that is not saved yet (TMDB ensure, AniList ensureLocal) and returns its id.
  */
 export function useMyList() {
-  const { entries, refresh } = useLibrary()
+  const { entries, refresh, updateEntry } = useLibrary()
   const { toast } = useToast()
-  const rowOf = useMemo(() => {
-    const byId = new Map(entries.map(e => [e.id, e])), byAl = new Map(entries.filter(e => e.anilist_id).map(e => [e.anilist_id, e]))
-    const byTmdb = new Map(entries.filter(e => e.tmdb_id).map(e => [`${e.media_type}-${e.tmdb_id}`, e]))
-    const byMal = new Map(entries.filter(e => e.mal_id).map(e => [e.mal_id, e])) // MAL imports have no AniList id until fetched
-    return (m: ListMatch) => (m.id ? byId.get(m.id) : undefined) ?? (m.anilistId ? byAl.get(m.anilistId) : undefined)
-      ?? (m.malId ? byMal.get(m.malId) : undefined) ?? (m.tmdbId ? byTmdb.get(`${m.type}-${m.tmdbId}`) : undefined)
-  }, [entries])
+  const rowOf = useMemo(() => rowMatcher(entries), [entries])
   const listed = useCallback((m: ListMatch) => inMyList(rowOf(m)?.entry), [rowOf])
+  const seen = useCallback((m: ListMatch) => isSeen(rowOf(m)?.entry), [rowOf])
+  /** The one filter of every suggestion row: what is seen is left out. */
+  const hideSeen = useCallback(<T,>(items: T[], match: (t: T) => ListMatch) => unseenOnly(items, seen, match), [seen])
   // Titles being added / removed right now: their buttons are disabled and a second click does nothing (no double request).
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
   const keyOf = (m: ListMatch) => `${m.id ?? ''}|${m.anilistId ?? ''}|${m.malId ?? ''}|${m.type ?? ''}-${m.tmdbId ?? ''}`
@@ -47,8 +45,41 @@ export function useMyList() {
     if (row && inMyList(row.entry)) await askRemove(row.id)
     else await add(m, save)
   }), [rowOf, add, running])
+
+  /** Undo seen: back to what it was when marked (a title only marked seen leaves the library again). */
+  const undoSeen = useCallback(async (id: number) => {
+    await undoSeenById(id, toast) // back into My List → the server is asked again (statusChanged)
+    await refresh()
+  }, [refresh, toast])
+  /**
+   * ✓ Seen: Completed (seenPatch). Off My List with it — downloads stop quietly (statusChanged's Completed path), files
+   * stay. A seen title's ✓ Seen undoes it. The toast's Undo puts back exactly what was there.
+   */
+  const markSeen = useCallback((m: ListMatch, save?: () => Promise<number>) => running(m, async () => {
+    try {
+      const row = rowOf(m)
+      if (row && isSeen(row.entry)) { await undoSeen(row.id); toast('No longer marked as seen'); return }
+      const id = row?.id ?? m.id ?? await save?.()
+      if (!id) return
+      const anime = row ?? await window.api.db.getAnime(id)
+      if (!anime) return
+      await markSeenById(id, anime, row?.entry ?? await window.api.db.getLibraryEntry(id), dayKey(new Date()), toast)
+      await refresh()
+      toast('Marked as seen', { undo: () => { undoSeen(id) }, duration: 6000 })
+    } catch { toast('Could not mark it as seen') }
+  }), [rowOf, running, refresh, undoSeen, toast])
+  /** Rewatch: back on My List as Watching from the start; entering My List asks the server for it again (statusChanged → list:add). */
+  const rewatch = useCallback((id: number) => running({ id }, async () => {
+    await takeBefore(id)
+    await updateEntry(id, rewatchPatch(rowOf({ id })?.entry, dayKey(new Date())))
+    await refresh()
+  }), [rowOf, running, updateEntry, refresh])
+
   const isBusy = (m: ListMatch) => busy.has(keyOf(m))
-  /** PosterCard's onBookmark / bookmarked / bookmarkBusy. */
-  const cardProps = (m: ListMatch, save?: () => Promise<number>) => ({ onBookmark: () => { toggle(m, save) }, bookmarked: listed(m), bookmarkBusy: isBusy(m) })
-  return { listed, add, toggle, cardProps, rowOf, isBusy }
+  /** PosterCard's My List toggle and ✓ Seen. */
+  const cardProps = (m: ListMatch, save?: () => Promise<number>) => ({
+    onBookmark: () => { toggle(m, save) }, bookmarked: listed(m), bookmarkBusy: isBusy(m),
+    onSeen: () => { markSeen(m, save) }, seen: seen(m),
+  })
+  return { listed, seen, hideSeen, add, toggle, markSeen, undoSeen, rewatch, cardProps, rowOf, isBusy }
 }

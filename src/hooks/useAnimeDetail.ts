@@ -20,6 +20,9 @@ export function useAnimeDetail(param: string | undefined) {
   const [problem, setProblem] = useState<TmdbFail | null>(null)
   const franchiseScanned = useRef(false)
   const reqRef = useRef(0)
+  // The entry as it is now: an Undo run from an older render's toast must compare with this, not with what that render saw.
+  const current = useRef(entry)
+  current.current = entry
 
   const refresh = useCallback(async () => {
     if (!window.api) { setLoading(false); return }
@@ -82,22 +85,36 @@ export function useAnimeDetail(param: string | undefined) {
 
   const updateEntry = useCallback(async (partial: Partial<LibraryEntry>) => {
     if (!anime || !window.api) return
+    const before = current.current?.my_status
     setEntry(prev => prev
       ? { ...prev, ...partial }
       : { id: 0, anime_id: anime.id, my_status: 'plan_to_watch', my_score: null, progress: 0, rewatch_count: 0, started_at: null, finished_at: null, last_watched_at: null, notes: null, custom_tags: null, source: 'manual', updated_at: new Date().toISOString(), ...partial }
     )
     await window.api.db.upsertLibraryEntry({ anime_id: anime.id, ...partial })
     if (partial.my_status) library.refresh().catch(() => {})
-    if (partial.my_status) await statusChanged(anime.id, entry?.my_status, partial.my_status, toast) // one change by hand: My List and the server follow
-  }, [anime, entry, toast, library.refresh])
+    if (partial.my_status) await statusChanged(anime.id, before, partial.my_status, toast) // one change by hand: My List and the server follow
+  }, [anime, toast, library.refresh])
 
   const deleteEntry = useCallback(async () => {
     if (!anime || !window.api) return
-    setEntry(null)
+    const before = current.current?.my_status
+    setEntry(null); current.current = null
     await window.api.db.deleteLibraryEntry(anime.id)
     library.refresh().catch(() => {})
-    await statusChanged(anime.id, entry?.my_status, null, toast)
-  }, [anime, entry, toast, library.refresh])
+    await statusChanged(anime.id, before, null, toast)
+  }, [anime, toast, library.refresh])
 
-  return { anime, entry, events, loading, problem, updateEntry, deleteEntry, refresh }
+  /**
+   * After a write made by id elsewhere (Seen, its Undo): the shared list reads again, and this page's entry too — only
+   * while the page still shows that title.
+   */
+  const shownId = useRef<number | null>(null)
+  shownId.current = anime?.id ?? null
+  const reloadEntry = useCallback(async (id: number) => {
+    library.refresh().catch(() => {})
+    const e = await window.api.db.getLibraryEntry(id)
+    if (shownId.current === id) setEntry(e)
+  }, [library.refresh])
+
+  return { anime, entry, events, loading, problem, updateEntry, deleteEntry, refresh, reloadEntry }
 }

@@ -47,7 +47,8 @@ export default function ForYou() {
 
   const sources = useMemo(() => pickSources(entries).liked.length, [entries])
 
-  const visible = useMemo(() => recs.filter(r => {
+  // Seen titles leave the page (the shared filter), then the page's own filters.
+  const visible = useMemo(() => myList.hideSeen(recs, r => ({ anilistId: r.anilistId, malId: r.malId })).filter(r => {
     if (dismissed.has(r.anilistId)) return false
     if (genreFilter && !r.genres.includes(genreFilter)) return false
     if (formatFilter && r.format !== formatFilter) return false
@@ -58,7 +59,7 @@ export default function ForYou() {
     if (audioFilter === 'dub_complete' && d !== 'complete') return false
     if (audioFilter === 'sub_only' && (d === 'complete' || d === 'ongoing')) return false
     return true
-  }), [recs, dismissed, genreFilter, formatFilter, hiddenGems, statusFilter, audioFilter, dubOf])
+  }), [recs, dismissed, genreFilter, formatFilter, hiddenGems, statusFilter, audioFilter, dubOf, myList.hideSeen]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const allGenres = useMemo(() => [...new Set(recs.flatMap(r => r.genres))].sort(), [recs])
   const allFormats = useMemo(() => [...new Set(recs.map(r => r.format).filter(Boolean))] as string[], [recs])
@@ -165,6 +166,7 @@ export default function ForYou() {
                 subtitle={<span className="line-clamp-2" title={rec.because.join(', ')}>{reason(rec)}</span>}
                 onClick={() => navigate(anilistPath(rec.anilistId))}
                 onBookmark={() => handleAddToPlan(rec)}
+                onSeen={() => { myList.markSeen({ anilistId: rec.anilistId, malId: rec.malId }, async () => ensureLocal(await getAnimeById(rec.anilistId))) }}
               />
               <button onClick={() => handleNotInterested(rec)} title="Not interested" data-theme="dark"
                 className="absolute right-1.5 top-1.5 z-10 rounded bg-black/70 px-1.5 py-0.5 text-[11px] text-text-2 hover:bg-status-dropped hover:text-white">✕</button>

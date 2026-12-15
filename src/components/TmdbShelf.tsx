@@ -77,7 +77,7 @@ export function useTmdbSlides(items: TmdbItem[] | null, tag: string, skip?: (m: 
   const navigate = useNavigate()
   const myList = useMyList()
   const onServer = useOnServer()
-  return (items ?? []).filter(m => m.banner_url && !skip?.(m)).slice(0, max).map(m => {
+  return myList.hideSeen((items ?? []).filter(m => m.banner_url && !skip?.(m)), tmdbMatch).slice(0, max).map(m => {
     const row = myList.rowOf(tmdbMatch(m)), here = onServer(m.media_type, m.tmdb_id)
     return {
       key: `t${m.media_type}${m.tmdb_id}`, title: m.title, banner: m.banner_url, cover: m.cover_url, synopsis: m.synopsis, meta: metaOf(m),
@@ -98,7 +98,7 @@ export function TmdbCard({ m, onServer, upcoming, width = CARD_W }: { m: TmdbIte
     <div className={width}>
       <PosterCard
         title={m.title} cover={m.cover_url} backdrop={m.banner_url} synopsis={m.synopsis} onServer={onServer} meta={metaOf(m)}
-        subtitle={upcoming && m.release_date ? `Out ${when(m.release_date)}` : myList.listed(tmdbMatch(m)) ? <span className="text-accent">In My List</span> : row ? <span className="text-accent">In your lists</span> : m.season_year ?? undefined}
+        subtitle={upcoming && m.release_date ? `Out ${when(m.release_date)}` : myList.seen(tmdbMatch(m)) ? <span className="text-status-completed">Seen</span> : myList.listed(tmdbMatch(m)) ? <span className="text-accent">In My List</span> : row ? <span className="text-accent">In your lists</span> : m.season_year ?? undefined}
         onClick={() => openTmdb(navigate, m)} onPlay={onServer && canPlay ? () => { playTmdb(navigate, m, row) } : undefined}
         {...myList.cardProps(tmdbMatch(m), () => saveTmdb(m))}
       />
@@ -125,13 +125,15 @@ export function SkeletonRow({ n = 7, width = CARD_W }: { n?: number; width?: str
  */
 export default function TmdbShelf({ title, subtitle, list, cacheKey, viewAll, upcoming, skip, top10 }: {
   title: string; subtitle?: string; list: () => Promise<TmdbList | TmdbFail>; cacheKey: string; viewAll?: string; upcoming?: boolean
-  /** Leave these out (e.g. titles already finished). */
+  /** Leave these out too (seen titles always are). */
   skip?: (m: TmdbItem) => boolean
   top10?: boolean
 }) {
   const items = useTmdbList(cacheKey, list)
   const onServer = useOnServer()
-  const shown = useMemo(() => (items ?? []).filter(m => !skip?.(m)).slice(0, top10 ? 10 : undefined), [items, top10]) // eslint-disable-line react-hooks/exhaustive-deps
+  const { hideSeen } = useMyList()
+  // Seen titles leave the row; a Top 10 then shows the next ones of the same list.
+  const shown = useMemo(() => hideSeen((items ?? []).filter(m => !skip?.(m)), tmdbMatch).slice(0, top10 ? 10 : undefined), [items, top10, hideSeen]) // eslint-disable-line react-hooks/exhaustive-deps
   if (items === null) return <Shelf title={title} subtitle={subtitle}><SkeletonRow /></Shelf>
   if (!shown.length) return null
   return (

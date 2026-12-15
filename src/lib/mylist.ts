@@ -14,6 +14,18 @@ export const serverChanged = () => { serverConfigChanged(); window.dispatchEvent
 export const LISTED: MyStatus[] = ['watching', 'plan_to_watch']
 export const inMyList = (e: Pick<LibraryEntry, 'my_status'> | null | undefined): boolean => !!e && LISTED.includes(e.my_status)
 
+/** How a card names its title: a saved row id, an AniList / MAL id, or a TMDB type + id. */
+export interface ListMatch { id?: number | null; anilistId?: number | null; malId?: number | null; type?: string | null; tmdbId?: number | null }
+type Row = Pick<AnimeWithEntry, 'id' | 'anilist_id' | 'mal_id' | 'media_type' | 'tmdb_id'>
+/** The library row a card means, if it is saved (useMyList's rowOf; the seen filter goes through it too). */
+export function rowMatcher<T extends Row>(entries: T[]): (m: ListMatch) => T | undefined {
+  const byId = new Map(entries.map(e => [e.id, e])), byAl = new Map(entries.filter(e => e.anilist_id).map(e => [e.anilist_id, e]))
+  const byTmdb = new Map(entries.filter(e => e.tmdb_id).map(e => [`${e.media_type}-${e.tmdb_id}`, e]))
+  const byMal = new Map(entries.filter(e => e.mal_id).map(e => [e.mal_id, e])) // MAL imports have no AniList id until fetched
+  return m => (m.id ? byId.get(m.id) : undefined) ?? (m.anilistId ? byAl.get(m.anilistId) : undefined)
+    ?? (m.malId ? byMal.get(m.malId) : undefined) ?? (m.tmdbId ? byTmdb.get(`${m.type}-${m.tmdbId}`) : undefined)
+}
+
 /** Ask the home server for a title that was just put in My List (the entry is written already). The message to show. */
 export async function sendToServer(animeId: number): Promise<string> {
   const r = await window.api?.server.listAdd(animeId).catch(() => null)

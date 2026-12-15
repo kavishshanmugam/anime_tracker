@@ -113,6 +113,7 @@ export async function runPicks(library: AnimeWithEntry[], now = Date.now()): Pro
   if (!left) return []
 
   const tracked = await window.api.server.tracked()
+  // Every movie of the library is left out whatever its status — so a seen (Completed) one is never picked.
   const exclude = new Set<number>([...tracked.rejected, ...log.map(p => p.tmdbId), ...tracked.requests.filter(r => r.service === 'radarr').map(r => r.ref),
     ...library.filter(e => mediaTypeOf(e) === 'movie' && e.tmdb_id).map(e => e.tmdb_id!)])
   const ok = (r: Awaited<ReturnType<typeof window.api.tmdb.browse>>) => r.ok ? r.items : []

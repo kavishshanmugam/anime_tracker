@@ -26,6 +26,7 @@ import { MEDIA_LABEL, PLAYBACK_LATER, completionTotal, isAnime, mediaTypeOf, sea
 import TmdbSetup from '@/components/TmdbSetup'
 import ServerBlock from '@/components/ServerBlock'
 import { inMyList } from '@/lib/mylist'
+import { isSeen, markSeenById, undoSeenById } from '@/lib/seen'
 
 const STREAMING_SITES = ['Crunchyroll', 'Funimation', 'Netflix', 'Hulu', 'Amazon', 'Disney Plus', 'HIDIVE', 'VRV', 'Bilibili', 'iQIYI', 'Wakanim', 'AnimeLab']
 const STATUSES: { value: MyStatus; label: string }[] = [
@@ -56,7 +57,7 @@ interface ExternalLink {
 export default function AnimeDetail() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { anime, entry, events, loading, problem, updateEntry, deleteEntry, refresh } = useAnimeDetail(id)
+  const { anime, entry, events, loading, problem, updateEntry, deleteEntry, refresh, reloadEntry } = useAnimeDetail(id)
   // Movies and TV shows (TMDB rows): no player, no AniList extras; a show's episodes come with season numbers.
   const kind = mediaTypeOf(anime), tmdb = kind !== 'anime', movie = kind === 'movie'
   // The title is in the user's Jellyfin library: Watch plays the file from the home server (any type).
@@ -283,6 +284,20 @@ export default function AnimeDetail() {
     announceCompleted(anime.id)
   }
 
+  /** ✓ Seen (the cards' Seen, src/lib/seen.ts): Completed in one click, Undo in the toast; on a seen title it takes the mark off. */
+  // By id: the toast's Undo may be clicked after the page has moved on to another title — it acts on this one only.
+  const undoSeen = async (id: number) => { await undoSeenById(id, toast); await reloadEntry(id) }
+  const handleSeen = async () => {
+    const id = anime.id
+    setListBusy(true)
+    try {
+      if (isSeen(entry)) { await undoSeen(id); toast('No longer marked as seen'); return }
+      await markSeenById(id, anime, entry, dayKey(new Date()), toast)
+      await reloadEntry(id)
+      toast('Marked as seen', { undo: () => { undoSeen(id) }, duration: 6000 })
+    } catch { toast('Could not mark it as seen') } finally { setListBusy(false) }
+  }
+
   const handleDrop = async () => {
     await updateEntry({ my_status: 'dropped' as MyStatus })
     toast('Dropped')
@@ -480,6 +495,11 @@ export default function AnimeDetail() {
                 title={inMyList(entry) ? 'In My List — click to remove (downloads stop)' : 'Add to My List (and download it to your home server)'}
                 className={`flex h-12 items-center gap-2 rounded-[4px] border-2 px-4 text-sm font-bold uppercase tracking-wide disabled:opacity-50 ${inMyList(entry) ? 'border-accent text-accent hover:bg-accent/10' : 'border-border text-text-1 hover:border-accent'}`}>
                 {inMyList(entry) ? '✓ My List' : '+ My List'}
+              </button>
+              <button aria-pressed={isSeen(entry)} disabled={listBusy} onClick={handleSeen}
+                title={isSeen(entry) ? 'Seen — click to take the mark off' : 'Mark as seen: Completed, off My List (downloads stop, files stay), out of the suggestions'}
+                className={`flex h-12 items-center gap-2 rounded-[4px] border-2 px-4 text-sm font-bold uppercase tracking-wide disabled:opacity-50 ${isSeen(entry) ? 'border-status-completed text-status-completed hover:bg-status-completed/10' : 'border-border text-text-1 hover:border-status-completed'}`}>
+                ✓ Seen
               </button>
               <div className="relative">
                 <button onClick={() => setActionsOpen(v => !v)} title="More actions"
