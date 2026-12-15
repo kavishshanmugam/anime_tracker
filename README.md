@@ -16,7 +16,8 @@ A local-first desktop app for movies, TV shows and anime in one place: track wha
 ## Features
 
 - **Automatic status** — start playing a show (in either player) and it moves to Watching; watch (or tick off) the last episode and it becomes Completed with the dates filled in. Choosing a status yourself always wins
-- **My List** — a MyAnimeList-style table of everything you've watched, are watching or plan to watch (tabs per status with counts; score, +1 episode and Watch/Rewatch on every row; poster grid view optional), with notes and progress tracking
+- **My List** — one list for movies, TV and anime (its own tab): see *My List* below. Adding a title with **+ My List** also downloads it to your home server
+- **Tracking** (Anime → Tracking, formerly *My List*) — a MyAnimeList-style table of everything you've watched, are watching or plan to watch (tabs per status with counts; score, +1 episode and Watch/Rewatch on every row; poster grid view optional), with notes and progress tracking
 - **Movies and TV shows** — with your own free [TMDB](https://www.themoviedb.org) API key (**Settings → Accounts → TMDB**), My List, Browse and search (Ctrl K) also cover movies and TV shows; My List and Browse have an All / Anime / Movies / TV switch (Browse also a **Tamil** view — see *Tamil movies and TV*), and search results are labelled by type. A movie is one "Mark watched"; a TV show is one entry whose episodes are listed per season (S02E05) on its page — the calendar and "Continue watching" show the running episode number instead. Status, score, dates, notes, tags, stats, the calendar (next episodes, movie release dates) and Up Next work as for anime. Movie release dates and TV air dates are shown one day after the date TMDB lists (TMDB lists the origin country's date, without a time). They are tracked, and they play only from your own home server: a movie / TV row has a Watch button when its file is in your Jellyfin library (see *Home server*), otherwise it shows its type; they are never sent to the streaming sites. Not included: AniList / MyAnimeList sync for these titles (they stay local). An anime that TMDB also lists is not matched with its AniList entry automatically — add it from one side only. Without a key, anime works exactly as before and the movie / TV views show a short setup prompt. *This product uses the TMDB API but is not endorsed or certified by TMDB.*
 - **MAL / AniList import** — One-time migration from MyAnimeList XML export or AniList username
 - **Airing calendar** — Week and month views showing upcoming episodes for your shows (highlighted), plus the 20 most popular shows airing right now (can be switched off)
@@ -29,10 +30,11 @@ A local-first desktop app for movies, TV shows and anime in one place: track wha
 - **English dub tracking** — dub status (complete / in progress / sub only) from the community MAL-Dubs list, DUB badges, Sub/Dub and airing filters, and a notification when a show's dub finishes
 - **Subtitles** — in the streaming player English subtitle tracks are switched on automatically; change or turn off from the player's ⚙ menu. The home-server player has its own subtitle list (text subtitles of the file)
 - **Profile** — Settings → Profile: your name and avatar (colour or picture, kept on this computer only), a quick stats summary, which page the app opens on, and which notifications you get (new episodes, sequels, dubs)
-- **Navigation** — the top bar has five tabs: **Home · Movies · TV · Anime · Server**, with search, notifications, Stats, Settings and your profile as icons beside them.
+- **Navigation** — the top bar has six tabs: **Home · Movies · TV · Anime · My List · Server**, with search, notifications, Stats, Settings and your profile as icons beside them.
   - **Home** mixes everything: continue watching and new episodes (anime, movies and TV), what arrived on your home server (with Play), recommendations of every kind (AniList for anime, TMDB recommendations of the movies / shows you liked), new movies, movies coming soon and trending TV.
-  - **Movies** and **TV**: ready on your server, trending, new releases (TV: new episodes this week), coming soon (movies, with *Get it when it's out*), Tamil rows, popular, one genre at a time, and *Browse all* for the full filterable grid. Needs a TMDB key.
-  - **Anime**: the anime home (Up Next, Caught Up, recommendations, what is airing) with **My List, Seasonal, Calendar, For You, Sequels and Browse** as sub-tabs under it. Every old address still works.
+  - **Movies** and **TV**: ready on your server, trending, new releases (TV: new episodes this week), coming soon (movies, with *+ My List* = get it when it's out, and a **Coming soon** page of upcoming Tamil and English movies by month with All / Tamil / English chips), Tamil rows, popular, one genre at a time, and *Browse all* for the full filterable grid. Needs a TMDB key.
+  - **Anime**: the anime home (Up Next, Caught Up, recommendations, what is airing) with **Tracking, Seasonal, Calendar, For You, Sequels and Browse** as sub-tabs under it. Every old address still works.
+  - **My List**: what you are watching or want to — movies, TV and anime — in rows *Continue watching*, *Ready to watch*, *Downloading*, *Coming soon* and *Not on the server yet*, each card with its server state.
   - **Server**: what is downloading, what is ready to watch, what you asked for, and disk space (see *Home server*). The tab shows a small badge with the number of downloads in progress.
 - **Streaming-style UI** — rotating hero banner, horizontal shelves, episode thumbnails & titles (AniList), series pages with episode grids, player with Up Next list
 - **In-app streaming (anime, from the streaming sites)** — Locked-down player with skip intro/outro (AniSkip), true video fullscreen (⛶ on the video), an on-video ⚙ menu for 0.5–3x speed and "Best available" quality that steps down only when it buffers, auto progress tracking and next-episode prompt
@@ -218,6 +220,28 @@ notification — *Interstellar is on your home server — ready to watch*; click
 every five minutes while it is open, and once at start for what arrived while it was closed; what you were told about
 is remembered, so nothing is announced twice. Turn it off in **Settings → Home server → Notifications**.
 
+**My List** — one list for movies, TV and anime: what you are Watching or Plan to Watch (the same statuses as Anime →
+Tracking, so the anime tracking works as before). **+ My List** / **✓ My List** is on every title page, on every card
+(hover, or focus with the keyboard / TV mode) and on the banner. With the home server set up, **adding also downloads it**:
+
+- a **movie** goes to Radarr straight away (minimum availability *released*); one that is not out yet downloads on
+  release and you get the *ready to watch* notification;
+- a **TV show or anime** goes to Sonarr (anime as an anime series, in the anime folder) with nothing monitored; then
+  only the **next 2 episodes you have not watched** are monitored and searched for, from where you are (an anime at
+  E40 → E41 and E42);
+- **rolling downloads**: as you watch — in Home Media (the player, *mark watched*, +1) or on the TV through Jellyfin
+  (its *played* flags) — the next ones follow, so 2 unwatched episodes are always downloaded ahead, across seasons.
+  It stops at the last aired episode and picks up new ones when they air (checked every 5 minutes while Home Media is
+  open, and at start). Specials never count. Watched episodes are deleted only if *auto-clean* is on (unchanged);
+- **removing** from My List stops further downloads and asks: keep what is downloaded, or delete it from the server
+  (with the usual confirmations). If the server cannot be reached the stop is retried until it goes through.
+
+Safeguards for an existing library: titles already in your library are **never sent by themselves** — My List shows
+them under *Not on the server yet* with a **Get it** button. Only an add or one status change made by hand asks the
+server; bulk edits, imports and AniList / MyAnimeList sync never request anything, and removing a title stops only
+what My List itself asked for (a series or movie you had on the server before is left alone). Without a home server,
+adding only lists the title, with a one-line hint.
+
 **Automatic picks** (off unless you switch it on: **Settings → Home server → Automatic picks**) — Home Media asks Radarr
 for new and upcoming **Tamil and English** movies you are likely to enjoy. It is free and works on this PC only: it
 looks at the movies and shows you rated highly or finished, asks TMDB what fans of those also like (plus TMDB's new,
@@ -240,7 +264,9 @@ AniList lists every season of an anime as its own entry while Sonarr has one ser
   or the whole series' count there (the badge's tooltip says which);
 - My List's badges for titles not matched yet fill in a few at a time while My List is open, so a big list
   takes a while the first time;
-- an anime without a TheTVDB mapping, and anime **movies**, show *Not matched* and cannot be requested from Home Media yet;
+- an anime **movie** is looked up on TMDB once (same title, year at most one apart, exactly one match) and then goes
+  to Radarr as that movie; when TMDB has no single match it shows *Not matched* and cannot be requested;
+- an anime without a TheTVDB mapping shows *Not matched* and cannot be requested from Home Media yet;
   when ani.zip or TMDB cannot be asked, the line says so instead and it is tried again;
 - for TV shows, episode ticks rely on TMDB and TheTVDB numbering a show's seasons the same way, which is usual but not guaranteed.
 
