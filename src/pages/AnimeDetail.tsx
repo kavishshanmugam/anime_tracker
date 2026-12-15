@@ -61,7 +61,12 @@ export default function AnimeDetail() {
   // Movies and TV shows (TMDB rows): no player, no AniList extras; a show's episodes come with season numbers.
   const kind = mediaTypeOf(anime), tmdb = kind !== 'anime', movie = kind === 'movie'
   // The title is in the user's Jellyfin library: Watch plays the file from the home server (any type).
-  const local = useSyncExternalStore(subscribeLocal, localSet).has(anime?.id ?? -1)
+  const jellyfinHas = useSyncExternalStore(subscribeLocal, localSet).has(anime?.id ?? -1)
+  // The home-server box's own answer (Sonarr / Radarr have the file): the hero's Play follows the same result as the
+  // box's Play, not only Jellyfin's file list (asked separately, and later).
+  const [serverReady, setServerReady] = useState(false)
+  useEffect(() => setServerReady(false), [anime?.id])
+  const local = jellyfinHas || serverReady
   useEffect(() => { if (anime?.id) checkLocal([anime.id]) }, [anime?.id])
   /** TV: absolute episode number → season number (for the SxxEyy label and the season grouping). */
   const [seasonOf, setSeasonOf] = useState<Map<number, { season: number; episode: number }>>(new Map())
@@ -451,7 +456,7 @@ export default function AnimeDetail() {
             )}
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
-              {/* A movie / show: Play (Resume) when Jellyfin has the file; marking watched is in the ⋯ menu (and Seen). */}
+              {/* A movie / show: ▶ Play (▶ Resume SxxEyy) when the home server has the file; marking watched is in the ⋯ menu (and Seen). */}
               {tmdb ? local && (
                 <button onClick={() => playEp(localNext)}
                   title="Plays the file from your home server"
@@ -533,7 +538,7 @@ export default function AnimeDetail() {
             </div>
             {tmdb && !local && <p className="text-xs text-text-3">{PLAYBACK_LATER}.</p>}
             {!tmdb && local && <p className="text-xs text-text-3">This anime is on your home server: Watch plays your own file.</p>}
-            <ServerBlock anime={anime} onEpisodes={setOnServer} nextEp={entry?.my_status === 'completed' ? 1 : nextEp} />
+            <ServerBlock anime={anime} onEpisodes={setOnServer} nextEp={entry?.my_status === 'completed' ? 1 : nextEp} onReady={setServerReady} />
           </div>
         </div>
       </div>

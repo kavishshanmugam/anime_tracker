@@ -8,7 +8,7 @@ export const seasonName = (n: number) => n ? `Season ${n}` : 'Specials'
 const files = (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`
 const removeLabel = (o: ServerRemoveOption, anime: boolean) =>
   `${o.scope === 'movie' ? 'The movie' : o.scope === 'series' ? (anime ? 'The whole series — every season' : 'The whole show') : seasonName(o.season ?? 0)} — ${files(o.files)}${o.size ? `, ${fmtBytes(o.size)}` : ''}`
-export const btn = 'rounded-[4px] px-3 py-1 text-xs font-bold uppercase tracking-wide disabled:opacity-50'
+export const btn = 'rounded-[4px] px-3 py-1 text-xs font-bold disabled:opacity-50'
 export const quiet = 'rounded-[4px] border border-border px-3 py-1 text-xs font-semibold text-text-2 hover:text-text-1 disabled:opacity-50'
 
 /**

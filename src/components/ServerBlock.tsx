@@ -32,7 +32,8 @@ export function liveLine(s: ServerStatus, o: { unreleased: boolean; asked: boole
  * Once asked for, it follows the title live (every 15 s while the window is visible): searching → downloading with %
  * and time left → "Ready — Play" (`nextEp`: the episode Play starts at; the home-server player).
  */
-export default function ServerBlock({ anime, onEpisodes, nextEp = 1 }: { anime: Anime; onEpisodes: (episodes: Set<number>) => void; nextEp?: number }) {
+/** `onReady`: whether this box offers Play (the server has the file), so the page's hero offers the same Play. */
+export default function ServerBlock({ anime, onEpisodes, nextEp = 1, onReady }: { anime: Anime; onEpisodes: (episodes: Set<number>) => void; nextEp?: number; onReady?: (ready: boolean) => void }) {
   const { toast } = useToast()
   const navigate = useNavigate()
   // An anime movie goes to Radarr too (matched with its TMDB movie in the main process).
@@ -86,6 +87,7 @@ export default function ServerBlock({ anime, onEpisodes, nextEp = 1 }: { anime: 
   // Became ready: ask Jellyfin again, so the page's own Play buttons use the file too.
   const ready = status?.state === 'present' && !!status.have && status.downloading == null
   useEffect(() => { if (ready) checkLocal([anime.id], true).catch(() => {}) }, [ready, anime.id])
+  useEffect(() => { onReady?.(ready) }, [ready, onReady])
 
   // Opening a panel asks the server what it would do: the room and the seasons.
   useEffect(() => {
@@ -126,6 +128,7 @@ export default function ServerBlock({ anime, onEpisodes, nextEp = 1 }: { anime: 
   const more = () => send(id => window.api.server.moreSeasons(id, picked))
   const tick = (n: number, on: boolean) => setTicked(t => { const next = new Set(t); if (on) next.add(n); else next.delete(n); return next })
   const live = status?.state === 'present' ? liveLine(status, { unreleased, asked: Date.now() - askedAt < 3 * 60_000 }) : null
+  const canPlay = live?.state === 'ready' // = `ready` above (what onReady reports)
   const playEp = film ? 1 : status?.episodes?.includes(nextEp) ? nextEp : status?.episodes?.[0] ?? nextEp
 
   const space = plan?.ok ? (
@@ -189,7 +192,7 @@ export default function ServerBlock({ anime, onEpisodes, nextEp = 1 }: { anime: 
         <div className="space-y-1.5 border-t border-border pt-2" role="status">
           <div className="flex flex-wrap items-center gap-3">
             <span className={`text-sm font-semibold ${live.state === 'ready' ? 'text-status-completed' : live.state === 'downloading' ? 'text-text-1' : 'text-text-2'}`}>{live.text}</span>
-            {live.state === 'ready' && (
+            {canPlay && (
               <button onClick={() => navigate(`/play/${anime.id}/${playEp}`)} className={`${btn} bg-accent text-white hover:bg-accent-hover`}>
                 ▶ Play{film ? '' : ` E${playEp}`}
               </button>
