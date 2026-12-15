@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import PosterCard from '@/components/PosterCard'
+import { animePreview } from '@/components/CardPreview'
 import FilterSelects from '@/components/FilterSelects'
 import { useLibrary } from '@/hooks/useLibrary'
 import { useToast } from '@/hooks/useToast'
@@ -159,7 +160,7 @@ export default function ForYou() {
             <div key={rec.anilistId} className="relative">
               <PosterCard
                 title={rec.title}
-                cover={rec.cover}
+                cover={rec.cover} backdrop={rec.banner} preview={animePreview(rec.anilistId)}
                 synopsis={rec.synopsis}
                 meta={[rec.format ?? '', rec.episodes ? `${rec.episodes} eps` : '', rec.meanScore ? `★ ${rec.meanScore}%` : '', rec.matches.join(', ')]}
                 dub={dubOf(rec.malId, rec.status)}

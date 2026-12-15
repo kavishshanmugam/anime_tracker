@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import PosterCard from '@/components/PosterCard'
+import { animePreview } from '@/components/CardPreview'
 import EmptyState from '@/components/EmptyState'
 import { SkeletonGrid } from '@/components/Skeleton'
 import { useLibrary } from '@/hooks/useLibrary'
@@ -94,7 +95,7 @@ export default function Works({ kind }: { kind: 'studio' | 'staff' }) {
               return (
                 <PosterCard key={m.id}
                   title={m.title.english ?? m.title.romaji}
-                  cover={m.coverImage.extraLarge ?? m.coverImage.large}
+                  cover={m.coverImage.extraLarge ?? m.coverImage.large} backdrop={m.bannerImage} preview={animePreview(m.id)}
                   synopsis={m.description}
                   meta={[m.format ?? '', m.episodes ? `${m.episodes} eps` : '', m.seasonYear ? String(m.seasonYear) : '', m.meanScore ? `★ ${m.meanScore}%` : '']}
                   dub={dubOf(m.idMal, m.status)}

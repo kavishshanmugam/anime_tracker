@@ -1,6 +1,6 @@
 // Tests for the pop-out card's trailer choice and facts (electron/trailer.ts). Run: npm run test:preview
 import assert from 'node:assert/strict'
-import { isTrailerFrame, pickTrailer, previewFacts, trailerEmbed, videoLanguages } from '../electron/trailer'
+import { animeFacts, isTrailerFrame, pickTrailer, previewFacts, trailerEmbed, videoLanguages } from '../electron/trailer'
 
 let passed = 0, failed = 0
 function test(name: string, fn: () => void) {
@@ -57,6 +57,14 @@ test('the embed: youtube-nocookie, muted, looping, from 10 s; the Referer rule m
   assert.equal(isTrailerFrame({ url, resourceType: 'mainFrame' }), false)
   assert.equal(isTrailerFrame({ url: 'https://www.youtube.com/embed/x', resourceType: 'subFrame' }), false)
   assert.equal(isTrailerFrame({ url: 'https://evil.com/www.youtube-nocookie.com/embed/x', resourceType: 'subFrame' }), false)
+})
+
+test('anime: AniList facts line and its own YouTube trailer only', () => {
+  assert.deepEqual(animeFacts({ trailer: { id: 'abc123XYZ', site: 'youtube' }, seasonYear: 2023, meanScore: 88, episodes: 12, genres: ['Action', 'Drama', 'Fantasy', 'Mystery'] }),
+    { year: '2023', rating: '★ 88%', length: '12 eps', genres: ['Action', 'Drama', 'Fantasy'], trailer: 'abc123XYZ' })
+  assert.equal(animeFacts({ trailer: { id: 'x1y2z3w4', site: 'dailymotion' } }).trailer, null)
+  assert.equal(animeFacts({ trailer: null, episodes: 1 }).length, '1 ep')
+  assert.deepEqual(animeFacts(null), { year: null, rating: null, length: null, genres: [], trailer: null })
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

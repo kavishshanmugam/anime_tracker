@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { notInLibrary } from '@/lib/recommend'
 import { useNavigate } from 'react-router-dom'
 import PosterCard from '@/components/PosterCard'
+import { animePreview } from '@/components/CardPreview'
 import { useDubs } from '@/hooks/useDubs'
 import FilterSelects from '@/components/FilterSelects'
 import { getSeasonAnime, mapAniListToAnime } from '@/lib/anilist'
@@ -89,7 +90,7 @@ export default function Seasonal() {
             return (
               <PosterCard key={media.id}
                 title={media.title.english ?? media.title.romaji}
-                cover={media.coverImage.extraLarge || media.coverImage.large}
+                cover={media.coverImage.extraLarge || media.coverImage.large} backdrop={media.bannerImage} preview={animePreview(media.id)}
                 synopsis={media.description}
                 meta={[media.format ?? '', media.episodes ? `${media.episodes} eps` : '', media.meanScore ? `★ ${media.meanScore}%` : '']}
                 subtitle={inLibrary ? <span className="text-accent">In your lists</span> : media.genres.slice(0, 2).join(' · ')}

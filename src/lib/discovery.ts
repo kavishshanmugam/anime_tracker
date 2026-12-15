@@ -5,7 +5,7 @@ import { gqlRaw } from './anilist'
 
 export interface CardMedia {
   id: number; idMal: number | null; type?: string | null; isAdult?: boolean | null; title: { romaji: string; english: string | null }
-  coverImage: { large: string; extraLarge: string | null }; description: string | null; meanScore: number | null
+  coverImage: { large: string; extraLarge: string | null }; bannerImage?: string | null; description: string | null; meanScore: number | null
   genres: string[]; format: string | null; status: string | null; episodes: number | null; seasonYear: number | null
   popularity?: number | null; startDate?: { year: number | null; month: number | null; day: number | null } | null
 }
@@ -13,7 +13,7 @@ export interface WorksItem { media: CardMedia; role?: string }
 export interface WorksPage { name: string; image: string | null; about: string; items: WorksItem[]; hasNext: boolean }
 export type WorksSort = 'POPULARITY_DESC' | 'START_DATE_DESC'
 
-const CARD = `id idMal type isAdult title { romaji english } coverImage { large extraLarge } description meanScore genres format status episodes seasonYear popularity startDate { year month day }`
+const CARD = `id idMal type isAdult title { romaji english } coverImage { large extraLarge } bannerImage description meanScore genres format status episodes seasonYear popularity startDate { year month day }`
 
 // Same order AniList uses: most popular first / newest first with undated (unannounced) titles on top.
 const sortKey = (m: CardMedia, sort: WorksSort) => sort === 'POPULARITY_DESC' ? m.popularity ?? 0

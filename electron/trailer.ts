@@ -1,5 +1,6 @@
-// Trailer previews on poster cards: which of a title's TMDB videos (/movie|tv/{id}?append_to_response=videos) to play,
-// and the facts the pop-out card shows (runtime / seasons, genres). Pure: covered by scripts/test-preview.ts.
+// Trailer previews on poster cards: which of a title's TMDB videos (two requests: /movie|tv/{id}, then its /videos) to
+// play, and the facts the pop-out card shows (runtime / seasons, genres); for anime, the same from AniList's Media
+// (its own trailer). Pure: covered by scripts/test-preview.ts.
 
 export interface PreviewFacts {
   /** "2024" */
@@ -40,6 +41,19 @@ export function previewFacts(raw: any, type: 'movie' | 'tv'): PreviewFacts {
   const date = String(raw?.release_date || raw?.first_air_date || '')
   const vote = typeof raw?.vote_average === 'number' && raw.vote_average > 0 && (raw.vote_count ?? 1) > 0 ? `★ ${Math.round(raw.vote_average * 10)}%` : null
   return { year: /^\d{4}/.test(date) ? date.slice(0, 4) : null, rating: vote, length, genres, trailer: pickTrailer(raw?.videos?.results, raw?.original_language) }
+}
+
+/** An AniList Media (trailer { id site } seasonYear meanScore episodes genres) → the pop-out's facts; YouTube trailers only. */
+export function animeFacts(m: any): PreviewFacts {
+  const t = m?.trailer
+  const n = typeof m?.episodes === 'number' && m.episodes > 0 ? m.episodes : null
+  return {
+    year: typeof m?.seasonYear === 'number' ? String(m.seasonYear) : null,
+    rating: typeof m?.meanScore === 'number' && m.meanScore > 0 ? `★ ${m.meanScore}%` : null,
+    length: n ? `${n} ep${n === 1 ? '' : 's'}` : null,
+    genres: (Array.isArray(m?.genres) ? m.genres : []).filter((g: unknown): g is string => typeof g === 'string').slice(0, 3),
+    trailer: t?.site === 'youtube' && typeof t.id === 'string' && /^[\w-]{6,20}$/.test(t.id) ? t.id : null,
+  }
 }
 
 /** The muted, looping embed of a trailer (youtube-nocookie: no cookies until played; nothing is downloaded or kept). */

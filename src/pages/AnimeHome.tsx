@@ -7,6 +7,7 @@ import { inMyList, stopQuietly } from '@/lib/mylist'
 import HeroCarousel, { type HeroSlide } from '@/components/HeroCarousel'
 import Shelf from '@/components/Shelf'
 import PosterCard from '@/components/PosterCard'
+import { animePreview, previewOf } from '@/components/CardPreview'
 import EpisodeCard from '@/components/EpisodeCard'
 import { getAnimeById, getRecommendations, getSeasonAnime, getTrendingAnime } from '@/lib/anilist'
 import { getBecauseShelves, getPersonalRecommendations, pickRandom, pickSources, type BecauseShelf, type Recommendation } from '@/lib/recommend'
@@ -211,7 +212,7 @@ export default function AnimeHome() {
     return (
       <PosterCard key={m.id} width="w-[170px] lg:w-[190px]"
         title={m.title.english ?? m.title.romaji}
-        cover={m.coverImage.extraLarge ?? m.coverImage.large}
+        cover={m.coverImage.extraLarge ?? m.coverImage.large} backdrop={m.bannerImage} preview={animePreview(m.id)}
         synopsis={m.description}
         meta={[titleCase(m.format), m.episodes ? `${m.episodes} eps` : '', m.meanScore ? `★ ${m.meanScore}%` : '']}
         subtitle={local ? <span className="text-accent">In your lists</span> : m.genres.slice(0, 2).join(' · ')}
@@ -225,7 +226,7 @@ export default function AnimeHome() {
 
   const libraryPoster = (e: AnimeWithEntry) => (
     <PosterCard key={e.id} width="w-[170px] lg:w-[190px]"
-      title={displayTitle(e)} cover={e.cover_url} synopsis={e.synopsis} accent={e.cover_accent} dub={dubOf(e.mal_id, e.airing_status)}
+      title={displayTitle(e)} cover={e.cover_url} backdrop={e.banner_url} preview={previewOf(e)} synopsis={e.synopsis} accent={e.cover_accent} dub={dubOf(e.mal_id, e.airing_status)}
       meta={[e.format ?? '', e.episodes_total ? `${e.episodes_total} eps` : '']}
       subtitle={e.entry?.my_status === 'completed' ? 'Completed' : e.format ?? undefined}
       onClick={() => navigate(`/anime/${e.id}`)}
@@ -335,7 +336,7 @@ export default function AnimeHome() {
           <Shelf title="Recommended for You" subtitle="Based on what you've finished and liked" viewAll="/for-you">
             {myList.hideSeen(recs, recMatch).map(r => (
               <PosterCard key={r.anilistId} width="w-[170px] lg:w-[190px]"
-                title={r.title} cover={r.cover} synopsis={r.synopsis}
+                title={r.title} cover={r.cover} backdrop={r.banner} preview={animePreview(r.anilistId)} synopsis={r.synopsis}
                 meta={[r.format ?? '', r.episodes ? `${r.episodes} eps` : '', r.meanScore ? `★ ${r.meanScore}%` : '']}
                 dub={dubOf(r.malId, r.status)}
                 subtitle={<span className="line-clamp-1">Because you liked {r.because[0]}</span>}
@@ -350,7 +351,7 @@ export default function AnimeHome() {
           <Shelf key={b.seed.id} title={`Because you watched ${displayTitle(b.seed)}`}>
             {myList.hideSeen(b.items, m => ({ anilistId: m.id, malId: m.idMal })).map(m => (
               <PosterCard key={m.id} width="w-[170px] lg:w-[190px]"
-                title={m.title.english ?? m.title.romaji} cover={m.coverImage.extraLarge ?? m.coverImage.large} synopsis={m.description}
+                title={m.title.english ?? m.title.romaji} cover={m.coverImage.extraLarge ?? m.coverImage.large} backdrop={m.bannerImage} preview={animePreview(m.id)} synopsis={m.description}
                 meta={[titleCase(m.format), m.episodes ? `${m.episodes} eps` : '', m.meanScore ? `★ ${m.meanScore}%` : '']}
                 dub={dubOf(m.idMal, m.status)}
                 subtitle={m.genres.slice(0, 2).join(' · ')}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { trailerEmbed } from '../../electron/trailer'
+import { animeFacts, trailerEmbed } from '../../electron/trailer'
+import { gqlRaw } from '@/lib/anilist'
 
 // The pop-out card (Netflix-style): after a moment of hover / keyboard focus on a poster, a bigger card opens above the
 // row in a layer of its own (not clipped by the row), with the backdrop — after a moment, the title's trailer, muted —
@@ -19,13 +20,18 @@ export const setTrailersOn = (on: boolean) => { trailers = on }
 
 type Facts = Awaited<ReturnType<typeof window.api.tmdb.preview>>
 const facts = new Map<string, Promise<Facts>>() // per session; the main process also caches TMDB's answers
-export interface PreviewOf { type: 'movie' | 'tv'; tmdbId: number }
-/** A row with a TMDB id → what the pop-out asks about (anime: none, backdrop only). */
-export const previewOf = (m: { media_type?: string | null; tmdb_id?: number | null }): PreviewOf | undefined =>
-  (m.media_type === 'movie' || m.media_type === 'tv') && m.tmdb_id ? { type: m.media_type, tmdbId: m.tmdb_id } : undefined
+export type PreviewOf = { type: 'movie' | 'tv'; tmdbId: number } | { type: 'anime'; anilistId: number }
+/** A row → what the pop-out asks about: TMDB for movies / shows, AniList for anime. */
+export const previewOf = (m: { media_type?: string | null; tmdb_id?: number | null; anilist_id?: number | null }): PreviewOf | undefined =>
+  (m.media_type === 'movie' || m.media_type === 'tv') && m.tmdb_id ? { type: m.media_type, tmdbId: m.tmdb_id }
+    : m.anilist_id ? { type: 'anime', anilistId: m.anilist_id } : undefined
+export const animePreview = (anilistId: number): PreviewOf => ({ type: 'anime', anilistId })
+const ANIME_FACTS = 'query ($id: Int) { Media(id: $id, type: ANIME) { trailer { id site } seasonYear meanScore episodes genres } }'
 const factsOf = (p: PreviewOf) => {
-  const k = `${p.type}-${p.tmdbId}`
-  if (!facts.has(k)) facts.set(k, Promise.resolve(window.api?.tmdb.preview(p.type, p.tmdbId)).catch(() => null))
+  const k = p.type === 'anime' ? `anime-${p.anilistId}` : `${p.type}-${p.tmdbId}`
+  if (!facts.has(k)) facts.set(k, (p.type === 'anime'
+    ? gqlRaw(ANIME_FACTS, { id: p.anilistId }).then(d => animeFacts(d?.Media))
+    : Promise.resolve(window.api?.tmdb.preview(p.type, p.tmdbId))).catch(() => null))
   return facts.get(k)!
 }
 
@@ -68,7 +74,7 @@ export default function CardPreview({ anchor, by, onClose, title, image, meta, s
     if (of) factsOf(of).then(f => { if (live) setInfo(f) })
     const t = trailersOn() ? setTimeout(() => setClip(true), CLIP_MS) : undefined
     return () => { live = false; clearTimeout(t) }
-  }, [of?.type, of?.tmdbId]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [of && JSON.stringify(of)]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       // Keyboard / TV: the card sits over its poster, so the arrows' spatial guess can't tell them apart — Down from

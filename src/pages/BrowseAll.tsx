@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { previewOf } from '@/components/CardPreview'
+import { animePreview, previewOf } from '@/components/CardPreview'
 import { notInLibrary } from '@/lib/recommend'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import PosterCard from '@/components/PosterCard'
@@ -38,7 +38,7 @@ const SORTS: [string, string][] = [['POPULARITY_DESC', 'Most popular'], ['SCORE_
 
 interface Media {
   id: number; idMal: number | null; title: { romaji: string; english: string | null }
-  coverImage: { large: string; extraLarge: string | null }; description: string | null; meanScore: number | null
+  coverImage: { large: string; extraLarge: string | null }; bannerImage?: string | null; description: string | null; meanScore: number | null
   genres: string[]; format: string | null; status: string | null; episodes: number | null; seasonYear: number | null
 }
 
@@ -49,7 +49,7 @@ const QUERY = `query ($page: Int, $search: String, $genres: [String], $format: M
     media(type: ANIME, isAdult: false, search: $search, format: $format, status: $status, seasonYear: $year,
       sort: $sort, idMal_in: $malIn, idMal_not_in: $malNotIn, genre_in: $genres, tag_in: $tags,
       startDate_greater: $after, startDate_lesser: $before, averageScore_greater: $scoreOver, averageScore_lesser: $scoreUnder) {
-      id idMal title { romaji english } coverImage { large extraLarge } description meanScore genres format status episodes seasonYear
+      id idMal title { romaji english } coverImage { large extraLarge } bannerImage description meanScore genres format status episodes seasonYear
     }
   }
 }`
@@ -304,7 +304,7 @@ export default function BrowseAll() {
             {items.map(m => (
               <PosterCard key={m.id}
                 title={m.title.english ?? m.title.romaji}
-                cover={m.coverImage.extraLarge ?? m.coverImage.large}
+                cover={m.coverImage.extraLarge ?? m.coverImage.large} backdrop={m.bannerImage} preview={animePreview(m.id)}
                 synopsis={m.description}
                 meta={[m.format ?? '', m.episodes ? `${m.episodes} eps` : '', m.seasonYear ? String(m.seasonYear) : '', m.meanScore ? `★ ${m.meanScore}%` : '']}
                 dub={dubOf(m.idMal, m.status)}
