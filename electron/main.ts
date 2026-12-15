@@ -10,6 +10,7 @@ import { loadConfig, registerServerHandlers } from './home-server'
 import { registerPlayHandlers, streamHeaders } from './jellyfin-play'
 import { registerSpaceHandlers } from './server-space'
 import { registerWatchHandlers } from './server-watch'
+import { registerListHandlers } from './server-list'
 import { pickUserData, oldLibraryChanged, writeMarker, LEGACY_DIR_NAME, DIR_NAME, type Picked } from './user-data'
 
 const isDev = !app.isPackaged
@@ -230,7 +231,7 @@ app.whenReady().then(async () => {
   registerStreamHandlers(getAppState, setAppState)
   registerAccountHandlers(backupDb)
   const servers = registerServerHandlers(registerTmdbHandlers(), () => mainWindow?.webContents.send('server:changed'))
-  registerPlayHandlers(servers, { handle: (channel, fn) => ipcMain.handle(channel, fn), openExternal: url => shell.openExternal(url) })
+  const play = registerPlayHandlers(servers, { handle: (channel, fn) => ipcMain.handle(channel, fn), openExternal: url => shell.openExternal(url) })
   // Removing watched titles from the home server by itself: asked a little after start and then every hour while the
   // app is open. runClean does nothing (and asks nothing) unless it is switched on in Settings, a server is set up
   // and its last run (saved) was a day or more ago.
@@ -254,6 +255,11 @@ app.whenReady().then(async () => {
   })
   setTimeout(checkReady, 30_000)
   setInterval(checkReady, 5 * 60_000)
+  // My List's rolling downloads (next episodes as you watch; Jellyfin's played flags read at the same cadence): a
+  // catch-up shortly after start, then every five minutes. Nothing is asked unless Sonarr is set up and a title was added through My List.
+  const { rollAll } = registerListHandlers(servers, { handle: (channel, fn) => ipcMain.handle(channel, fn), jellyfin: play.seriesEpisodes })
+  setTimeout(rollAll, 45_000)
+  setInterval(rollAll, 5 * 60_000)
   // Playing from Jellyfin: the app window's <video> asks for key-less stream addresses, and the key is added here, as a
   // header, only to a media request of that window for a video stream on exactly the saved Jellyfin address
   // (streamHeaders: the whole rule, with its tests). The player webviews live in their own session and never pass through this.

@@ -10,7 +10,7 @@
 // For the same reason Jellyfin's playback reports (Sessions/Playing…) run in a session without a user and do not move
 // anyone's resume position: the position is written with UserItems/{id}/UserData as well.
 import { getServerRows } from './database'
-import { KEY_OK, ServerError, checkAddress, deviceId, jellyfinAuth, loadConfig, patchService, publicConfig, tvdbFor, type ServerConfig, type ServerContext } from './home-server'
+import { KEY_OK, ServerError, animeMovieIds, asMovie, checkAddress, deviceId, jellyfinAuth, loadConfig, patchService, publicConfig, tvdbFor, type ServerConfig, type ServerContext } from './home-server'
 import { flattenSeasons, loadSeasons, seasonEpisodeOf } from './tmdb'
 
 const text = (v: unknown, max: number): string | null => typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null
@@ -355,8 +355,9 @@ export function registerPlayHandlers(ctx: ServerContext, deps: { handle: (channe
     if (!loadConfig().jellyfin || !Array.isArray(ids)) return out
     let lib: JfLibrary
     try { const user = await userOf(); if (!user) return out; lib = await library(user) } catch { return out }
-    const unknown: any[] = []
-    for (const row of getServerRows(ids.slice(0, 20_000).filter(id => int(id, 1, Number.MAX_SAFE_INTEGER)))) {
+    const unknown: any[] = [], am = animeMovieIds()
+    for (const raw of getServerRows(ids.slice(0, 20_000).filter(id => int(id, 1, Number.MAX_SAFE_INTEGER)))) {
+      const row = asMovie(raw, am)
       if (row.media_type === 'movie') { if (lib.movies.has(row.tmdb_id)) out[row.id] = true; continue }
       if (row.media_type !== 'tv' && row.format === 'MOVIE') continue
       if (lib.tvdb.has(row.tvdb_id) || (row.media_type === 'tv' && lib.tmdb.has(row.tmdb_id))) out[row.id] = true
@@ -459,4 +460,17 @@ export function registerPlayHandlers(ctx: ServerContext, deps: { handle: (channe
     try { Promise.resolve(deps.openExternal(url)).catch(() => {}) } catch { return false }
     return true
   })
+
+  return {
+    /**
+     * The episodes Jellyfin has of a TheTVDB series, with the watching user's played flags (My List's rolling
+     * downloads, electron/server-list.ts). null = Jellyfin not set up, no user, or the series is not there.
+     */
+    seriesEpisodes: async (tvdb: number): Promise<JfEpisode[] | null> => {
+      if (!loadConfig().jellyfin) return null
+      const user = await userOf()
+      const series = user ? (await library(user)).tvdb.get(tvdb) : undefined
+      return user && series ? episodes(user, series.id) : null
+    },
+  }
 }

@@ -620,7 +620,7 @@ async function database() {
   await test('not matched is said, not guessed: an anime without a TVDB mapping, an anime movie', async () => {
     const ova = await ipc('server:status', 4), film = await ipc('server:status', 3)
     assert.deepEqual([ova.state, film.state], ['unmatched', 'unmatched'])
-    assert.match(ova.note, /No TheTVDB match/); assert.match(film.note, /Anime movies/)
+    assert.match(ova.note, /No TheTVDB match/); assert.match(film.note, /anime movie.*Radarr/); assert.equal(film.service, 'radarr') // no TMDB search given: not matched
     assert.equal((await ipc('server:request', 3)).ok, false)
     assert.equal((await ipc('server:request', 4)).reason, 'not-found')
   })

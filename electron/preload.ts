@@ -110,6 +110,8 @@ contextBridge.exposeInMainWorld('api', {
     status: (animeId: number) => ipcRenderer.invoke('server:status', animeId),
     statuses: (animeIds: number[]) => ipcRenderer.invoke('server:statuses', animeIds),
     request: (animeId: number, options?: unknown) => ipcRenderer.invoke('server:request', animeId, options),
+    listAdd: (animeId: number) => ipcRenderer.invoke('list:add', animeId),
+    listRemove: (animeId: number) => ipcRenderer.invoke('list:remove', animeId),
     plan: (animeId: number) => ipcRenderer.invoke('server:plan', animeId),
     moreSeasons: (animeId: number, seasons: number[]) => ipcRenderer.invoke('server:moreSeasons', animeId, seasons),
     removePlan: (animeId: number) => ipcRenderer.invoke('server:removePlan', animeId),

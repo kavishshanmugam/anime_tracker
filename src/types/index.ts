@@ -511,6 +511,10 @@ export interface ElectronAPI {
     statuses: (animeIds: number[]) => Promise<Record<number, ServerStatus>>
     /** Add the title to Sonarr / Radarr and start a search. Ask the user first. A series: only `seasons` are fetched (none given = the default choice); `future` = also what comes out later. */
     request: (animeId: number, options?: { seasons?: number[]; future?: boolean; via?: 'get' | 'upcoming' | 'pick' }) => Promise<{ ok: true; message: string } | ServerFail>
+    /** Added to My List (the entry is written first): asks the server for it — a movie from Radarr, a series' next 2 unwatched episodes from Sonarr. `server` false = only listed (no server, or not set up for it). */
+    listAdd: (animeId: number) => Promise<{ ok: true; server: boolean; message: string } | ServerFail>
+    /** Removed from My List: stops further downloads. `onServer`: the server has it — ask keep or delete. */
+    listRemove: (animeId: number) => Promise<{ ok: true; onServer: boolean; service?: 'sonarr' | 'radarr'; message: string } | (ServerFail & { onServer?: boolean; service?: 'sonarr' | 'radarr' })>
     /** What a request would do: the folder, the room on its disk and, for a series, the seasons to choose from. */
     plan: (animeId: number) => Promise<ServerPlan | ServerFail>
     /** A series already in Sonarr: watch for these seasons too and search for them. */

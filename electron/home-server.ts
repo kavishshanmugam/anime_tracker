@@ -501,15 +501,20 @@ export function createServers(deps: { fetch: FetchLike; config: () => ServerConf
      * monitored ('all') or not ('none'); episodes still to air in a chosen season arrive either way.
      * 'skip' and `monitorNewItems` are Sonarr v4: with `whole` (a v3 server, see seasonChoice) the series is added
      * the v3 way instead — every season, `monitor: 'all'` — and `seasons` / `future` are not used.
+     * `none` (My List, electron/server-list.ts): nothing monitored and nothing searched for — `monitor: 'none'` (v3 and
+     * v4) leaves every episode unmonitored; the episodes to get are then monitored one by one.
      */
-    addSeries: async (found: any, o: { anime: boolean; root: string; profile: number; seasons: number[]; future: boolean; whole?: boolean }) => {
+    addSeries: async (found: any, o: { anime: boolean; root: string; profile: number; seasons: number[]; future: boolean; whole?: boolean; none?: boolean }) => {
       if (int(found.id, 1, MAX_ID)) throw new ServerError('exists', 'That series is already in Sonarr')
       const picked = new Set(o.seasons)
       // Whatever the answer (a slow add can run out of time and still have gone through), the remembered lists are dropped.
       const added = await call('sonarr', '/api/v3/series', { body: {
         ...found, qualityProfileId: o.profile, rootFolderPath: o.root, seriesType: o.anime ? 'anime' : 'standard', monitored: true, seasonFolder: true,
         languageProfileId: int(found.languageProfileId, 1, MAX_ID) ?? 1, // Sonarr v3 needs one; v4 ignores the field
-        ...(o.whole ? { addOptions: { monitor: 'all', searchForMissingEpisodes: true } } : {
+        ...(o.none ? {
+          seasons: list(found.seasons, 500).filter(s => int(s?.seasonNumber, 0, 10_000) !== null).map(s => ({ ...s, monitored: false })),
+          monitorNewItems: 'none', addOptions: { monitor: 'none', searchForMissingEpisodes: false, searchForCutoffUnmetEpisodes: false },
+        } : o.whole ? { addOptions: { monitor: 'all', searchForMissingEpisodes: true } } : {
           seasons: list(found.seasons, 500).filter(s => int(s?.seasonNumber, 0, 10_000) !== null).map(s => ({ ...s, monitored: picked.has(s.seasonNumber) })),
           monitorNewItems: o.future ? 'all' : 'none',
           addOptions: { monitor: 'skip', searchForMissingEpisodes: true, searchForCutoffUnmetEpisodes: false },
@@ -584,6 +589,37 @@ export const savedSeason = (row: any): number | null => row?.media_type === 'tv'
 export const isReleasing = (row: any, series: any): boolean =>
   typeof row?.airing_status === 'string' && row.airing_status ? row.airing_status === 'RELEASING' || row.airing_status === 'NOT_YET_RELEASED' : series?.status === 'continuing' || series?.status === 'upcoming'
 
+// ---------------------------------------------------------------- anime movies → Radarr
+
+/** app_state: anime movie row id → its TMDB movie id (0 = looked up, no single match: not asked again). */
+export const ANIME_MOVIE_STATE = 'anime_movie_tmdb'
+export const isAnimeMovie = (row: any): boolean => !!row && row.media_type !== 'movie' && row.media_type !== 'tv' && row.format === 'MOVIE'
+export function animeMovieIds(): Record<string, number> {
+  try { const v = JSON.parse(getAppState(ANIME_MOVIE_STATE) ?? '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {} } catch { return {} }
+}
+const norm = (s: unknown) => typeof s === 'string' ? s.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '') : ''
+/**
+ * The TMDB movie an AniList anime movie is, from a TMDB movie search: the same title (its romaji, English or native
+ * title against TMDB's title or original title, ignoring case and punctuation) and, when both say, a release year at
+ * most one apart. Exactly one such movie, or null — nothing is guessed between two.
+ */
+export function pickAnimeMovie(row: { title?: string | null; title_en?: string | null; title_jp?: string | null; season_year?: number | null }, items: any[]): number | null {
+  const names = new Set([row.title, row.title_en, row.title_jp].map(norm).filter(Boolean))
+  const ids = new Set<number>()
+  for (const m of items.slice(0, 40)) {
+    const id = int(m?.tmdb_id, 1, MAX_ID)
+    if (!id || m.media_type !== 'movie' || !(names.has(norm(m.title)) || names.has(norm(m.title_jp)))) continue
+    if (row.season_year && m.season_year && Math.abs(row.season_year - m.season_year) > 1) continue
+    ids.add(id)
+  }
+  return ids.size === 1 ? [...ids][0] : null
+}
+/** An anime movie whose TMDB movie is known, seen as that movie (what Radarr, the status and the player look it up by); any other row as it is. Never written back. */
+export function asMovie(row: any, ids = isAnimeMovie(row) ? animeMovieIds() : {}): any {
+  const tmdbId = isAnimeMovie(row) ? int(ids[row.id], 1, MAX_ID) : null
+  return tmdbId ? { ...row, media_type: 'movie', tmdb_id: tmdbId } : row
+}
+
 // ---------------------------------------------------------------- config (database)
 
 export function loadConfig(): ServerConfig {
@@ -647,14 +683,32 @@ export function saveService(cfg: ServerConfig, svc: Service, input: any): { ok: 
  * `notify` tells the renderer that titles were matched in the background (My List asks for its badges again).
  * `deps` exists for the tests: they pass their own handler registry and a stubbed fetch.
  */
-export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () => void = () => {}, deps: { handle: (channel: string, fn: (...args: any[]) => any) => void; fetch: (url: string, init: any) => Promise<any> } = {
+export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'> & Partial<Pick<Tmdb, 'search'>>, notify: () => void = () => {}, deps: { handle: (channel: string, fn: (...args: any[]) => any) => void; fetch: (url: string, init: any) => Promise<any> } = {
   handle: (channel, fn) => ipcMain.handle(channel, fn), fetch: (url, init) => net.fetch(url, init),
 }) {
   const api = createServers({ fetch: deps.fetch, config: loadConfig })
   const ready = (svc: Service) => !!loadConfig()[svc]
   const fail = (e: unknown) => ({ ok: false as const, reason: e instanceof ServerError ? e.reason : 'unreachable' as ServerFailure, message: e instanceof ServerError ? e.message : 'Something went wrong talking to the server' })
   const service = (v: unknown): Service | null => SERVICES.includes(v as Service) ? v as Service : null
-  const rowOf = (id: unknown) => int(id, 1, Number.MAX_SAFE_INTEGER) ? getAnimeRow(id as number) : null
+  /** A library row by id; an anime movie whose TMDB movie is known comes as that movie (asMovie). */
+  const rowOf = (id: unknown) => int(id, 1, Number.MAX_SAFE_INTEGER) ? asMovie(getAnimeRow(id as number)) : null
+  /**
+   * rowOf, with an anime movie looked up on TMDB first: one movie search by its title, done once (the answer — a match
+   * or none — is kept). TMDB not answering, or no key: nothing is kept, asked again next time.
+   */
+  async function resolveRow(id: unknown): Promise<any> {
+    const row = rowOf(id)
+    if (!isAnimeMovie(row) || !tmdb.search || String(row.id) in animeMovieIds()) return row
+    try {
+      let hit: number | null = null
+      for (const q of [...new Set([row.title_en, row.title].filter((t): t is string => typeof t === 'string' && !!t.trim()))]) {
+        hit = pickAnimeMovie(row, (await tmdb.search(q, 'movie')).items)
+        if (hit) break
+      }
+      setAppState(ANIME_MOVIE_STATE, JSON.stringify({ ...animeMovieIds(), [row.id]: hit ?? 0 }))
+    } catch { return row }
+    return rowOf(id)
+  }
 
   /** ani.zip mappings asked for this session (anilist id → mapping; null = ani.zip has none). A failed request is not remembered. */
   const maps = new Map<number, AnimeMap | null>()
@@ -672,7 +726,7 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
       return map
     },
   }
-  const ANIME_MOVIE = 'Anime movies are not matched with the server yet'
+  const ANIME_MOVIE = 'No TMDB movie was found for this anime movie (or no TMDB key is set), so it cannot be sent to Radarr'
   const unmatched = (row: any): TitleStatus => ({ service: 'sonarr', state: 'unmatched', note: row.media_type === 'tv' ? 'TMDB lists no TheTVDB id for this show, so it cannot be looked up in Sonarr' : 'No TheTVDB match is known for this anime, so it cannot be looked up in Sonarr' })
 
   /** One title, with everything looked up (TVDB id, the series' episodes). */
@@ -682,9 +736,9 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
       const [movies, queue] = await Promise.all([api.movies(), api.queue('radarr').catch(() => [])])
       return movieStatus(movies.get(row.tmdb_id), queue)
     }
+    if (isAnimeMovie(row)) return ready('radarr') ? { service: 'radarr', state: 'unmatched', note: ANIME_MOVIE } : { service: 'radarr', state: 'off' }
     if (!ready('sonarr')) return { service: 'sonarr', state: 'off' }
     const anime = row.media_type !== 'tv'
-    if (anime && row.format === 'MOVIE') return { service: 'sonarr', state: 'unmatched', note: ANIME_MOVIE }
     const { tvdb, map, failed } = await tvdbFor(row, src)
     // Could not ask is not the same as "there is no match": said so, and asked again next time.
     if (!tvdb) return failed ? { service: 'sonarr', state: 'error', note: anime ? 'Could not look this anime up just now (ani.zip is not answering) — try again in a moment' : 'Could not ask TMDB which TheTVDB series this is (no TMDB key, or TMDB is not answering)' } : unmatched(row)
@@ -761,9 +815,9 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
     try { return { ok: true as const, ...await api.options(svc) } } catch (e) { return fail(e) }
   })
   deps.handle('server:status', async (_e, id: unknown): Promise<TitleStatus | null> => {
-    const row = rowOf(id)
+    const row = await resolveRow(id)
     if (!row) return null
-    try { return await statusOf(row) } catch (e) { return { service: row.media_type === 'movie' ? 'radarr' : 'sonarr', state: 'error', note: fail(e).message } }
+    try { return await statusOf(row) } catch (e) { return { service: row.media_type === 'movie' || isAnimeMovie(row) ? 'radarr' : 'sonarr', state: 'error', note: fail(e).message } }
   })
   // My List: every row in one go — one series list, one movie list and the two queues, whatever the number of rows.
   // Only titles that are on the server are returned. Never asks TMDB / ani.zip itself (see fillTvdb).
@@ -775,8 +829,9 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
       sonarr ? api.series().catch(() => null) : null, radarr ? api.movies().catch(() => null) : null,
       sonarr ? api.queue('sonarr').catch((): QueueItem[] => []) : [], radarr ? api.queue('radarr').catch((): QueueItem[] => []) : [],
     ])
-    const unknown: any[] = []
-    for (const row of getServerRows(ids.slice(0, 20_000).filter(id => int(id, 1, Number.MAX_SAFE_INTEGER)))) {
+    const unknown: any[] = [], am = animeMovieIds()
+    for (const raw of getServerRows(ids.slice(0, 20_000).filter(id => int(id, 1, Number.MAX_SAFE_INTEGER)))) {
+      const row = asMovie(raw, am)
       let st: TitleStatus | null = null
       if (row.media_type === 'movie') st = movies ? movieStatus(movies.get(row.tmdb_id), rq) : null
       else if (series && !(row.media_type !== 'tv' && row.format === 'MOVIE')) {
@@ -794,10 +849,10 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
   // for a series, which seasons: `o.seasons`, and `o.future` = also what comes out later). Without `o.seasons` the
   // seasons ticked by default are taken (seasonChoices); with none to take the request is refused, never widened.
   deps.handle('server:request', async (_e, id: unknown, o: any) => {
-    const row = rowOf(id)
+    const row = await resolveRow(id)
     if (!row) return { ok: false as const, reason: 'not-found' as ServerFailure, message: 'No such title' }
     const movie = row.media_type === 'movie', anime = !movie && row.media_type !== 'tv'
-    const svc = movie ? 'radarr' : 'sonarr', c = loadConfig()[svc]
+    const svc = movie || isAnimeMovie(row) ? 'radarr' : 'sonarr', c = loadConfig()[svc]
     try {
       if (!c) throw new ServerError('not-set', `${NAME[svc]} is not set up yet`)
       const root = rootFor(c, row)
@@ -847,6 +902,6 @@ export function registerServerHandlers(tmdb: Pick<Tmdb, 'tvdbId'>, notify: () =>
     return { configured: svcs.length > 0, items: items.sort((a, b) => b.percent - a.percent), errors }
   })
   // What the playback handlers (electron/jellyfin-play.ts) share with these.
-  return { api, src, rowOf, fillTvdb, fail, notify, unmatched, ANIME_MOVIE }
+  return { api, src, rowOf, resolveRow, fillTvdb, fail, notify, unmatched, ANIME_MOVIE }
 }
 export type ServerContext = ReturnType<typeof registerServerHandlers>
