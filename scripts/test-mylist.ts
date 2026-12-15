@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { getAppState, initDatabase, registerAllHandlers, setAppState } from '../electron/database'
 import { loadConfig, patchService, pickAnimeMovie, registerServerHandlers, saveService } from '../electron/home-server'
+import { listRow, statusChanged, upcomingByMonth } from '../src/lib/mylist'
 import { appPosition, later, loadFollowed, loadStopping, mapListEpisodes, nextEpisodes, playedPosition, registerListHandlers, type ListEp } from '../electron/server-list'
 
 let passed = 0, failed = 0
@@ -97,6 +98,46 @@ async function pure() {
     assert.equal(pickAnimeMovie(row, [{ ...hit, season_year: 2030 }]), null)
     assert.equal(pickAnimeMovie(row, [{ ...hit, media_type: 'tv' }]), null)
   })
+
+  console.log('\n[My List page and Coming soon (renderer)]')
+  await test('rows: downloading first, then coming soon, continue watching, ready, asked for (no file yet) = downloading, else not on the server', () => {
+    const e = (my_status: string, progress = 0) => ({ my_status, progress }) as any
+    const on = (o: object = {}) => ({ service: 'sonarr', state: 'present', have: 0, downloading: null, ...o }) as any
+    assert.equal(listRow({ airing_status: 'RELEASING', entry: e('watching', 3) }, on({ have: 3, downloading: 40 })), 'downloading')
+    assert.equal(listRow({ airing_status: 'NOT_YET_RELEASED', entry: e('plan_to_watch') }, undefined), 'soon')
+    assert.equal(listRow({ airing_status: 'RELEASING', entry: e('watching', 3) }, on({ have: 5 })), 'continue')
+    assert.equal(listRow({ airing_status: 'FINISHED', entry: e('plan_to_watch') }, on({ have: 1 })), 'ready')
+    assert.equal(listRow({ airing_status: 'FINISHED', entry: e('plan_to_watch') }, on()), 'downloading')
+    // An entry from before 0.9 that the server does not have: "Not on the server yet" (Get it), never asked for by itself.
+    assert.equal(listRow({ airing_status: 'FINISHED', entry: e('plan_to_watch') }, undefined), 'absent')
+  })
+  await test('coming soon: Tamil + English merged once, past dates and other languages left out, by date, by month; filter chips', () => {
+    const m = (tmdb_id: number, release_date: string | null, original_language: string) => ({ tmdb_id, release_date, original_language, title: String(tmdb_id) }) as any
+    const items = [m(1, '2027-01-10', 'en'), m(2, '2026-12-20', 'ta'), m(3, '2026-12-16', 'en'), m(1, '2027-01-10', 'en'), m(4, '2026-12-01', 'en'), m(5, '2026-12-30', 'hi'), m(6, null, 'ta')]
+    const view = (f: any) => upcomingByMonth(items, f, '2026-12-15').map(([k, l]) => `${k}:${l.map(x => x.tmdb_id)}`)
+    assert.deepEqual(view('all'), ['2026-12:3,2', '2027-01:1'])
+    assert.deepEqual(view('ta'), ['2026-12:2'])
+    assert.deepEqual(view('en'), ['2026-12:3', '2027-01:1'])
+  })
+  await test('a status change by hand: into My List asks the server once; out of it stops (Completed quietly, Drop / removed with the question); in-list moves ask nothing', async () => {
+    const asked: string[] = [], events: string[] = []
+    ;(globalThis as any).window = {
+      api: { server: { listAdd: async (id: number) => { asked.push(`add ${id}`); return { ok: true, server: true, message: 'm' } }, listRemove: async (id: number) => { asked.push(`remove ${id}`); return { ok: true, onServer: false, message: 'r' } }, config: async () => null } },
+      dispatchEvent: (e: any) => { events.push(e.type); e.detail?.done?.(); return true },
+      CustomEvent: undefined,
+    }
+    ;(globalThis as any).CustomEvent ??= class { constructor(public type: string, o: any) { (this as any).detail = o?.detail } }
+    ;(globalThis as any).Event ??= class { constructor(public type: string) {} }
+    const toasts: string[] = []
+    await statusChanged(1, null, 'plan_to_watch', t => toasts.push(t))
+    await statusChanged(1, 'plan_to_watch', 'watching', t => toasts.push(t))
+    await statusChanged(1, 'watching', 'completed', t => toasts.push(t))
+    await statusChanged(2, 'watching', 'dropped', t => toasts.push(t))
+    await statusChanged(3, 'completed', 'on_hold', t => toasts.push(t))
+    assert.deepEqual(asked, ['add 1', 'remove 1'])
+    assert.deepEqual(toasts, ['m'])
+    assert.ok(events.includes('mylist:remove'))
+  })
 }
 
 // ---------------------------------------------------------------- handlers against stubbed servers
@@ -130,6 +171,7 @@ async function handlers() {
   const anime = call('db:upsertAnime', { anilist_id: 21, title: 'One Piece', episodes_total: null, format: 'TV', airing_status: 'RELEASING' })
   const movie = call('db:upsertAnime', { media_type: 'movie', tmdb_id: 550, title: 'Fight Club', episodes_total: 1, airing_status: 'FINISHED' })
   const soon = call('db:upsertAnime', { media_type: 'movie', tmdb_id: 1100, title: 'Not out yet', episodes_total: 1, airing_status: 'NOT_YET_RELEASED' })
+  const lone = call('db:upsertAnime', { anilist_id: 99001, title: 'Nowhere Film', season_year: 2020, episodes_total: 1, format: 'MOVIE' })
   const film = call('db:upsertAnime', { anilist_id: 21519, title: 'Kimi no Na wa.', title_en: 'Your Name.', season_year: 2016, episodes_total: 1, format: 'MOVIE' })
 
   // Stub state.
@@ -255,6 +297,21 @@ async function handlers() {
     assert.equal((await ipc('server:status', film)).service, 'radarr')
   })
 
+  await test('an anime movie TMDB does not know: listed only, nothing asked, and its status does not offer a download', async () => {
+    listed(lone)
+    const n = mark(), r = await ipc('list:add', lone)
+    assert.deepEqual([r.ok, r.server, writes(n)], [true, false, []])
+    assert.match(r.message, /cannot be sent to Radarr/)
+    const st = await ipc('server:status', lone)
+    assert.deepEqual([st.service, st.state === 'unmatched' || st.state === 'off'], ['radarr', true])
+  })
+  await test('two adds of the same title at once: one request to the server, both get the same answer', async () => {
+    const twin = call('db:upsertAnime', { media_type: 'movie', tmdb_id: 603, title: 'The Matrix', episodes_total: 1, airing_status: 'FINISHED' })
+    listed(twin)
+    const n = mark(), [a, b] = await Promise.all([ipc('list:add', twin), ipc('list:add', twin)])
+    assert.deepEqual([writes(n), a === b], [['POST /api/v3/movie'], true])
+  })
+
   console.log('\n[Removing]')
   await test('a TV show: monitored episodes without a file and the series are switched off; the answer says it is on the server', async () => {
     episodes.find(e => e.id === 1101)!.hasFile = true
@@ -273,6 +330,11 @@ async function handlers() {
     assert.deepEqual([r.onServer, writes(n)], [true, ['PUT /api/v3/movie/2']])
     assert.equal(movies[1].monitored, false)
   })
+  await test('an anime movie on Radarr (matched on TMDB): Radarr stops looking for it', async () => {
+    const at = movies.find(m => m.tmdbId === 372058)!
+    const n = mark(), r = await ipc('list:remove', film)
+    assert.deepEqual([r.onServer, r.service, writes(n), at.monitored], [true, 'radarr', [`PUT /api/v3/movie/${at.id}`], false])
+  })
   await test('the server not answering while removing: kept as "stopping", nothing new asked meanwhile, retried until it goes through', async () => {
     failMonitor = true
     let n = mark()
@@ -290,6 +352,13 @@ async function handlers() {
     assert.deepEqual([loadStopping(), monitored(2)], [[], []])
     n = mark(); await rollAll()
     assert.deepEqual(writes(n).filter(w => w.includes('/series/2') || w.includes('2217')), [])
+  })
+  await test('a title My List never asked for (in the library from before, on the server already): nothing is switched off', async () => {
+    const old = call('db:upsertAnime', { media_type: 'movie', tmdb_id: 680, title: 'Pulp Fiction', episodes_total: 1, airing_status: 'FINISHED' })
+    movies.push({ id: 99, tmdbId: 680, title: 'Pulp Fiction', monitored: true, hasFile: true, minimumAvailability: 'released' })
+    listed(old)
+    const n = mark(), r = await ipc('list:remove', old)
+    assert.deepEqual([r.ok, r.onServer, writes(n), stub.calls.length - n, movies.at(-1).monitored], [true, false, [], 0, true])
   })
   await test('removed with no server for it: dropped at once, nothing kept to retry', async () => {
     const r = await ipc('list:remove', 999999)

@@ -177,7 +177,17 @@ export function registerListHandlers(ctx: ServerContext, deps: {
 
   // Added to My List (the renderer has written the entry): ask the server for it. Without a server, or without the
   // folder / quality picked, it is only listed and the answer says so.
-  deps.handle('list:add', async (_e, idIn: unknown) => {
+  // A second add of the same title while the first is still asking the server gets the first one's answer (no double request).
+  const adding = new Map<unknown, Promise<unknown>>()
+  deps.handle('list:add', (_e, idIn: unknown) => {
+    const key = int(idIn, 1, Number.MAX_SAFE_INTEGER) ?? idIn
+    const was = adding.get(key)
+    if (was) return was
+    const p = add(idIn).finally(() => adding.delete(key))
+    adding.set(key, p)
+    return p
+  })
+  async function add(idIn: unknown) {
     const row = await ctx.resolveRow(idIn)
     if (!row) return { ok: false as const, reason: 'not-found', message: 'No such title' }
     const movie = row.media_type === 'movie', svc = movie || row.format === 'MOVIE' ? 'radarr' : 'sonarr', c = loadConfig()[svc], name = svc === 'radarr' ? 'Radarr' : 'Sonarr'
@@ -191,7 +201,9 @@ export function registerListHandlers(ctx: ServerContext, deps: {
         saveStopping(loadStopping().filter(n => n !== row.id))
         const have = await findMovie(row.tmdb_id)
         if (have) {
+          // Already wanted on the server before (not by My List): left alone, and removing it later leaves it alone too.
           if (have.info.monitored) return { ok: true as const, server: true, message: `Added to My List — it is already on ${name}'s list` }
+          saveFollowed([...loadFollowed(), row.id])
           // Switched off before (removed from My List): on again, as it is, and searched for unless its file is there.
           try {
             await api.arr('radarr', `/api/v3/movie/${have.info.id}`, { method: 'PUT', body: { ...have.raw, monitored: true } })
@@ -200,6 +212,7 @@ export function registerListHandlers(ctx: ServerContext, deps: {
           return { ok: true as const, server: true, message: have.info.hasFile ? `Added to My List — it is on your server` : `Added to My List — ${name} is looking for it again` }
         }
         const title = (await api.addMovie(row.tmdb_id, { root, profile: c.profile })).title
+        saveFollowed([...loadFollowed(), row.id])
         const unreleased = row.airing_status === 'NOT_YET_RELEASED'
         recordRequest({ service: 'radarr', ref: row.tmdb_id, animeId: row.id, title, at: new Date(now()).toISOString(), via: unreleased ? 'upcoming' : 'get' })
         return { ok: true as const, server: true, message: unreleased ? `Added to My List — ${name} downloads it when it is out, and you get a notification` : `Added to My List — ${name} is getting it now` }
@@ -227,13 +240,16 @@ export function registerListHandlers(ctx: ServerContext, deps: {
       const f = fail(e)
       return { ...f, message: `Added to My List, but ${name} did not take it: ${f.message}` }
     }
-  })
+  }
 
   // Removed from My List: nothing more is downloaded for it. Returns whether the server has it (the renderer then asks:
   // keep what is downloaded, or delete it). Another entry of My List that is the same series keeps it going.
   deps.handle('list:remove', async (_e, idIn: unknown) => {
     const id = int(idIn, 1, Number.MAX_SAFE_INTEGER)
     if (!id) return { ok: false as const, reason: 'not-found', message: 'No such title' }
+    // Only what My List asked the server for is stopped: a title on the server from before (or asked for by Get this) is
+    // left as it is — removing an old library entry never switches off the owner's downloads.
+    if (!loadFollowed().includes(id) && !loadStopping().includes(id)) return { ok: true as const, onServer: false, message: 'Removed from My List' }
     saveFollowed(loadFollowed().filter(n => n !== id))
     saveStopping([...loadStopping(), id])
     return stop(id)
@@ -246,7 +262,7 @@ export function registerListHandlers(ctx: ServerContext, deps: {
   async function stop(id: number) {
     const done = <T>(r: T): T => { saveStopping(loadStopping().filter(n => n !== id)); return r }
     if (LISTED.includes(getEntryRow(id)?.my_status) && loadFollowed().includes(id)) return done({ ok: true as const, onServer: false, message: 'In My List again' })
-    const row = ctx.rowOf(id)
+    const row = await ctx.resolveRow(id).catch(() => ctx.rowOf(id)) // the same anime-movie → TMDB → Radarr reading as list:add
     const movie = row?.media_type === 'movie', svc = movie ? 'radarr' : 'sonarr', name = movie ? 'Radarr' : 'Sonarr'
     if (!row || !loadConfig()[svc] || (!movie && row.format === 'MOVIE')) return done({ ok: true as const, onServer: false, message: 'Removed from My List' })
     try {
